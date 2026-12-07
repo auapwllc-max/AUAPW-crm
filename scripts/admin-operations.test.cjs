@@ -5,7 +5,21 @@ const { resolve } = require('node:path')
 const { renderToStaticMarkup } = require('react-dom/server')
 const ts = require('typescript')
 
-const filename = resolve(__dirname, '..', 'components/admin/admin-operations-client.tsx')
+const root = resolve(__dirname, '..')
+const filename = resolve(root, 'components/admin/admin-operations-client.tsx')
+
+// Load the real link policy so the rendered hrefs match production.
+function loadPolicy() {
+  const policyFile = resolve(root, 'lib/product-editor-policy.ts')
+  const { outputText } = ts.transpileModule(readFileSync(policyFile, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    fileName: policyFile,
+  })
+  const module = { exports: {} }
+  new Function('require', 'module', 'exports', outputText)(require, module, module.exports)
+  return module.exports
+}
+const productEditorPolicy = loadPolicy()
 
 function render(tab, products = [], search = '') {
   const states = [
@@ -24,9 +38,10 @@ function render(tab, products = [], search = '') {
       useEffect: () => {},
     },
     'react/jsx-runtime': require('react/jsx-runtime'),
-    'next/link': { default: () => null },
+    'next/link': { default: ({ href, className, children }) => require('react').createElement('a', { href, className }, children) },
     'next/navigation': { useRouter: () => ({ push: () => {} }) },
     'lucide-react': new Proxy({}, { get: () => () => null }),
+    '@/lib/product-editor-policy': productEditorPolicy,
   }
   const module = { exports: {} }
   new Function('require', 'module', 'exports', outputText)((name) => {
@@ -55,6 +70,7 @@ test('operations tab lookups type-check against the response data', () => {
     target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext,
     moduleResolution: ts.ModuleResolutionKind.Bundler,
     jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true,
+    baseUrl: root, paths: { '@/*': ['./*'] },
   })
   const diagnostics = ts.getPreEmitDiagnostics(program)
   assert.equal(diagnostics.length, 0, ts.formatDiagnosticsWithColorAndContext(diagnostics, {
