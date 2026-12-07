@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-const html = readFileSync(new URL('../src/ui.html', import.meta.url), 'utf8');
+// The build fills this placeholder from docs/AUAPW_MASTER_REQUIREMENTS_INDEX.md; the harness only needs valid script.
+const html = readFileSync(new URL('../src/ui.html', import.meta.url), 'utf8').replace('__MASTER_REQUIREMENTS_DATA__', '[]');
 const script = html.match(/<script nonce="__CSP_NONCE__">([\s\S]*?)<\/script>/)[1];
 const prefix = script.slice(0, script.indexOf("document.addEventListener('click'"));
 
