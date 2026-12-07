@@ -65,9 +65,13 @@ function httpsOrigin(value) {
 }
 
 /**
- * Evaluate settings without exposing values. `ownerPasswordSaved` is true when the database
- * already holds a saved owner password, which makes ADMIN_PASSWORD optional.
- * Levels: required (sign-in fails without it), recommended (a feature is off without it), optional.
+ * Evaluate settings without exposing values.
+ * @param {Record<string, string | undefined>} env Environment to check, such as `process.env`.
+ * @param {{ ownerPasswordSaved?: boolean }} [options] `ownerPasswordSaved` is true when the
+ *   database already holds a saved owner password, which makes ADMIN_PASSWORD optional.
+ * @returns {{ level: 'required' | 'recommended' | 'optional', name: string, ok: boolean, purpose: string, problem?: string }[]}
+ *   One entry per setting or group. Levels: required (sign-in fails without it), recommended
+ *   (a feature is off without it), optional. `problem` explains a misconfiguration, never a value.
  */
 export function checkSettings(env, { ownerPasswordSaved = false } = {}) {
   const checks = []
@@ -113,7 +117,11 @@ export function checkSettings(env, { ownerPasswordSaved = false } = {}) {
   return checks
 }
 
-/** Readable `host/database` for the target, without user name or password. */
+/**
+ * Describe the target database for output without credentials.
+ * @param {string} connectionString A PostgreSQL connection URL.
+ * @returns {string} `host[:port]/database`, or a generic phrase when the URL cannot be parsed.
+ */
 export function describeDatabase(connectionString) {
   try {
     const url = new URL(connectionString)
@@ -123,7 +131,12 @@ export function describeDatabase(connectionString) {
   }
 }
 
-/** Given the set of existing `table` and `table.column` names, classify each migration. */
+/**
+ * Classify each migration as applied or pending.
+ * @param {Set<string>} existing Names of existing public tables (`table`) and columns (`table.column`).
+ * @returns {(typeof MIGRATIONS[number] & { applied: boolean })[]} Every migration, in run order,
+ *   with `applied` true when all of its marker tables and columns exist.
+ */
 export function migrationStatus(existing) {
   return MIGRATIONS.map((step) => ({
     ...step,
@@ -158,7 +171,19 @@ function runStep(step, env) {
   return spawnSync(process.execPath, [path.join(SCRIPTS_DIR, step.script)], { env, stdio: 'inherit' })
 }
 
-/** Run the setup. Returns the process exit code. Dependencies are injectable for tests. */
+/**
+ * Run the setup.
+ * @param {object} [options] All optional; defaults run against the real process and database.
+ * @param {string[]} [options.argv] Command-line arguments; `--apply` runs the migrations.
+ * @param {Record<string, string | undefined>} [options.env] Settings to use, default `process.env`.
+ * @param {(line: string) => void} [options.log] Output writer, default `console.log`.
+ * @param {(connectionString: string) => Promise<{ query: Function, end: Function }>} [options.connect]
+ *   Opens a database client; defaults to a `pg` client. Injected in tests.
+ * @param {(step: typeof MIGRATIONS[number], env: object) => { status: number | null, error?: Error }} [options.run]
+ *   Runs one migration script; defaults to a child Node process. Injected in tests.
+ * @returns {Promise<number>} Process exit code: 0 when ready (or only migrations are pending in
+ *   check mode), 1 when something needs attention.
+ */
 export async function main({ argv = process.argv.slice(2), env = process.env, log = console.log, connect, run = runStep } = {}) {
   const apply = argv.includes('--apply')
   log(`AUAPW admin portal setup (${apply ? 'apply' : 'check only; add --apply to run migrations'})`)
@@ -242,7 +267,12 @@ export async function main({ argv = process.argv.slice(2), env = process.env, lo
   }
 }
 
-/** Fill unset variables from env files; earlier files and the real environment win. */
+/**
+ * Fill unset variables from env files. The real environment and earlier files win.
+ * @param {Record<string, string | undefined>} env Environment object to update in place.
+ * @param {string[]} files Env file paths in priority order; missing files are skipped.
+ * @returns {Record<string, string | undefined>} The same `env` object, updated.
+ */
 export function loadEnvFiles(env, files) {
   for (const file of files) {
     if (!existsSync(file)) continue
