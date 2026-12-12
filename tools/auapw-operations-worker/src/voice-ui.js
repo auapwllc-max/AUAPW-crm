@@ -3,7 +3,7 @@
    text you choose to send reaches the assistant. Nothing plays before your first click or key.
    Commands that would change a record always stop at a confirm step. */
 const VOICE_READ_KEY='auapw.voice.readAloud';
-const VOICE={unlocked:false,recognition:null,listening:false,recent:[],confirm:null,coachTimer:null,returnFocus:null,current:null};
+const VOICE={unlocked:false,recognition:null,listening:false,recent:[],confirm:null,coachTimer:null,returnFocus:null,current:null,pending:null};
 const VOICE_STAGE_LABELS={new:'New',contacted:'Contacted',quote_sent:'Quote sent',follow_up:'Follow-up',won:'Won',lost:'Lost',paid:'Paid',support_confirming:'Support confirming',buying:'Buying',ready_to_ship:'Ready to ship',shipped:'Shipped',delivered:'Delivered'};
 const VOICE_COACH_MISSING={vin_missing:'a VIN',zip_missing:'a delivery ZIP code',tracking_missing:'a tracking number',payment_not_confirmed:'payment confirmation'};
 const VOICE_COACH_FIX={
@@ -41,32 +41,48 @@ function setVoiceReadAloud(on){try{localStorage.setItem(VOICE_READ_KEY,on?'1':'0
 function voiceCanSpeak(){return !!voiceSynth()&&VOICE.unlocked&&!voiceMuted();}
 // Popat is a man: prefer a male English voice (US, then UK, then India, then any English).
 // Browsers do not label voice gender, so known male voice names are matched; female names are skipped.
-const VOICE_MALE=/\b(male|man|david|mark|guy|daniel|alex|fred|aaron|arthur|oliver|james|ryan|christopher|eric|roger|steffan|thomas|tom|george|brian|matthew|justin|joey|kevin|rishi|ravi|prabhat|hemant|madhur|neerja-?male)\b/i;
-const VOICE_FEMALE=/\b(female|woman|zira|samantha|susan|hazel|libby|aria|jenny|karen|moira|tessa|veena|heera|kalpana|neerja|catherine|victoria|kate|fiona|serena|allison|ava|emma|joanna|kendra|kimberly|salli|ivy|amy|olivia|sonia|michelle|monica|nicky|swara)\b/i;
+// Names cover Windows/Edge, Chrome, Mac/iPhone and Android voices (Android names its voices by code).
+const VOICE_MALE=/\b(male|man|david|mark|guy|daniel|alex|fred|aaron|arthur|oliver|james|ryan|christopher|eric|roger|steffan|thomas|tom|george|brian|matthew|justin|joey|kevin|andrew|davis|tony|jason|william|liam|connor|gordon|reed|rocko|eddy|grandpa|ralph|albert|junior|evan|nathan|lee|malcolm|rishi|ravi|prabhat|hemant|madhur|iol|iom|tpd|gbb|gbd|rjs|end)\b/i;
+const VOICE_FEMALE=/\b(female|woman|zira|samantha|susan|hazel|libby|aria|jenny|karen|moira|tessa|veena|heera|kalpana|neerja|catherine|victoria|kate|fiona|serena|allison|ava|emma|joanna|kendra|kimberly|salli|ivy|amy|olivia|sonia|michelle|monica|nicky|swara|flo|shelley|sandy|grandma|ana|natasha|clara|emily|nancy|sara|google us english|sfg|iob|iog|tpc|tpf|gba|gbc|gbg|ahp|cxx|ene)\b/i;
+function voiceLabel(v){return `${v?.name||''} ${v?.voiceURI||''}`.replace(/[-_.]/g,' ');}
+function voiceIsMale(v){const label=voiceLabel(v);return VOICE_MALE.test(label)&&!VOICE_FEMALE.test(label.replace(VOICE_MALE,' '));}
+function voiceList(){const synth=voiceSynth();try{return synth?.getVoices?.()||[];}catch{return [];}}
 function voicePick(){
- const synth=voiceSynth();let voices=[];try{voices=synth?.getVoices?.()||[];}catch{voices=[];}
- const english=voices.filter(v=>/^en/i.test(v.lang||'')),male=english.filter(v=>VOICE_MALE.test(v.name||'')&&!VOICE_FEMALE.test(String(v.name||'').replace(VOICE_MALE,'')));
+ const english=voiceList().filter(v=>/^en/i.test(v.lang||'')),male=english.filter(voiceIsMale);
  const byLang=list=>list.find(v=>/^en[-_]US/i.test(v.lang||''))||list.find(v=>/^en[-_]GB/i.test(v.lang||''))||list.find(v=>/^en[-_]IN/i.test(v.lang||''))||list[0]||null;
- return byLang(male)||byLang(english.filter(v=>!VOICE_FEMALE.test(v.name||'')))||byLang(english);
+ return byLang(male)||byLang(english.filter(v=>!VOICE_FEMALE.test(voiceLabel(v))))||byLang(english);
 }
 /** Deeper pitch when no named male voice is installed, so Popat still sounds like a man. */
-function voicePitch(voice){return voice&&VOICE_MALE.test(voice.name||'')?0.9:0.72;}
+function voicePitch(voice){return voice&&voiceIsMale(voice)?0.9:0.72;}
+// Asking once at startup makes Chrome start loading its voices before Popat first speaks.
+voiceList();
 function voicePlain(text){return String(text||'').replace(/[*_`#>|~]+/g,' ').replace(/\[([^\]]*)\]\([^)]*\)/g,'$1').replace(/https?:\/\/\S+/g,'a link').replace(/\s+/g,' ').trim().slice(0,1500);}
 /** Speaks text when audio is unlocked and not muted. Returns false when it stays silent. */
 // Every spoken line comes out of Popat's mouth: he appears, his mouth moves word by word
 // while the voice plays, and stops when it ends. (fromPopat: he is already showing the words.)
 function voiceSpeak(text,{fromPopat=false}={}){
  const synth=voiceSynth(),clean=voicePlain(text);if(!clean||!voiceCanSpeak())return false;
- try{synth.cancel();const utterance=new window.SpeechSynthesisUtterance(clean),voice=voicePick();if(voice){utterance.voice=voice;utterance.lang=voice.lang;}else utterance.lang='en-US';utterance.rate=1;utterance.pitch=voicePitch(voice);
-  utterance.onboundary=event=>{if((!event||!event.name||event.name==='word')&&typeof motorBuddyWord==='function')motorBuddyWord();};
-  // A cancelled earlier line also fires onend; only the line still playing may close his mouth.
-  utterance.onend=utterance.onerror=()=>{voiceRefreshControls();if(VOICE.current!==utterance)return;VOICE.current=null;if(typeof motorBuddyQuiet==='function')motorBuddyQuiet();};
-  VOICE.current=utterance;synth.speak(utterance);voiceRefreshControls(true);if(!fromPopat&&typeof motorBuddyVoice==='function')motorBuddyVoice(clean);return true;}catch{return false;}
+ try{synth.cancel();
+  const token={};VOICE.pending=token;
+  const start=()=>{if(VOICE.pending!==token)return;VOICE.pending=null;
+   try{const utterance=new window.SpeechSynthesisUtterance(clean),voice=voicePick();if(voice){utterance.voice=voice;utterance.lang=voice.lang;}else utterance.lang='en-US';utterance.rate=1;utterance.pitch=voicePitch(voice);
+    utterance.onboundary=event=>{if((!event||!event.name||event.name==='word')&&typeof motorBuddyWord==='function')motorBuddyWord();};
+    // A cancelled earlier line also fires onend; only the line still playing may close his mouth.
+    utterance.onend=utterance.onerror=()=>{voiceRefreshControls();if(VOICE.current!==utterance)return;VOICE.current=null;if(typeof motorBuddyQuiet==='function')motorBuddyQuiet();};
+    VOICE.current=utterance;synth.speak(utterance);voiceRefreshControls(true);}catch{if(typeof motorBuddyQuiet==='function')motorBuddyQuiet();}
+  };
+  // Chrome loads its voice list a moment after the page opens. Speaking before then uses the
+  // browser's default (often a woman's) voice, so the first line waits briefly for the list.
+  if(!voiceList().length&&typeof synth.addEventListener==='function'){
+   const ready=()=>{synth.removeEventListener?.('voiceschanged',ready);start();};
+   synth.addEventListener('voiceschanged',ready);setTimeout(ready,900);
+  }else start();
+  if(!fromPopat&&typeof motorBuddyVoice==='function')motorBuddyVoice(clean);return true;}catch{VOICE.pending=null;return false;}
 }
-function voiceStop(){try{voiceSynth()?.cancel();}catch{}voiceRefreshControls(false);}
-function voiceSpeaking(){try{return !!voiceSynth()?.speaking;}catch{return false;}}
+function voiceStop(){VOICE.pending=null;try{voiceSynth()?.cancel();}catch{}voiceRefreshControls(false);}
+function voiceSpeaking(){try{return !!VOICE.pending||!!voiceSynth()?.speaking;}catch{return false;}}
 // Browsers only allow speech after a user gesture; the first click or key unlocks it.
-function voiceUnlock(){if(VOICE.unlocked)return;VOICE.unlocked=true;const synth=voiceSynth();if(!synth)return;try{const primer=new window.SpeechSynthesisUtterance(' ');primer.volume=0;synth.speak(primer);}catch{}}
+function voiceUnlock(){if(VOICE.unlocked)return;VOICE.unlocked=true;const synth=voiceSynth();if(!synth)return;voiceList();try{const primer=new window.SpeechSynthesisUtterance(' ');primer.volume=0;synth.speak(primer);}catch{}}
 
 /* ------------------------------------------------------------------ chat controls */
 const VOICE_ICONS={speaker:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4zm12 0a4 4 0 0 1 0 6m2.5-8.5a7.5 7.5 0 0 1 0 11"/></svg>',mic:'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',stop:'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>'};
