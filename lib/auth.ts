@@ -38,6 +38,16 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
     autoSignIn: true,
+    // Keep in step with lib/customer-account-policy.ts (checked by tests).
+    minPasswordLength: 8,
+    resetPasswordTokenExpiresIn: 60 * 60, // 1 hour
+    revokeSessionsOnPasswordReset: true,
+    // Better Auth answers every reset request with the same generic message.
+    // The mailer is loaded lazily so sign-in does not load email rendering.
+    sendResetPassword: async (data, request) => {
+      const { sendCustomerPasswordResetEmail } = await import('@/lib/customer-password-reset')
+      await sendCustomerPasswordResetEmail(data, request)
+    },
   },
   socialProviders: {
     ...(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET

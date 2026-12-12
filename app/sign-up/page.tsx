@@ -23,7 +23,7 @@ export default async function SignUpPage({ searchParams }: { searchParams: Promi
     : null
   if (session?.user) redirect(target)
   if (!params.invite || !/^[A-Za-z0-9_-]{43}$/.test(params.invite)) {
-    return <main className="mx-auto max-w-lg space-y-4 p-8"><h1 className="text-2xl font-bold">Invitation required</h1><p>New accounts are invite-only. Ask the store administrator to email you an invitation. Existing customers can still sign in.</p><a href="/sign-in" className="underline">Sign in to an existing account</a></main>
+    return <main className="mx-auto max-w-lg space-y-4 p-8"><h1 className="text-2xl font-bold">Invitation required</h1><p>New accounts need an emailed invitation link. Enter your email and we will send you one, or ask the store team to invite you.</p><p><a href="/create-account" className="font-semibold underline">Create an account</a></p><p><a href="/sign-in" className="underline">Sign in to an existing account</a> · <a href="/forgot-password" className="underline">Forgot password?</a></p></main>
   }
   return (
     <AuthForm

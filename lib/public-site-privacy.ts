@@ -4,7 +4,8 @@ export function isPrivatePortalPath(path: string | null | undefined) {
   let pathname: string
   try { pathname = decodeURIComponent(new URL(path, 'https://local.invalid').pathname).toLowerCase() } catch { return true }
   return pathname === '/admin' || pathname.startsWith('/admin/') || pathname === '/staff' || pathname.startsWith('/staff/') ||
-    pathname === '/sign-in' || pathname === '/sign-up' || pathname === '/account' || pathname.startsWith('/account/') ||
+    pathname === '/sign-in' || pathname === '/sign-up' || pathname === '/create-account' ||
+    pathname === '/forgot-password' || pathname === '/reset-password' || pathname === '/account' || pathname.startsWith('/account/') ||
     pathname === '/customer' || pathname.startsWith('/customer/')
 }
 export function filterPublicTelemetry<T extends { url: string }>(event: T): T | null {
