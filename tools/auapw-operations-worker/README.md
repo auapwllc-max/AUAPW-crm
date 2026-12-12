@@ -412,3 +412,13 @@ Configure these Worker bindings to enable Clerk v2 session bearer tokens.
 | CLERK_STAFF_IDS | JSON object mapping Clerk user IDs to existing AUAPW staff IDs, for example `{"user_example":"staff-example"}`. Manage this binding server-side. |
 
 From the portal origin, send the Clerk session token as an Authorization bearer header to GET /api/session. For writes, retain its CSRF cookie and send the returned csrf value in X-CSRF-Token along with the bearer token. End the Clerk session through the Clerk client. Cookie-based portal sign-in continues to use the existing identity service.
+
+### Team oversight (Phase 1)
+
+Apply the additive `oversight-schema.sql` to the existing **OPS** database before releasing this build. It creates `ops_team_config`, `ops_team_members` and `ops_work_rules`, seeds four starter work rules with `INSERT OR IGNORE`, and changes no existing table. Until it is applied, My work and alerts still load (team falls back to the Sales role); Work rules and Team managers return a storage-unavailable message.
+
+- **Team managers** (admin only, `GET`/`POST /api/oversight/teams`): assign each active staff account as a Sales, Support, Buying or Shipping agent, or as Sales Manager, Support Manager or Buying & Shipping Manager. Saves are revisioned, re-verify the live session and write a `team_members_changed` audit event. Team assignment does not change sign-in roles or record permissions.
+- **My work** (`GET /api/oversight/me`): the signed-in user's open assigned leads and orders, Buying/Support handoffs, CRM follow-ups and today's recorded actions (business day in Asia/Kolkata).
+- **My team** (`GET /api/oversight/team`): managers see agents of the teams they manage; administrators see every active staff account; agents receive 403.
+- **Work rules** (`GET`/`POST /api/oversight/rules`): everyone reads enabled rules and the policy articles from the knowledge library; administrators create, edit and disable rules. Rules are not enforced yet.
+- **Alerts** (`GET /api/alerts?since=<ISO cursor>`): polled about every 20 seconds while signed in. New leads alert the Sales team, new orders Sales/Buying/Shipping, handoffs their assignee, and record messages the record owner (all messages for managers and administrators). Alerts carry IDs and titles only. The browser plays a synthesised chime after the first interaction and keeps a mute toggle in local storage.

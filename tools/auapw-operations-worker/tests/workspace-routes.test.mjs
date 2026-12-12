@@ -24,7 +24,7 @@ function fixture(t,user=SALES){
  const source=new DatabaseSync(':memory:'),ops=new DatabaseSync(':memory:');t.after(()=>{source.close();ops.close();});
  for(const [table,columns] of Object.entries(SOURCE_COLUMNS))source.exec(`CREATE TABLE "${table}" (${columns.map(column=>'"'+column.key+'" '+(column.sqlType||'TEXT')).join(',')})`);
  source.exec('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT)');
- for(const file of ['schema.sql','ai-schema.sql','manual-records-schema.sql','knowledge-schema.sql','reviews-schema.sql','chat-schema.sql','dashboard-schema.sql','routing-schema.sql','crm-schema.sql','collaboration-schema.sql'])ops.exec(readFileSync(new URL('../'+file,import.meta.url),'utf8'));
+ for(const file of ['schema.sql','ai-schema.sql','manual-records-schema.sql','knowledge-schema.sql','reviews-schema.sql','chat-schema.sql','dashboard-schema.sql','routing-schema.sql','crm-schema.sql','collaboration-schema.sql','oversight-schema.sql'])ops.exec(readFileSync(new URL('../'+file,import.meta.url),'utf8'));
  const queries=[],queued=[],state={afterRead:null,onAuth:null,authCalls:0,modelCalls:0},pending=[];
  const created=new Date((Date.parse(reportingPeriods().current.from)+Date.now())/2).toISOString();
  function insert(table,row){const fields=Object.keys(row);source.prepare(`INSERT INTO "${table}" (${fields.map(field=>'"'+field+'"').join(',')}) VALUES(${fields.map(()=>'?').join(',')})`).run(...Object.values(row));}
@@ -171,4 +171,38 @@ test('a queue delivery with multiple messages processes one and retries the rest
  const acknowledgements=[],retries=[];let firstFinished=0,retryStatements=-1;
  await worker.queue({messages:[{body:{kind:'work-routing'},ack(){acknowledgements.push('first');firstFinished=f.queries.length;},retry(){retries.push('first');}},{body:{kind:'work-routing'},ack(){acknowledgements.push('second');},retry(options){retries.push('second');retryStatements=f.queries.length;assert.deepEqual(options,{delaySeconds:60});}}]},f.env,{});
  assert.deepEqual(acknowledgements,['first']);assert.deepEqual(retries,['second']);assert.equal(retryStatements,firstFinished);assert.equal(f.queries.length,firstFinished);assert.ok(firstFinished<=50,`observed ${firstFinished} queue statements`);assert.equal(f.ops.prepare('SELECT count(*) AS n FROM ops_work_assignments').get().n,2);
+});
+
+test('team oversight and alert routes require staff sessions, protect writes and keep team scope on the server',async t=>{
+ for(const blocked of [{user:null},{user:{...SALES,role:'customer'}},{user:SALES,mustEnrolTotp:true}]){
+  const f=fixture(t);f.setSession(blocked);
+  for(const path of ['/api/alerts','/api/oversight/me','/api/oversight/team','/api/oversight/teams','/api/oversight/rules'])assert.ok([401,403].includes((await f.call(path)).response.status),path);
+  for(const path of ['/api/oversight/teams','/api/oversight/rules'])assert.ok([401,403].includes((await f.call(path,{method:'POST',body:{}})).response.status),path);
+  assert.equal(f.queries.length,0);
+ }
+ const admin=fixture(t,ADMIN);
+ for(const path of ['/api/oversight/teams','/api/oversight/rules']){
+  assert.equal((await admin.call(path,{method:'POST',body:{},origin:'https://foreign.example'})).response.status,403);
+  assert.equal((await admin.call(path,{method:'POST',body:{},csrf:false})).response.status,403);
+  assert.equal((await admin.call(path,{method:'POST',body:{},contentType:'text/plain'})).response.status,415);
+ }
+ for(const path of ['/api/alerts','/api/oversight/me','/api/oversight/team'])assert.equal((await admin.call(path,{method:'POST',body:{}})).response.status,405,path);
+ const meta=await admin.call('/api/meta');assert.equal(meta.response.status,200);assert.deepEqual({read:meta.data.oversight.canRead,manage:meta.data.oversight.canManage,team:meta.data.oversight.canViewTeam,ready:meta.data.oversight.storageReady},{read:true,manage:true,team:true,ready:true});
+ const settings=await admin.call('/api/oversight/teams');assert.equal(settings.response.status,200);
+ const saved=await admin.call('/api/oversight/teams',{method:'POST',body:{requestId:crypto.randomUUID(),expectedRevision:settings.data.revision,members:[{userId:MANAGER.id,assignment:'sales_manager'},{userId:SALES.id,assignment:'sales_agent'},{userId:OTHER.id,assignment:'support_agent'}]}});
+ assert.equal(saved.response.status,200);assert.equal(saved.data.revision,settings.data.revision+1);
+ const stale=await admin.call('/api/oversight/teams',{method:'POST',body:{requestId:crypto.randomUUID(),expectedRevision:settings.data.revision,members:[]}});
+ assert.equal(stale.response.status,409);assert.equal(stale.data.code,'OVERSIGHT_REVISION_CONFLICT');
+ const rule=await admin.call('/api/oversight/rules',{method:'POST',body:{action:'create',requestId:crypto.randomUUID(),rule:{title:'Log every call outcome',description:'Record the outcome of every customer call.',team:'sales',severity:'info',checkKind:'manual',threshold:null,enabled:true}}});
+ assert.equal(rule.response.status,200);assert.equal(rule.data.rule.revision,1);
+ const manager=fixture(t,MANAGER);manager.ops.exec(admin.ops.prepare("SELECT group_concat(sql,';') s FROM (SELECT 'INSERT INTO ops_team_members VALUES('||quote(user_id)||','||quote(team)||','||is_manager||','||quote(updated_by)||','||quote(updated_at)||')' sql FROM ops_team_members)").get().s);
+ const team=await manager.call('/api/oversight/team');assert.equal(team.response.status,200);assert.deepEqual(team.data.agents.map(a=>a.id),[SALES.id]);
+ const sales=fixture(t,SALES);
+ const denied=await sales.call('/api/oversight/team');assert.equal(denied.response.status,403);assert.equal(denied.data.code,'OVERSIGHT_FORBIDDEN');
+ assert.equal((await sales.call('/api/oversight/teams')).response.status,403);
+ assert.equal((await sales.call('/api/oversight/rules',{method:'POST',body:{action:'create',requestId:crypto.randomUUID(),rule:{}}})).response.status,403);
+ const mine=await sales.call('/api/oversight/me');assert.equal(mine.response.status,200);assert.deepEqual(mine.data.records.map(r=>r.record_id).sort(),['own-lead','own-order']);
+ const first=await sales.call('/api/alerts');assert.equal(first.response.status,200);assert.deepEqual(first.data.alerts,[]);assert.match(first.data.cursor,/Z$/);
+ const bad=await sales.call('/api/alerts?since=yesterday');assert.equal(bad.response.status,400);assert.equal(bad.data.code,'OVERSIGHT_INVALID_REQUEST');
+ const rules=await sales.call('/api/oversight/rules');assert.equal(rules.response.status,200);assert.equal(rules.data.canManage,false);assert.ok(rules.data.rules.length>=4);
 });
