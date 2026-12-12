@@ -76,3 +76,23 @@ test('car scenes, login scenes and the launcher stop for paused and reduced moti
     assert.match(css, new RegExp(`@media\\(prefers-reduced-motion:reduce\\)\\{[^}]*${sel}`));
   }
 });
+
+test('photo backdrops: every page gets a served photo, motion stops, launcher clears save bars', () => {
+  const context = load();
+  const photos = vm.runInContext('MOTOR_PHOTOS', context);
+  const pick = hash => context.motorPhotoFor(hash, false);
+  for (const name of photos) {
+    assert.match(css, new RegExp(`\\.mp-photo\\[data-photo="${name}"\\]\\{background-image:url\\("/media/backdrops/${name}\\.webp\\?v=1"\\)\\}`));
+    assert.equal(context.motorPhotoUrl(name), `/media/backdrops/${name}.webp?v=1`);
+  }
+  assert.equal(context.motorPhotoUrl('../../api/x'), '/media/backdrops/coupe.webp?v=1', 'unknown names fall back to a known photo');
+  assert.equal(pick('#/admin/records/orders'), pick('#/records/orders'), 'public admin paths resolve like internal ones');
+  assert.notEqual(pick('#/records/leads'), pick('#/records/orders'));
+  assert.notEqual(pick('#/logistics/shipments'), pick('#/records/parts'));
+  for (const hash of ['#/overview', '#/unknown/page', '#/inventory/makes']) assert.ok(photos.includes(pick(hash)));
+  const stage = context.motorPhotoStageMarkup('banner', 42);
+  assert.doesNotMatch(stage, /<script|on[a-z]+=|href=|url\(/i);
+  assert.match(css, /\[data-motion="paused"\] \.motor-photo-stage \*\{animation:none!important\}/);
+  assert.match(css, /@media\(prefers-reduced-motion:reduce\)\{\.motor-photo-stage \*\{animation:none!important\}/);
+  assert.match(css, /body:has\(\.inv-savebar\) \.motor-chat-launcher\{bottom:\d+px\}/);
+});

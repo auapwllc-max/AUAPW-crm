@@ -18,6 +18,7 @@ import { inventoryMeta, getInventoryMakes, getInventoryModels, listInventoryPart
 import { pipelineMeta, getPipelineRecord, previewPrecheck, mutatePipeline, savePipelineTags, requestSuggestion, linkScheduledSuggestion, startPaidOrderChains, assignQueuedSteps } from './pipeline.js';
 import { assertCollaborationAccess, getRecordCollaboration, recordActivityInsights, mutateRecordCollaboration, getCollaborationReceipt, listHandoffs, getDepartmentSettings, saveDepartmentSettings, assignAvailableHandoffs } from './record-collaboration.js';
 import { handleLogisticsApi } from './logistics.js';
+import { backdropResponse } from './backdrops.js';
 
 export const BUILD = '2026.11.29-cloudflare.3';
 const SECURITY = {
@@ -428,6 +429,7 @@ const worker = {
     const logo=UI_HTML.match(/href="(data:image\/jpeg;base64,[A-Za-z0-9+/=]+)"/)?.[1]||'';
     return new Response(request.method==='HEAD'?null:renderPublicReviewPage(links,logo,nonce),{headers});
    }
+   if(url.pathname.startsWith('/media/backdrops/')){const media=backdropResponse(url.pathname,request.method,SECURITY);if(media)return media;}
    if(url.pathname.startsWith('/api/'))return await handleApi(request,env,ctx,url);
    if(url.pathname==='/'||url.pathname==='/admin'||url.pathname.startsWith('/admin/')){
     const nonce=token(),headers=new Headers(SECURITY);headers.set('content-type','text/html; charset=utf-8');headers.set('content-security-policy',`default-src 'self'; script-src 'nonce-${nonce}'; style-src 'self' 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);return new Response(UI_HTML.replaceAll('__CSP_NONCE__',nonce),{headers});

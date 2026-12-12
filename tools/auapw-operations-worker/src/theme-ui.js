@@ -81,6 +81,39 @@ const MOTOR_TONES={
  teal:{paint:['#bff7ea','#1fb898','#052c25'],glow:'#27d3b0'},violet:{paint:['#e2d6ff','#7c5cf0','#190f3a'],glow:'#9b7bff'}
 };
 const MOTOR_ROUTE_SCENES=[['overview','coupe','blue'],['records/leads','sedan','silver'],['records/orders','pickup','amber'],['records/parts','muscle','red'],['records/tickets','suv','teal'],['records/users','coupe','violet'],['crm','sedan','teal'],['oversight','muscle','violet'],['assistant','suv','blue'],['logistics','truck','amber'],['collaboration','sedan','amber'],['departments','suv','violet'],['knowledge','coupe','teal'],['reviews','pickup','violet'],['ai','muscle','blue'],['activity','truck','teal'],['settings','sedan','silver'],['requirements','suv','amber']];
+// Photo backdrops: original, unbranded car photos made for AUAPW and served by the worker
+// (src/backdrops.js). Each workspace gets its own photo; motion is drawn on top with CSS.
+const MOTOR_PHOTOS=['coupe','warehouse','mountain','garage','highway'],MOTOR_PHOTO_VERSION='1';
+const MOTOR_PHOTO_ROUTES=[['overview','coupe'],['records/leads','mountain'],['crm','mountain'],['records/orders','warehouse'],['inventory','warehouse'],['records/parts','garage'],['records/tickets','garage'],['records/users','coupe'],['logistics','highway'],['oversight','coupe'],['assistant','highway'],['collaboration','mountain'],['departments','warehouse'],['knowledge','garage'],['reviews','mountain'],['ai','coupe'],['activity','highway'],['settings','garage'],['requirements','warehouse']];
+let motorLoginPhoto='';
+function motorPhotoUrl(name){return `/media/backdrops/${MOTOR_PHOTOS.includes(name)?name:'coupe'}.webp?v=${MOTOR_PHOTO_VERSION}`;}
+function motorPhotoFor(hash,signedOut){
+ if(signedOut){if(!motorLoginPhoto)motorLoginPhoto=MOTOR_PHOTOS[Math.floor(Math.random()*MOTOR_PHOTOS.length)];return motorLoginPhoto;}
+ const route=motorRoute(hash),hit=MOTOR_PHOTO_ROUTES.find(([prefix])=>route===prefix||route.startsWith(prefix+'/'));
+ return hit?hit[1]:MOTOR_PHOTOS[motorHash(route)%MOTOR_PHOTOS.length];
+}
+function motorPhotoStageMarkup(kind,seed){
+ const rnd=motorRandom(seed||1);let streaks='';
+ for(let i=0;i<8;i++)streaks+=`<i class="mp-streak${rnd()<.45?' is-tail':''}" style="--y:${(50+rnd()*42).toFixed(1)}%;--d:${(2.4+rnd()*3.2).toFixed(2)}s;--delay:-${(rnd()*6).toFixed(2)}s;--w:${Math.round(12+rnd()*24)}%"></i>`;
+ return `<div class="motor-photo-stage is-${kind}" aria-hidden="true"><div class="mp-photo"></div><div class="mp-photo"></div><div class="mp-shade"></div><div class="mp-streaks">${streaks}</div><div class="mp-glint"></div></div>`;
+}
+function motorShowPhoto(stage,name){
+ if(!stage||!MOTOR_PHOTOS.includes(name)||stage.dataset.photo===name)return;
+ stage.dataset.photo=name;
+ const layers=stage.querySelectorAll('.mp-photo');if(layers.length<2)return;
+ const next=layers[0].classList.contains('is-on')?layers[1]:layers[0],prev=next===layers[0]?layers[1]:layers[0];
+ next.dataset.photo=name;
+ const reveal=()=>{if(stage.dataset.photo!==name)return;next.classList.add('is-on');prev.classList.remove('is-on');};
+ // Cross-fade only once the photo has arrived, so a page never flashes to black.
+ if(typeof Image==='function'){let done=false;const go=()=>{if(!done){done=true;reveal();}};const img=new Image();img.onload=go;img.onerror=go;setTimeout(go,2000);img.src=motorPhotoUrl(name);}else reveal();
+}
+function motorUpdatePhoto(){
+ const host=document.querySelector('.portal-backdrop');if(!host)return;
+ let stage=host.querySelector('.motor-photo-stage');
+ if(!stage){host.insertAdjacentHTML('afterbegin',motorPhotoStageMarkup('page',97));stage=host.querySelector('.motor-photo-stage');}
+ // The sign-in view stays in the page (hidden) after sign-in, so only a visible one counts.
+ motorShowPhoto(stage,motorPhotoFor(location.hash,!!document.querySelector('#auth-view:not(.hidden) .auth-story')));
+}
 function motorRandom(seed){let s=(seed>>>0)||1;return()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};}
 function motorHash(text){let h=2166136261;for(const ch of String(text)){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)>>>0;}return h;}
 function motorRoute(hash){
@@ -163,21 +196,31 @@ function motorDecorate(){
  if(launcher){const hide=!nav||motorRoute(location.hash)==='assistant/chat';if(launcher.hidden!==hide)launcher.hidden=hide;}
 }
 function motorUpdateScene(){
+ motorUpdatePhoto();
  const content=document.querySelector('.content');if(!content)return;
- const pick=motorSceneFor(location.hash),key=`${pick.model}:${pick.tone}`;
+ const pick=motorSceneFor(location.hash),photo=motorPhotoFor(location.hash,false),key=`${photo}:${pick.tone}:${pick.seed}`;
  let el=Array.from(content.children).find(child=>child.classList.contains('motor-scene'));
  if(!el){el=document.createElement('div');el.className='motor-scene';el.setAttribute('aria-hidden','true');content.prepend(el);}
- if(el.dataset.scene!==key){el.dataset.scene=key;el.innerHTML=motorSceneMarkup(pick.model,pick.tone,pick.seed);}
+ if(el.dataset.scene!==key){
+  el.dataset.scene=key;el.innerHTML=motorPhotoStageMarkup('banner',pick.seed);
+  // Same photo as the page, framed differently per workspace and edged in its own colour.
+  el.style.setProperty('--mp-glow',(MOTOR_TONES[pick.tone]||MOTOR_TONES.blue).glow);
+  el.style.setProperty('--mp-x',`${55+(pick.seed%35)}%`);
+  motorShowPhoto(el.firstElementChild,photo);
+ }
 }
 function installMotorScenes(){
  try{
   if(typeof document==='undefined')return;
   const story=document.querySelector('.auth-story');
   if(story&&!story.querySelector('.motor-login-scene')){
-   const variants=['rush','drive','engine'],variant=variants[Math.floor(Math.random()*variants.length)];
+   const variants=['photo','photo','rush','drive','engine'],variant=variants[Math.floor(Math.random()*variants.length)];
    const tones=Object.keys(MOTOR_TONES),tone=tones[Math.floor(Math.random()*tones.length)];
    story.dataset.loginScene=variant;
-   if(variant!=='engine'){document.querySelector('.auth-story .motor-engine')?.remove();
+   if(variant==='photo'){document.querySelector('.auth-story .motor-engine')?.remove();
+    story.insertAdjacentHTML('afterbegin',`<div class="motor-login-scene is-photo" aria-hidden="true">${motorPhotoStageMarkup('login',Math.floor(Math.random()*1e9))}</div>`);
+    motorShowPhoto(story.querySelector('.motor-login-scene .motor-photo-stage'),motorPhotoFor('',true));}
+   else if(variant!=='engine'){document.querySelector('.auth-story .motor-engine')?.remove();
     const models=Object.keys(MOTOR_CARS);
     story.insertAdjacentHTML('afterbegin',`<div class="motor-login-scene is-${variant}" aria-hidden="true">${variant==='rush'?motorRushMarkup(tone):motorSceneMarkup(models[Math.floor(Math.random()*models.length)],tone,Math.floor(Math.random()*1e9))}</div>`);}
   }

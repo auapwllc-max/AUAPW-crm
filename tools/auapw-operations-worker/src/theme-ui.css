@@ -224,6 +224,7 @@ td{border-bottom:1px solid #262c33}
 .motor-login-scene{position:absolute;inset:0;z-index:0;pointer-events:none}
 .motor-login-scene:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,10,14,.82) 0%,rgba(8,10,14,.55) 45%,rgba(8,10,14,.1) 70%,transparent)}
 .motor-login-scene.is-drive{top:auto;height:300px}.motor-login-scene.is-drive:after{background:linear-gradient(180deg,rgba(8,10,14,.6),transparent 40%)}
+.motor-login-scene.is-rush:after{background:linear-gradient(180deg,rgba(8,10,14,.94) 0%,rgba(8,10,14,.9) 60%,rgba(8,10,14,.35) 76%,transparent 88%)}
 .motor-rush{position:absolute;inset:0;width:100%;height:100%}
 .mr-skyline{fill:#0b1119}
 .mr-edge{stroke-width:3;opacity:.8;filter:drop-shadow(0 0 6px currentColor)}
@@ -269,3 +270,34 @@ body:has(.motor-chat-launcher:not([hidden])) .toasts{bottom:92px}
 @media(max-width:700px){.motor-chat-launcher{padding:4px}.motor-chat-launcher .launcher-label,.motor-chat-launcher .launcher-dot{display:none}.motor-chat-launcher .launcher-face{width:50px;height:50px}}
 [data-motion="paused"] .motor-chat-launcher img{animation:none!important}
 @media(prefers-reduced-motion:reduce){.motor-chat-launcher img{animation:none!important}}
+
+/* Photo backdrops: original, unbranded car photos (served by the worker) behind every page,
+   with a slow camera drift, passing head/tail-light trails and a light glint on top. The dark
+   shade keeps text readable; all of it stops with paused motion or reduced motion. */
+.motor-photo-stage{position:absolute;inset:0;overflow:hidden;pointer-events:none;background:#0b0e12}
+.portal-backdrop>svg{position:relative;z-index:1}
+.portal-backdrop:has(.mp-photo.is-on) .motor-layer{opacity:.05}.portal-backdrop:has(.mp-photo.is-on) .motor-layer.far{opacity:.03}
+.mp-photo{position:absolute;inset:-3%;background-color:#0b0e12;background-repeat:no-repeat;background-size:cover;background-position:68% 62%;opacity:0;transition:opacity 1.4s ease;will-change:opacity,transform}
+.mp-photo.is-on{opacity:1;animation:mp-drift 46s ease-in-out infinite alternate}
+.mp-photo[data-photo="coupe"]{background-image:url("/media/backdrops/coupe.webp?v=1")}.mp-photo[data-photo="warehouse"]{background-image:url("/media/backdrops/warehouse.webp?v=1")}.mp-photo[data-photo="mountain"]{background-image:url("/media/backdrops/mountain.webp?v=1")}.mp-photo[data-photo="garage"]{background-image:url("/media/backdrops/garage.webp?v=1")}.mp-photo[data-photo="highway"]{background-image:url("/media/backdrops/highway.webp?v=1")}
+@keyframes mp-drift{0%{transform:scale(1) translate3d(0,0,0)}100%{transform:scale(1.09) translate3d(-1.8%,-1.2%,0)}}
+.mp-shade,.mp-streaks,.mp-glint{position:absolute;inset:0}
+.is-page .mp-shade{background:linear-gradient(90deg,rgba(9,11,15,.9) 0%,rgba(9,11,15,.74) 28%,rgba(9,11,15,.5) 60%,rgba(9,11,15,.6) 100%),linear-gradient(180deg,rgba(9,11,15,.6) 0%,transparent 26%,transparent 66%,rgba(9,11,15,.8) 100%)}
+.is-page .mp-streaks{opacity:.5}
+.mp-streak{position:absolute;left:0;top:var(--y);width:var(--w);height:2px;border-radius:2px;background:linear-gradient(90deg,transparent,rgba(170,210,255,.8) 70%,#fff);box-shadow:0 0 10px 1px rgba(110,170,255,.55);opacity:0;animation:mp-streak var(--d) linear var(--delay) infinite}
+.mp-streak.is-tail{background:linear-gradient(90deg,transparent,rgba(255,60,80,.8) 70%,#ffd5d9);box-shadow:0 0 10px 1px rgba(255,60,80,.55);animation-direction:reverse}
+@keyframes mp-streak{0%{transform:translateX(-120%);opacity:0}12%{opacity:.95}82%{opacity:.95}100%{transform:translateX(700%);opacity:0}}
+.mp-glint{background:linear-gradient(105deg,transparent 40%,rgba(220,235,255,.07) 48%,rgba(220,235,255,.12) 50%,transparent 58%);transform:translateX(-100%);animation:mp-glint 14s ease-in-out infinite}
+@keyframes mp-glint{0%,55%{transform:translateX(-100%)}100%{transform:translateX(100%)}}
+.motor-scene{background:#0b0e12}
+.motor-scene .motor-photo-stage{z-index:0}.motor-scene .mp-photo{background-position:var(--mp-x,70%) 64%}
+.is-banner .mp-shade{background:linear-gradient(90deg,rgba(9,11,15,.85) 0%,rgba(9,11,15,.35) 40%,transparent 70%,rgba(9,11,15,.25) 100%);box-shadow:inset 0 -2px 0 var(--mp-glow,#3d9bff),inset 0 -18px 24px -18px var(--mp-glow,#3d9bff)}
+.motor-scene:after{z-index:1}
+.motor-login-scene.is-photo:after{display:none}
+.is-login .mp-photo{background-position:62% 70%}
+.is-login .mp-shade{background:linear-gradient(180deg,rgba(8,10,14,.95) 0%,rgba(8,10,14,.86) 50%,rgba(8,10,14,.4) 76%,rgba(8,10,14,.55) 100%)}
+[data-motion="paused"] .motor-photo-stage *{animation:none!important}
+@media(prefers-reduced-motion:reduce){.motor-photo-stage *{animation:none!important}.mp-photo{transition:none}}
+/* Keep the floating assistant button clear of sticky save bars (inventory editor and similar). */
+body:has(.inv-savebar) .motor-chat-launcher{bottom:88px}
+body:has(.inv-savebar) .toasts{bottom:150px}
