@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { SOURCE_COLUMNS } from '../src/schema.js';
 import {
   INVENTORY_FIELDS, SYNC_NOTICE, deriveFromName, sourceValues, isProductImageUrl, inventoryAccess, inventoryMeta,
-  refreshInventoryIndex, getInventoryMakes, getInventoryModels, listInventoryParts, getInventoryProduct,
+  refreshInventoryIndex, continueInventoryIndex, getInventoryMakes, getInventoryModels, listInventoryParts, getInventoryProduct,
   saveInventoryProduct, getInventoryQueue, publishInventoryChanges
 } from '../src/inventory.js';
 
@@ -55,7 +55,7 @@ function fixture(t) {
       });
       return bound([]);
     },
-    async batch(statements) { if (name === 'READ') throw new Error('Source writes are forbidden'); db.exec('BEGIN IMMEDIATE'); try { for (const s of statements) s._exec(); db.exec('COMMIT'); } catch (error) { db.exec('ROLLBACK'); throw error; } return statements.map(() => ({ success: true })); }
+    async batch(statements) { if (name === 'READ') throw new Error('Source writes are forbidden'); db.exec('BEGIN IMMEDIATE'); let results; try { results = statements.map(s => ({ success: true, meta: { changes: Number(s._exec().changes) } })); db.exec('COMMIT'); } catch (error) { db.exec('ROLLBACK'); throw error; } return results; }
   });
   const env = { OPS: bind(ops, 'OPS'), READ: bind(source, 'READ') };
   const now = new Date().toISOString();
@@ -112,6 +112,23 @@ test('the index groups staging products by make and model, with filters and sear
   f.source.prepare("DELETE FROM products WHERE id='p-unknown'").run();
   await buildIndex(f);
   assert.deepEqual((await getInventoryMakes(f.env, STAFF)).makes.map(m => m.make), ['Acura', 'Honda']);
+});
+
+test('the background fill indexes the whole catalog without a browser, and parallel steps never double count', async t => {
+  const f = fixture(t);
+  for (let i = 0; i < 400; i++) f.insert('products', { id: 'p-z-' + String(i).padStart(3, '0'), name: `2010 Honda Accord Engine - sample ${i}`, status: 'published', price_cents: 1000 + i });
+  const first = await continueInventoryIndex(f.env);
+  assert.equal(first.advanced, true); assert.equal(first.done, false); assert.equal(first.index.status, 'running'); assert.equal(first.index.indexed, 200);
+  const pair = await Promise.all([continueInventoryIndex(f.env), continueInventoryIndex(f.env)]);
+  assert.equal(pair.filter(r => r.advanced).length, 1, 'only one of two parallel steps lands');
+  const last = await continueInventoryIndex(f.env);
+  assert.equal(last.done, true); assert.equal(last.index.status, 'ready');
+  assert.equal(last.index.indexed, 405); assert.equal(f.ops.prepare('SELECT COUNT(*) AS n FROM ops_catalog_index').get().n, 405);
+  assert.equal(f.ops.prepare("SELECT COUNT(*) AS n FROM events WHERE action='inventory_index_refreshed'").get().n, 1);
+  const idle = await continueInventoryIndex(f.env);
+  assert.equal(idle.advanced, false); assert.equal(idle.done, true); assert.equal(idle.index.indexed, 405);
+  const again = await continueInventoryIndex(f.env, { restart: true });
+  assert.equal(again.advanced, true); assert.equal(again.index.indexed, 200);
 });
 
 test('only administrators and the buying team can edit; everyone else with inventory access reads', async t => {

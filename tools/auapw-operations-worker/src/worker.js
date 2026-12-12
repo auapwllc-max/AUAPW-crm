@@ -14,7 +14,7 @@ import { getDashboardMetrics, getOrderCosts, saveOrderCosts, getCostRequest } fr
 import { workRoutingMeta, getWorkAvailability, getAvailabilityRequest, setWorkAvailability, heartbeatWorkAvailability, assignAvailableWork, getTeamPresence } from './work-routing.js';
 import { getCrmWorkspace, getCommunicationSettings, saveCommunicationSettings, mutateCrmFollowup, getCrmRequest } from './crm.js';
 import { oversightMeta, getMyWork, getTeamOverview, getTeamSettings, saveTeamSettings, listWorkRules, mutateWorkRule, getAlerts } from './oversight.js';
-import { inventoryMeta, getInventoryMakes, getInventoryModels, listInventoryParts, getInventoryProduct, saveInventoryProduct, getInventoryQueue, publishInventoryChanges, refreshInventoryIndex } from './inventory.js';
+import { inventoryMeta, getInventoryMakes, getInventoryModels, listInventoryParts, getInventoryProduct, saveInventoryProduct, getInventoryQueue, publishInventoryChanges, refreshInventoryIndex, continueInventoryIndex } from './inventory.js';
 import { pipelineMeta, getPipelineRecord, previewPrecheck, mutatePipeline, savePipelineTags, requestSuggestion, linkScheduledSuggestion, startPaidOrderChains, assignQueuedSteps } from './pipeline.js';
 import { assertCollaborationAccess, getRecordCollaboration, recordActivityInsights, mutateRecordCollaboration, getCollaborationReceipt, listHandoffs, getDepartmentSettings, saveDepartmentSettings, assignAvailableHandoffs } from './record-collaboration.js';
 import { handleLogisticsApi } from './logistics.js';
@@ -165,7 +165,7 @@ async function handleApi(request,env,ctx,url){
   if(path==='/api/inventory/parts'){if(request.method!=='GET')return readOnly('Inventory browsing is read-only.');return json(await listInventoryParts(env,user,url.searchParams),200,headers);}
   if(path==='/api/inventory/queue'){if(request.method!=='GET')return readOnly('Use Publish to website to request a publish.');return json(await getInventoryQueue(env,user),200,headers);}
   if(path==='/api/inventory/edits'){if(request.method!=='POST')return readOnly('Use the product editor to save changes.');jsonOnly('product edit');return json(await saveInventoryProduct(env,user,await body(request,65536),{verifySession:liveSessionVerifier(env,request)}),200,headers);}
-  if(path==='/api/inventory/index'){if(request.method!=='POST')return readOnly('Use Refresh index to rebuild the browse index.');jsonOnly('index request');return json(await refreshInventoryIndex(env,user,await body(request,2048),{verifySession:liveSessionVerifier(env,request)}),200,headers);}
+  if(path==='/api/inventory/index'){if(request.method!=='POST')return readOnly('Use Refresh index to rebuild the browse index.');jsonOnly('index request');{const result=await refreshInventoryIndex(env,user,await body(request,2048),{verifySession:liveSessionVerifier(env,request)});if(!result.done){const kick=kickInventoryIndex(env).catch(()=>{});if(typeof ctx?.waitUntil==='function')ctx.waitUntil(kick);else await kick;}return json(result,200,headers);}}
   if(path==='/api/inventory/publish'){if(request.method!=='POST')return readOnly('Use Publish to website to request a publish.');jsonOnly('publish request');return json(await publishInventoryChanges(env,user,await body(request,2048),{verifySession:liveSessionVerifier(env,request)}),200,headers);}
   const inventoryProduct=path.match(/^\/api\/inventory\/products\/([^/]+)$/);
   if(inventoryProduct){if(request.method!=='GET')return readOnly('Product reads use GET. Save changes through the product editor.');let id;try{id=decodeURIComponent(inventoryProduct[1]);}catch{fail('Choose a valid product reference.');}return json(await getInventoryProduct(env,user,id),200,headers);}
@@ -399,7 +399,29 @@ async function verifyRuntime(env){
  await run(env.OPS,"INSERT INTO deploy_checks(id,status,details) VALUES('data-runtime',?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,details=excluded.details,created_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",[checks.every(c=>c.ok)?'passed':'failed',JSON.stringify({build:BUILD,modules:checks})]);
 }
 
+// Inventory auto-fill: one queue chain indexes the staging catalog 200 products at a time, with a pause
+// between batches so the shared catalog database is never flooded. Only one chain runs: a step whose chain
+// is no longer the current one stops, and a new chain starts only when the last step is over 5 minutes old.
+const INVENTORY_CHAIN_KEY='inventory_index_chain',INVENTORY_STEP_DELAY=20;
+async function inventoryChainState(env){const row=await one(env.OPS,'SELECT value FROM settings WHERE key=?',[INVENTORY_CHAIN_KEY]);try{const value=JSON.parse(row?.value||'{}');return value&&typeof value==='object'?value:{};}catch{return {};}}
+async function sendInventoryStep(env,chain,delaySeconds=INVENTORY_STEP_DELAY){
+ if(typeof env.AI_QUEUE?.send!=='function')return false;
+ await run(env.OPS,"INSERT INTO settings(key,value,updated_by) VALUES(?,?,'system') ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_by='system',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",[INVENTORY_CHAIN_KEY,JSON.stringify({chain,at:Date.now()})]);
+ await env.AI_QUEUE.send({kind:'inventory-index',chain},{contentType:'json',delaySeconds});return true;
+}
+export async function kickInventoryIndex(env){
+ const state=await one(env.OPS,'SELECT status FROM ops_catalog_index_state WHERE id=1');if(!state||state.status==='ready')return false;
+ const current=await inventoryChainState(env);if(current.chain&&Date.now()-Number(current.at||0)<5*60e3)return false;
+ return sendInventoryStep(env,crypto.randomUUID(),5);
+}
+export async function runInventoryStep(env,body){
+ const current=await inventoryChainState(env);if(typeof body?.chain!=='string'||current.chain!==body.chain)return {stopped:true};
+ const result=await continueInventoryIndex(env);if(result.advanced&&!result.done)await sendInventoryStep(env,body.chain);
+ return result;
+}
+
 export async function scheduledRun(env){
+ try{await kickInventoryIndex(env);}catch{console.error(JSON.stringify({event:'inventory_index_kick_failed'}));}
  // Give routing its own invocation and D1 budget. Presence heartbeats also
  // dispatch bounded work directly; routing remains independent of AI policy.
  if(typeof env.AI_QUEUE?.send==='function')await env.AI_QUEUE.send({kind:'work-routing'},{contentType:'json'});
@@ -459,6 +481,10 @@ const worker = {
    if(index>0){message.retry({delaySeconds:60});continue;}
    if(message.body?.kind==='department-routing'){
     try{await assignAvailableHandoffs(env,{limit:2});message.ack();}catch{console.error(JSON.stringify({event:'department_routing_queue_retry'}));message.retry({delaySeconds:60});}
+    continue;
+   }
+   if(message.body?.kind==='inventory-index'){
+    try{await runInventoryStep(env,message.body);message.ack();}catch{console.error(JSON.stringify({event:'inventory_index_queue_retry'}));message.retry({delaySeconds:120});}
     continue;
    }
    if(message.body?.kind==='work-routing'){

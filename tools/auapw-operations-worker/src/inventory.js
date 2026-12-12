@@ -309,8 +309,24 @@ export async function refreshInventoryIndex(env,user,input,{verifySession}={}){
  if(input.restart!==undefined&&typeof input.restart!=='boolean')issue('Choose whether to restart the index.');
  const access=await inventoryAccess(env,user);if(!access.canRefreshIndex)issue('Your role cannot refresh the inventory index.',403,'INVENTORY_FORBIDDEN');
  await verify(user,verifySession);
+ const result=await indexNextBatch(env,user,{restart:input.restart===true});
+ return {ok:true,done:result.done,index:result.index};
+}
+
+const INDEX_SYSTEM=Object.freeze({id:'system',name:'Inventory auto-fill',role:'admin'});
+/** Background fill: index one more batch of the staging catalog without a browser open. It only reads the
+ * staging catalog and writes the operations index. A new run starts only when the index is empty or when
+ * `restart` is set; a finished index is left alone. `advanced` is false when another worker already took
+ * this batch, so parallel chains stop instead of multiplying. */
+export async function continueInventoryIndex(env,{restart=false}={}){
+ const state=await indexState(env);
+ if(!restart&&state.status==='ready')return {ok:true,done:true,advanced:false,index:indexSummary(state)};
+ return {ok:true,...await indexNextBatch(env,INDEX_SYSTEM,{restart:restart||state.status!=='running'})};
+}
+
+async function indexNextBatch(env,user,{restart=false}={}){
  const state=await indexState(env),time=new Date().toISOString();
- const fresh=input.restart===true||state.status!=='running'||!state.run_id;
+ const fresh=restart||state.status!=='running'||!state.run_id;
  const runId=fresh?crypto.randomUUID():state.run_id,cursor=fresh?'':String(state.cursor||'');
  const products=await source(env,`SELECT ${READ_COLUMNS} FROM products WHERE id>? ORDER BY id LIMIT ${INDEX_BATCH}`,[cursor]);
  const ids=JSON.stringify(products.map(row=>String(row.id)));
@@ -324,15 +340,21 @@ export async function refreshInventoryIndex(env,user,input,{verifySession}={}){
  const rows=products.map(product=>{const id=String(product.id),saved=overlayBy.get(id)||{};const values={...sourceValues({product,fitments:fitBy.get(id)||[],images:imageBy.get(id)||[],categories:refs.categories,brands:refs.brands,makes:refs.makes.map(row=>row.name)}),...saved};return indexRow(id,values,Object.keys(saved).length>0,runId,time);});
  const done=products.length<INDEX_BATCH,next=products.length?String(products[products.length-1].id):cursor;
  const indexed=(fresh?0:Number(state.indexed||0))+rows.length;
+ // A continuing batch only lands while the run and cursor are still the ones it read.
+ const guard=fresh?'true':'(SELECT run_id FROM ops_catalog_index_state WHERE id=1)=? AND (SELECT cursor FROM ops_catalog_index_state WHERE id=1)=?',guardParams=fresh?[]:[runId,cursor];
+ const where=fresh?'id=1':'id=1 AND run_id=? AND cursor=?';
  const statements=[];
- if(rows.length)statements.push(env.OPS.prepare(INDEX_UPSERT.replace('__GUARD__','true')).bind(JSON.stringify(rows)));
+ if(rows.length)statements.push(env.OPS.prepare(INDEX_UPSERT.replace('__GUARD__',guard)).bind(JSON.stringify(rows),...guardParams));
  if(done){
-  statements.push(env.OPS.prepare('DELETE FROM ops_catalog_index WHERE run_id<>?').bind(runId));
-  statements.push(env.OPS.prepare("UPDATE ops_catalog_index_state SET run_id=?,cursor='',status='ready',indexed=?,started_at=COALESCE(CASE WHEN ? THEN ? END,started_at),finished_at=?,updated_by=? WHERE id=1").bind(runId,indexed,fresh?1:0,time,time,user.id));
-  statements.push(env.OPS.prepare('INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,outcome,detail,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),user.id,String(user.name||'').slice(0,200),user.role,'inventory_index_refreshed','parts','','completed',`Inventory browse index refreshed: ${indexed} products. Source products were read only.`,time));
- }else statements.push(env.OPS.prepare("UPDATE ops_catalog_index_state SET run_id=?,cursor=?,status='running',indexed=?,started_at=CASE WHEN ? THEN ? ELSE started_at END,finished_at=NULL,updated_by=? WHERE id=1").bind(runId,next,indexed,fresh?1:0,time,user.id));
- try{await env.OPS.batch(statements);}catch(error){storage(error);}
- return {ok:true,done,index:indexSummary(await indexState(env))};
+  statements.push(env.OPS.prepare(`DELETE FROM ops_catalog_index WHERE run_id<>? AND ${fresh?'true':'(SELECT cursor FROM ops_catalog_index_state WHERE id=1)=?'}`).bind(runId,...(fresh?[]:[cursor])));
+  statements.push(env.OPS.prepare(`UPDATE ops_catalog_index_state SET run_id=?,cursor='',status='ready',indexed=?,started_at=COALESCE(CASE WHEN ? THEN ? END,started_at),finished_at=?,updated_by=? WHERE ${where}`).bind(runId,indexed,fresh?1:0,time,time,user.id,...guardParams));
+  statements.push(env.OPS.prepare("INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,outcome,detail,created_at) SELECT ?,?,?,?,?,?,?,?,?,? WHERE (SELECT run_id FROM ops_catalog_index_state WHERE id=1)=? AND (SELECT finished_at FROM ops_catalog_index_state WHERE id=1)=?").bind(crypto.randomUUID(),user.id,String(user.name||'').slice(0,200),user.role,'inventory_index_refreshed','parts','','completed',`Inventory browse index refreshed: ${indexed} products. Source products were read only.`,time,runId,time));
+ }else statements.push(env.OPS.prepare(`UPDATE ops_catalog_index_state SET run_id=?,cursor=?,status='running',indexed=?,started_at=CASE WHEN ? THEN ? ELSE started_at END,finished_at=NULL,updated_by=? WHERE ${where}`).bind(runId,next,indexed,fresh?1:0,time,user.id,...guardParams));
+ const stateStep=done?statements.length-2:statements.length-1;
+ let results;try{results=await env.OPS.batch(statements);}catch(error){storage(error);}
+ const after=await indexState(env),changed=results?.[stateStep]?.meta?.changes;
+ const advanced=typeof changed==='number'?changed>0:after.run_id===runId&&(done?after.status==='ready':after.cursor===next&&after.status==='running');
+ return {done,advanced,index:indexSummary(after)};
 }
 
 function browseFilters(params){
