@@ -5,6 +5,7 @@ import vm from 'node:vm';
 
 const code = readFileSync(new URL('../src/theme-ui.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/theme-ui.css', import.meta.url), 'utf8');
+const html = readFileSync(new URL('../src/ui.html', import.meta.url), 'utf8');
 
 function load() {
   const context = { console, Math, Number, String, Promise };
@@ -43,3 +44,11 @@ test('every theme animation stops for paused motion and reduced-motion users', (
   assert.match(css, /@media\(prefers-reduced-motion:reduce\)\{[^@]*\.motor-gear[^@]*animation:none!important/);
   assert.match(css, /@supports not/, 'solid fallback where blur is unavailable');
 });
+
+test('theme assets embed safely in the portal page', () => {
+  assert.doesNotMatch(code, /<\/script/i);
+  assert.doesNotMatch(css, /<\/style/i);
+  assert.ok(html.includes('__THEME_UI_CODE__') && html.includes('__THEME_UI_STYLES__'), 'theme insertion points exist');
+  assert.ok(html.indexOf('__THEME_UI_STYLES__') > html.indexOf('__OVERSIGHT_UI_STYLES__'), 'theme styles load last so they win the cascade');
+});
+
