@@ -133,3 +133,29 @@ test('the invitation page and its two public endpoints work without a session an
   assert.equal((await post('/api/invites/accept', { token, password: 'Gearbox-Orbit-58' })).status, 404);
   const anon = await worker.fetch(new Request(ORIGIN + '/api/invites'), f.env, {}); assert.notEqual(anon.status, 200, 'the invite list needs a signed-in administrator'); assert.equal((await anon.json()).rows, undefined);
 });
+
+test('team activity shows every user, who is online, their counts and one feed, for admins and managers only', async t => {
+  const { getTeamActivity } = await import('../src/team-activity.js');
+  const f = fixture(t);
+  f.ops.exec(readFileSync(new URL('../routing-schema.sql', import.meta.url), 'utf8'));
+  f.env.READ = f.env.IDENTITY;
+  const add = (id, name, role) => f.identity.prepare("INSERT INTO users(id,email,name,role,is_active) VALUES(?,?,?,?,1)").run(id, id + '@example.invalid', name, role);
+  add('u-sales', 'Sam Sales', 'sales'); add('u-fin', 'Fay Finance', 'staff'); add('u-idle', 'Ida Idle', 'staff');
+  const now = new Date().toISOString(), later = new Date(Date.now() + 60000).toISOString();
+  f.ops.prepare("INSERT INTO ops_staff_presence(user_id,user_role,heartbeat_at,lease_expires_at) VALUES('u-sales','sales',?,?)").run(now, later);
+  f.ops.prepare("INSERT INTO ops_team_members(user_id,team,is_manager,updated_by,updated_at) VALUES('u-sales','sales',0,'x',?)").run(now);
+  f.ops.prepare("INSERT INTO ops_finance_members(user_id,updated_by,updated_at) VALUES('u-fin','x',?)").run(now);
+  const ev = (actor, name, action) => f.ops.prepare("INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,created_at) VALUES(?,?,?,?,?,'leads',?)").run(rid(), actor, name, 'sales', action, new Date().toISOString());
+  ev('u-sales', 'Sam Sales', 'user_signed_in'); ev('u-sales', 'Sam Sales', 'record_opened'); ev('u-sales', 'Sam Sales', 'note_added'); ev('u-fin', 'Fay Finance', 'invoice_created');
+  await rejects(getTeamActivity(f.env, STAFF, new URLSearchParams()), 403, 'ACTIVITY_FORBIDDEN');
+  await rejects(getTeamActivity(f.env, ADMIN, new URLSearchParams('window=year')), 400);
+  const view = await getTeamActivity(f.env, { ...ADMIN, role: 'manager' }, new URLSearchParams('window=today'));
+  assert.equal(view.users.length, 3); assert.equal(view.users[0].id, 'u-sales'); assert.equal(view.users[0].online, true);
+  assert.deepEqual(view.users[0].counts.signins, 1); assert.equal(view.users[0].counts.total, 3); assert.deepEqual(view.users[0].teams, ['sales']);
+  assert.deepEqual(view.users.find(u => u.id === 'u-fin').teams, ['finance']);
+  assert.equal(view.users.find(u => u.id === 'u-idle').counts.total, 0);
+  assert.equal(view.totals.online, 1); assert.equal(view.totals.activeInWindow, 2); assert.equal(view.feed.length, 4);
+  assert.equal(view.feed.find(e => e.action === 'invoice_created').label, 'Created an invoice');
+  const one = await getTeamActivity(f.env, ADMIN, new URLSearchParams('window=7d&user=u-fin'));
+  assert.deepEqual(one.feed.map(e => e.actorId), ['u-fin']);
+});
