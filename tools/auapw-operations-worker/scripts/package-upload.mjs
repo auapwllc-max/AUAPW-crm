@@ -32,6 +32,7 @@ export const SOURCE_INPUT_NAMES = Object.freeze([
   'src/theme-ui.js', 'src/theme-ui.css',
   'src/inventory-ui.js', 'src/inventory-ui.css', 'inventory-schema.sql',
   'src/owner-alerts-ui.js', 'src/owner-alerts-ui.css', 'owner-alerts-schema.sql',
+  'src/finance-ui.js', 'src/finance-ui.css', 'finance-schema.sql',
   '../../lib/knowledge-starters.ts', '../../lib/knowledge-policy.ts',
   'scripts/build.mjs', 'scripts/generate-knowledge.mjs', '../../docs/AUAPW_MASTER_REQUIREMENTS_INDEX.md',
 ]);
