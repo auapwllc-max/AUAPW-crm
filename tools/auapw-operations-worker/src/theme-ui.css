@@ -301,3 +301,56 @@ body:has(.motor-chat-launcher:not([hidden])) .toasts{bottom:92px}
 /* Keep the floating assistant button clear of sticky save bars (inventory editor and similar). */
 body:has(.inv-savebar) .motor-chat-launcher{bottom:88px}
 body:has(.inv-savebar) .toasts{bottom:150px}
+
+/* Walking, talking mechanic. Legs, body and head are clipped layers of one cut-out picture:
+   the legs swing from the hips, the body bobs, the head nods and the mouth moves while he talks. */
+.motor-buddy{position:fixed;left:calc(var(--mb-left,0px) + 18px);bottom:0;z-index:64;pointer-events:none;transform:translateX(-260px);opacity:0;transition:transform 2.3s linear,opacity .5s ease}
+.motor-buddy[hidden]{display:none}
+.motor-buddy.is-in{transform:translateX(0);opacity:1}
+.motor-buddy.is-leaving{transform:translateX(min(70vw,900px));opacity:0;transition:transform 2.6s linear,opacity .6s ease 2s}
+.mb-walker{position:relative;display:flex;align-items:flex-end;gap:10px}
+.mb-figure{position:relative;display:block;height:170px;padding:0;margin:0;border:0;background:none;cursor:pointer;pointer-events:auto;filter:drop-shadow(0 10px 14px rgba(0,0,0,.6)) drop-shadow(0 0 10px rgba(61,155,255,.25))}
+.is-stand .mb-figure{aspect-ratio:179/420}.is-wrench .mb-figure{aspect-ratio:292/420}
+.mb-figure:focus-visible{outline:2px solid var(--neon,#3d9bff);outline-offset:4px;border-radius:8px}
+.mb-part{position:absolute;inset:0;display:block}
+.mb-part img{display:block;width:100%;height:100%;user-select:none;-webkit-user-drag:none}
+.mb-torso{z-index:2}.mb-head{z-index:3}.mb-leg{z-index:1}
+/* Figure "stand": hips at 47%, collar at 16%. */
+.is-stand .mb-leg-l{clip-path:polygon(22% 42%,50% 42%,50% 57%,46% 80%,37% 100%,3% 100%,15% 80%,20% 60%);transform-origin:36% 46%}
+.is-stand .mb-leg-r{clip-path:polygon(50% 42%,78% 42%,80% 60%,85% 80%,97% 100%,63% 100%,54% 80%,50% 57%);transform-origin:64% 46%}
+.is-stand .mb-torso{clip-path:polygon(0 0,35% 0,35% 15.5%,44% 16.5%,56% 16.5%,65% 15.5%,65% 0,100% 0,100% 62%,80% 62%,79% 46%,21% 46%,20% 62%,0 62%)}
+.is-stand .mb-head{clip-path:polygon(35% 0,65% 0,65% 15.5%,56% 16.6%,44% 16.6%,35% 15.5%);transform-origin:50% 16%}
+.is-stand .mb-mouth{left:46.5%;top:12.1%;width:6.5%}
+/* Figure "wrench": the left wrench stays on the body layer. */
+.is-wrench .mb-leg-l{clip-path:polygon(27% 42%,49% 42%,49% 57%,46% 80%,40% 100%,17% 100%,25% 80%,27% 62%);transform-origin:38% 46%}
+.is-wrench .mb-leg-r{clip-path:polygon(49% 42%,64% 42%,66% 62%,70% 80%,76% 100%,55% 100%,53% 80%,49% 57%);transform-origin:57% 46%}
+.is-wrench .mb-torso{clip-path:polygon(0 0,38% 0,38% 14.5%,44% 15.5%,54% 15.5%,56% 14.5%,56% 0,100% 0,100% 62%,66% 62%,64% 46%,43% 46%,42% 64%,0 64%)}
+.is-wrench .mb-head{clip-path:polygon(38% 0,56% 0,56% 14.5%,54% 15.6%,44% 15.6%,38% 14.5%);transform-origin:47% 15.5%}
+.is-wrench .mb-mouth{left:44.3%;top:12%;width:4.6%}
+.mb-mouth{position:absolute;height:1.3%;border-radius:50%;background:radial-gradient(ellipse at 50% 40%,#08090b 0 55%,#2a2e33 100%);box-shadow:0 0 0 .5px rgba(255,255,255,.18);transform:scaleY(.25);transform-origin:50% 0;opacity:0;transition:opacity .2s}
+.is-talking .mb-mouth{opacity:.92;animation:mb-talk .26s ease-in-out infinite alternate}
+.is-talking .mb-head{animation:mb-nod 1.3s ease-in-out infinite}
+.is-talking .mb-torso{animation:mb-breathe 1.3s ease-in-out infinite}
+@keyframes mb-talk{0%{transform:scaleY(.25)}45%{transform:scaleY(1.1)}70%{transform:scaleY(.55)}100%{transform:scaleY(1.35)}}
+@keyframes mb-nod{0%,100%{transform:rotate(0)}30%{transform:rotate(-3deg) translateY(.4%)}65%{transform:rotate(2.5deg)}}
+@keyframes mb-breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(-.6%)}}
+/* Walk cycle: legs swing in opposite directions while the whole figure bobs and sways. */
+.is-walking .mb-figure{animation:mb-bob .5s ease-in-out infinite alternate}
+.is-walking .mb-leg-l{animation:mb-stride .5s ease-in-out infinite alternate}
+.is-walking .mb-leg-r{animation:mb-stride .5s ease-in-out infinite alternate-reverse}
+.is-walking .mb-head{animation:mb-headbob .5s ease-in-out infinite alternate}
+@keyframes mb-stride{0%{transform:rotate(-9deg)}100%{transform:rotate(9deg)}}
+@keyframes mb-bob{0%{transform:translateY(0) rotate(-1.4deg)}100%{transform:translateY(-5px) rotate(1.4deg)}}
+@keyframes mb-headbob{0%{transform:rotate(1.5deg)}100%{transform:rotate(-1.5deg)}}
+/* Speech bubble. */
+.mb-bubble{position:relative;align-self:flex-start;margin-top:4px;max-width:260px;padding:12px 14px 10px;border:1px solid #8fa0b3;border-radius:16px 16px 16px 4px;background:linear-gradient(180deg,#232a33,#151a20);color:#eef3f8;font-size:13.5px;line-height:1.45;box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 0 0 3px rgba(61,155,255,.16),0 16px 30px rgba(0,0,0,.55);opacity:0;transform:translateY(8px) scale(.96);transform-origin:0 100%;transition:opacity .3s,transform .3s var(--ease-out,ease);pointer-events:none}
+.mb-bubble:before{content:"";position:absolute;left:-8px;bottom:14px;width:14px;height:14px;background:#191f26;border-left:1px solid #8fa0b3;border-bottom:1px solid #8fa0b3;transform:rotate(45deg)}
+.is-said .mb-bubble{opacity:1;transform:none;pointer-events:auto}
+.mb-text{margin:0 0 8px}
+.mb-actions{display:flex;gap:8px;flex-wrap:wrap}
+.mb-actions button{padding:5px 10px;border:1px solid #6f7b88;border-radius:20px;background:linear-gradient(180deg,#39414b,#22282f);color:#eef3f8;font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.mb-actions .mb-ask{border-color:var(--neon,#3d9bff);box-shadow:0 0 10px rgba(61,155,255,.3)}
+.mb-actions button:focus-visible{outline:2px solid var(--neon,#3d9bff);outline-offset:2px}
+@media(max-width:700px){.motor-buddy{left:8px;bottom:70px}.mb-figure{height:120px}.mb-bubble{max-width:200px;font-size:12.5px}}
+[data-motion="paused"] .motor-buddy *{animation:none!important}[data-motion="paused"] .motor-buddy{transition:opacity .3s}
+@media(prefers-reduced-motion:reduce){.motor-buddy *{animation:none!important}.motor-buddy{transition:opacity .3s}}

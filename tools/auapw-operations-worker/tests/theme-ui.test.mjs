@@ -96,3 +96,24 @@ test('photo backdrops: every page gets a served photo, motion stops, launcher cl
   assert.match(css, /@media\(prefers-reduced-motion:reduce\)\{\.motor-photo-stage \*\{animation:none!important\}/);
   assert.match(css, /body:has\(\.inv-savebar\) \.motor-chat-launcher\{bottom:\d+px\}/);
 });
+
+test('walking mechanic: a tip per page, safe markup, session-only memory, motion stops', () => {
+  const context = load();
+  const line = hash => context.motorBuddyLine(hash);
+  assert.equal(line('#/records/orders').figure, 'wrench');
+  assert.equal(line('#/admin/records/orders').key, line('#/records/orders').key, 'public admin paths resolve like internal ones');
+  assert.equal(line('#/overview').figure, 'stand');
+  assert.notEqual(line('#/records/leads').text, line('#/records/orders').text);
+  assert.ok(line('#/unknown/page').text.length > 0, 'unknown pages still get a short tip');
+  for (const figure of ['stand', 'wrench']) {
+    const markup = context.motorBuddyMarkup(figure);
+    assert.doesNotMatch(markup, /<script|on[a-z]+=|href=/i);
+    assert.match(markup, /data-route="assistant\/chat"/);
+    assert.match(markup, /class="mb-close"/);
+    assert.match(markup, /src="data:image\/webp;base64,/);
+  }
+  assert.match(code, /function motorBuddySpeak[\s\S]*?\.textContent=/, 'tips are set as text, never HTML');
+  assert.match(code, /sessionStorage/);
+  assert.match(css, /\[data-motion="paused"\] \.motor-buddy \*\{animation:none!important\}/);
+  assert.match(css, /@media\(prefers-reduced-motion:reduce\)\{[^}]*\.motor-buddy \*\{animation:none!important\}/);
+});

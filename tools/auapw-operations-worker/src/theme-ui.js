@@ -225,9 +225,90 @@ function installMotorScenes(){
     story.insertAdjacentHTML('afterbegin',`<div class="motor-login-scene is-${variant}" aria-hidden="true">${variant==='rush'?motorRushMarkup(tone):motorSceneMarkup(models[Math.floor(Math.random()*models.length)],tone,Math.floor(Math.random()*1e9))}</div>`);}
   }
   motorUpdateScene();motorDecorate();
-  if(typeof window!=='undefined')['hashchange','popstate'].forEach(type=>window.addEventListener(type,()=>{motorUpdateScene();motorDecorate();}));
-  if(typeof MutationObserver==='function'&&document.body){let queued=false;new MutationObserver(()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;motorUpdateScene();motorDecorate();});}).observe(document.body,{childList:true,subtree:true});}
+  if(typeof window!=='undefined')['hashchange','popstate'].forEach(type=>window.addEventListener(type,()=>{motorUpdateScene();motorDecorate();motorBuddyGo();}));
+  if(typeof MutationObserver==='function'&&document.body){let queued=false;new MutationObserver(()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;motorUpdateScene();motorDecorate();motorBuddyGo();});}).observe(document.body,{childList:true,subtree:true});}
  }catch(error){console.warn('AUAPW car scenes skipped:',error?.message||error);}
+}
+// Walking, talking mechanic: the AUAPW mascot walks in on each new workspace, says a short tip
+// (spoken aloud only when the person has turned read-aloud on, or clicks him), then walks off.
+// Built from the supplied cut-outs: legs, body and head are clipped layers of the same picture.
+const MOTOR_BUDDY_LINES=[
+ ['overview','stand','Hi team! Your dashboard shows today’s leads, orders and your work queue. Click me any time you need a hand.'],
+ ['records/leads','stand','New leads first: reply fast, note the make, model and year, then quote the part.'],
+ ['crm','stand','Follow-ups due today are at the top. A quick call beats a long email.'],
+ ['records/orders','wrench','Before an order moves to Paid, check the payment is confirmed.'],
+ ['records/parts','wrench','Match the part to the vehicle’s make, model, year and engine before you quote.'],
+ ['inventory','wrench','Pick a brand, then a model, to see every part we stock for it.'],
+ ['logistics','wrench','Track each shipment here, and tick the tasks as the part moves.'],
+ ['records/tickets','stand','Keep customers posted. A short update beats a long wait.'],
+ ['assistant','stand','Ask me about any AUAPW work. I can help with drafts and next steps.'],
+ ['oversight','stand','Here’s your work for today. Start with the oldest items.'],
+ ['records/users','stand','Give each teammate only the access their job needs.']
+];
+const MOTOR_BUDDY_OFF='auapw-buddy-off',MOTOR_BUDDY_SEEN='auapw-buddy-seen';
+let motorBuddyTimers=[],motorBuddyRoute=null;
+function motorBuddyLine(hash){
+ const route=motorRoute(hash),hit=MOTOR_BUDDY_LINES.find(([prefix])=>route===prefix||route.startsWith(prefix+'/'));
+ return hit?{key:hit[0],figure:hit[1],text:hit[2]}:{key:route.split('/')[0]||'overview',figure:'stand',text:'Need help? Click Ask AUAPW AI any time.'};
+}
+function motorBuddyMarkup(figure){
+ const src=MOTOR_MASCOTS[figure]||MOTOR_MASCOTS.stand,img=`<img src="${src}" alt="" draggable="false">`;
+ return `<div class="mb-walker"><button type="button" class="mb-figure" aria-label="AUAPW mechanic: hear the tip again">`+
+  `<span class="mb-part mb-leg mb-leg-l">${img}</span><span class="mb-part mb-leg mb-leg-r">${img}</span>`+
+  `<span class="mb-part mb-torso">${img}</span><span class="mb-part mb-head">${img}<i class="mb-mouth"></i></span></button>`+
+  `<div class="mb-bubble" role="status" aria-live="polite"><p class="mb-text"></p><span class="mb-actions"><button type="button" class="mb-ask" data-route="assistant/chat">Ask AUAPW AI</button><button type="button" class="mb-close" aria-label="Send the mechanic on a break for this session">Not now</button></span></div></div>`;
+}
+function motorBuddyStore(kind,value){try{if(typeof sessionStorage==='undefined')return null;if(value===undefined)return sessionStorage.getItem(kind);sessionStorage.setItem(kind,value);}catch{}return null;}
+function motorBuddyClear(){motorBuddyTimers.forEach(clearTimeout);motorBuddyTimers=[];}
+function motorBuddyLater(ms,fn){motorBuddyTimers.push(setTimeout(fn,ms));}
+function motorBuddySpeak(el,text,aloud){
+ el.querySelector('.mb-text').textContent=text;el.classList.add('is-talking');
+ let spoke=false;
+ if(aloud&&typeof voiceSpeak==='function')try{spoke=!!voiceSpeak(text);}catch{spoke=false;}
+ const ms=Math.min(9000,Math.max(2200,text.length*62));
+ const stop=()=>{if(spoke&&typeof voiceSpeaking==='function'&&voiceSpeaking())return motorBuddyLater(300,stop);el.classList.remove('is-talking');};
+ motorBuddyLater(ms,stop);return ms;
+}
+function motorBuddyHide(el){motorBuddyClear();el.classList.remove('is-in','is-walking','is-talking','is-leaving','is-said');el.hidden=true;}
+function motorBuddyGo(force){
+ if(typeof document==='undefined'||!document.body)return;
+ const signedIn=document.querySelector('.sidebar [data-route]')&&!document.querySelector('#auth-view:not(.hidden)');
+ let el=document.getElementById('motor-buddy');
+ if(!signedIn||motorBuddyStore(MOTOR_BUDDY_OFF)==='1'){if(el&&!el.hidden)motorBuddyHide(el);return;}
+ const line=motorBuddyLine(location.hash);
+ if(!force){
+  if(line.key===motorBuddyRoute)return;motorBuddyRoute=line.key;
+  if(motorRoute(location.hash)==='assistant/chat')return;
+  const seen=(motorBuddyStore(MOTOR_BUDDY_SEEN)||'').split('|');if(seen.includes(line.key))return;
+  motorBuddyStore(MOTOR_BUDDY_SEEN,seen.concat(line.key).slice(-30).join('|'));
+ }
+ if(!el){
+  document.body.insertAdjacentHTML('beforeend','<div id="motor-buddy" class="motor-buddy" hidden></div>');el=document.getElementById('motor-buddy');
+  el.addEventListener('click',event=>{
+   const t=event.target instanceof Element?event.target:null;if(!t)return;
+   if(t.closest('.mb-close')){motorBuddyStore(MOTOR_BUDDY_OFF,'1');motorBuddyHide(el);return;}
+   if(t.closest('.mb-ask')){motorBuddyHide(el);return;}
+   if(t.closest('.mb-figure')){motorBuddyClear();el.classList.remove('is-leaving','is-walking');el.classList.add('is-in','is-said');const ms=motorBuddySpeak(el,el.dataset.line||'',true);motorBuddyLater(ms+6000,()=>motorBuddyLeave(el));}
+  });
+ }
+ motorBuddyClear();
+ el.className=`motor-buddy is-${line.figure}`;el.dataset.line=line.text;el.innerHTML=motorBuddyMarkup(line.figure);
+ const side=document.querySelector('.sidebar');const left=side&&getComputedStyle(side).display!=='none'?Math.round(side.getBoundingClientRect().right):0;
+ el.style.setProperty('--mb-left',`${left}px`);
+ el.hidden=false;void el.offsetWidth;
+ const still=document.documentElement.dataset.motion==='paused'||(typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches);
+ el.classList.add('is-in');if(!still)el.classList.add('is-walking');
+ motorBuddyLater(still?50:2300,()=>{
+  el.classList.remove('is-walking');el.classList.add('is-said');
+  const aloud=typeof voiceReadAloud==='function'&&voiceReadAloud();
+  const ms=motorBuddySpeak(el,line.text,aloud);
+  motorBuddyLater(ms+5500,()=>motorBuddyLeave(el));
+ });
+}
+function motorBuddyLeave(el){
+ if(el.matches(':hover,:focus-within'))return motorBuddyLater(2500,()=>motorBuddyLeave(el));
+ el.classList.remove('is-said','is-talking');el.classList.add('is-leaving','is-walking');
+ motorBuddyLater(2600,()=>motorBuddyHide(el));
 }
 installMotorTheme();
 installMotorScenes();
