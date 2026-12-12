@@ -134,8 +134,11 @@ export function validateAIOutput(output,context) {
   const guidance=Array.isArray(context.knowledge)?context.knowledge:[];
   const paths={...fieldPaths(context.record),...fieldPaths(context.activity,'activity'),...fieldPaths(guidance,'knowledge')};
   if(output.evidence.some(p=>!Object.hasOwn(paths,p))) throw new AIError('The AI cited a field that is not in the record snapshot or supplied published guidance.',502,'AI_INVALID_OUTPUT');
-  if(guidance.length&&!output.evidence.some(path=>/^knowledge\.\d+\.content$/.test(path)))throw new AIError('The assistant did not cite the supplied published company guidance. No grounded answer was accepted.',502,'AI_INVALID_OUTPUT');
+  // Rejecting an otherwise valid answer that skipped citing guidance only caused slow retries and
+  // failed analyses; keep it and tell the reader plainly that the guidance was not checked.
+  const guidanceCited=!guidance.length||output.evidence.some(path=>/^knowledge\.\d+\.content$/.test(path));
   const limitations=output.limitations.map(v=>text(v,1500));
+  if(!guidanceCited) limitations.push('This answer did not use the company guidance supplied for it. Check the linked guidance before making a policy commitment.');
   if(context.omittedFields>0) limitations.push('Contact details, sensitive values, unsupported fields, or oversized context were excluded. Verify the full record before acting.');
   if(guidance.some(article=>article.partial))limitations.push('Some company guidance was supplied as a bounded excerpt. Open the linked complete article before making a policy commitment.');
   if(context.knowledgeStorageReady===false)limitations.push('Managed knowledge storage was unavailable. Only permitted built-in published guidance was available for this answer.');
