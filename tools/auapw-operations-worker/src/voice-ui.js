@@ -3,7 +3,7 @@
    text you choose to send reaches the assistant. Nothing plays before your first click or key.
    Commands that would change a record always stop at a confirm step. */
 const VOICE_READ_KEY='auapw.voice.readAloud';
-const VOICE={unlocked:false,recognition:null,listening:false,recent:[],confirm:null,coachTimer:null,returnFocus:null,current:null,pending:null,replyBy:0};
+const VOICE={changerOpen:false,unlocked:false,recognition:null,listening:false,recent:[],confirm:null,coachTimer:null,returnFocus:null,current:null,pending:null,replyBy:0};
 const VOICE_STAGE_LABELS={new:'New',contacted:'Contacted',quote_sent:'Quote sent',follow_up:'Follow-up',won:'Won',lost:'Lost',paid:'Paid',support_confirming:'Support confirming',buying:'Buying',ready_to_ship:'Ready to ship',shipped:'Shipped',delivered:'Delivered'};
 const VOICE_COACH_MISSING={vin_missing:'a VIN',zip_missing:'a delivery ZIP code',tracking_missing:'a tracking number',payment_not_confirmed:'payment confirmation'};
 const VOICE_COACH_FIX={
@@ -56,6 +56,66 @@ function voicePick(){
 function voicePitch(voice){return voice&&voiceIsMale(voice)?0.9:0.72;}
 // Asking once at startup makes Chrome start loading its voices before Popat first speaks.
 voiceList();
+
+/* ------------------------------------------------------------------ voice changer */
+// Each person can change how Popat sounds: a preset, any installed browser voice, and pitch and
+// speed. Saved in this browser only. "Popat" keeps the default deep man's voice.
+const VOICE_SETTINGS_KEY='auapw.voice.settings';
+const VOICE_PRESETS=Object.freeze([
+ {id:'popat',label:'Popat (deep man)',pitch:null,rate:1},
+ {id:'natural',label:'Natural',pitch:1,rate:1},
+ {id:'giant',label:'Giant (extra deep)',pitch:0.3,rate:0.85},
+ {id:'calm',label:'Slow and calm',pitch:0.85,rate:0.75},
+ {id:'fast',label:'Fast talker',pitch:1,rate:1.5},
+ {id:'cartoon',label:'Cartoon (high)',pitch:1.85,rate:1.15},
+ {id:'custom',label:'Custom'},
+]);
+const VOICE_DEFAULT_SETTINGS=Object.freeze({preset:'popat',voiceURI:'',pitch:0.9,rate:1});
+function voiceClamp(value,min,max,fallback){const n=Number(value);return Number.isFinite(n)?Math.min(max,Math.max(min,Math.round(n*100)/100)):fallback;}
+function voiceSettings(){
+ let raw=null;try{raw=JSON.parse(localStorage.getItem(VOICE_SETTINGS_KEY)||'null');}catch{raw=null;}
+ if(!raw||typeof raw!=='object')return {...VOICE_DEFAULT_SETTINGS};
+ return {preset:VOICE_PRESETS.some(p=>p.id===raw.preset)?raw.preset:'popat',voiceURI:typeof raw.voiceURI==='string'?raw.voiceURI.slice(0,300):'',
+  pitch:voiceClamp(raw.pitch,0.1,2,VOICE_DEFAULT_SETTINGS.pitch),rate:voiceClamp(raw.rate,0.5,2,VOICE_DEFAULT_SETTINGS.rate)};
+}
+function saveVoiceSettings(next){const value={...voiceSettings(),...next};try{localStorage.setItem(VOICE_SETTINGS_KEY,JSON.stringify(value));}catch{}return voiceSettings();}
+/** The installed voice chosen in the voice changer, or Popat's automatic man's voice. */
+function voiceChosen(){const uri=voiceSettings().voiceURI;if(uri){const match=voiceList().find(v=>v.voiceURI===uri);if(match)return match;}return voicePick();}
+/** Pitch and speed for the current voice changer setting. */
+function voiceTune(voice){
+ const settings=voiceSettings(),preset=VOICE_PRESETS.find(p=>p.id===settings.preset)||VOICE_PRESETS[0];
+ if(preset.id==='custom')return {pitch:settings.pitch,rate:settings.rate};
+ return {pitch:preset.pitch==null?voicePitch(voice):preset.pitch,rate:preset.rate};
+}
+function voiceOptionsHTML(selected){
+ const voices=voiceList().filter(v=>v&&typeof v.voiceURI==='string').slice().sort((a,b)=>Number(/^en/i.test(b.lang||''))-Number(/^en/i.test(a.lang||''))||String(a.name).localeCompare(String(b.name))).slice(0,120);
+ return `<option value="">Automatic (Popat's man voice)</option>`+voices.map(v=>`<option value="${esc(v.voiceURI)}" ${v.voiceURI===selected?'selected':''}>${esc(String(v.name||v.voiceURI).slice(0,80))} · ${esc(String(v.lang||'').slice(0,20))}</option>`).join('');
+}
+/** The voice changer panel on Popat's page. */
+function voiceSettingsHTML(){
+ if(!voiceSynth())return '';
+ const settings=voiceSettings(),tune=voiceTune(voiceChosen());
+ return `<details class="voice-changer" id="voice-changer" ${VOICE.changerOpen?'open':''}><summary>${VOICE_ICONS.speaker}<span>Voice changer</span><small>${esc((VOICE_PRESETS.find(p=>p.id===settings.preset)||VOICE_PRESETS[0]).label)}</small></summary><div class="voice-changer-body">
+<label>Sound like<select data-voice-setting="preset">${VOICE_PRESETS.map(p=>`<option value="${p.id}" ${p.id===settings.preset?'selected':''}>${esc(p.label)}</option>`).join('')}</select></label>
+<label>Voice<select data-voice-setting="voice" id="voice-changer-voice">${voiceOptionsHTML(settings.voiceURI)}</select></label>
+<label>Pitch <output id="voice-changer-pitch-value">${tune.pitch.toFixed(2)}</output><input type="range" min="0.1" max="2" step="0.05" value="${tune.pitch}" data-voice-setting="pitch" aria-label="Pitch"></label>
+<label>Speed <output id="voice-changer-rate-value">${tune.rate.toFixed(2)}×</output><input type="range" min="0.5" max="2" step="0.05" value="${tune.rate}" data-voice-setting="rate" aria-label="Speed"></label>
+<div class="voice-changer-actions"><button type="button" class="btn small primary" data-voice-action="test-voice">Test voice</button><button type="button" class="btn small" data-voice-action="reset-voice">Reset to Popat</button></div>
+<p class="voice-changer-note">Saved in this browser. The voices you can pick are the ones your computer or phone has installed.</p></div></details>`;
+}
+function voiceRefreshChanger(){const panel=typeof $==='function'?$('#voice-changer'):null;if(panel&&typeof panel.outerHTML==='string'&&voiceSynth())panel.outerHTML=voiceSettingsHTML();}
+function voiceSettingChanged(target){
+ const key=target?.dataset?.voiceSetting;if(!key)return;
+ if(key==='preset'){const preset=VOICE_PRESETS.find(p=>p.id===target.value);if(!preset)return;if(preset.id==='custom'){const tune=voiceTune(voiceChosen());saveVoiceSettings({preset:'custom',pitch:tune.pitch,rate:tune.rate});}else saveVoiceSettings({preset:preset.id});voiceRefreshChanger();return;}
+ if(key==='voice'){saveVoiceSettings({voiceURI:String(target.value||'')});voiceRefreshChanger();return;}
+ if(key==='pitch'||key==='rate'){
+  const current=voiceTune(voiceChosen()),next={preset:'custom',pitch:current.pitch,rate:current.rate};next[key]=voiceClamp(target.value,key==='pitch'?0.1:0.5,2,current[key]);
+  const saved=saveVoiceSettings(next);const out=$('#voice-changer-'+key+'-value');if(out)out.textContent=key==='pitch'?saved.pitch.toFixed(2):saved.rate.toFixed(2)+'×';
+  const preset=$('[data-voice-setting="preset"]');if(preset)preset.value='custom';
+ }
+}
+// Chrome fills its voice list a moment after the page opens: refresh the picker when it arrives.
+try{const synth=voiceSynth();if(synth&&typeof synth.addEventListener==='function')synth.addEventListener('voiceschanged',()=>{const select=typeof $==='function'?$('#voice-changer-voice'):null;if(select)select.innerHTML=voiceOptionsHTML(voiceSettings().voiceURI);});}catch{}
 function voicePlain(text){return String(text||'').replace(/[*_`#>|~]+/g,' ').replace(/\[([^\]]*)\]\([^)]*\)/g,'$1').replace(/https?:\/\/\S+/g,'a link').replace(/\s+/g,' ').trim().slice(0,1500);}
 /** Speaks text when audio is unlocked and not muted. Returns false when it stays silent. */
 // Every spoken line comes out of Popat's mouth: he appears, his mouth moves word by word
@@ -65,11 +125,11 @@ function voiceSpeak(text,{fromPopat=false}={}){
  try{const busy=voiceBusy(synth);synth.cancel();
   const token={};VOICE.pending=token;
   const start=()=>{if(VOICE.pending!==token)return;VOICE.pending=null;
-   try{const voice=voicePick(),parts=voiceChunks(clean),group={parts:[]};
+   try{const voice=voiceChosen(),tune=voiceTune(voice),parts=voiceChunks(clean),group={parts:[]};
     // A tab that was in the background can leave speech paused; resume before speaking.
     try{synth.resume?.();}catch{}
     parts.forEach((part,index)=>{
-     const utterance=new window.SpeechSynthesisUtterance(part);if(voice){utterance.voice=voice;utterance.lang=voice.lang;}else utterance.lang='en-US';utterance.rate=1;utterance.pitch=voicePitch(voice);
+     const utterance=new window.SpeechSynthesisUtterance(part);if(voice){utterance.voice=voice;utterance.lang=voice.lang;}else utterance.lang='en-US';utterance.rate=tune.rate;utterance.pitch=tune.pitch;
      utterance.onboundary=event=>{if((!event||!event.name||event.name==='word')&&typeof motorBuddyWord==='function')motorBuddyWord();};
      // A cancelled earlier line also fires onend; only the line still playing may close his mouth,
      // and only when its last sentence ends (or any sentence fails).
@@ -158,8 +218,8 @@ function voiceListen(){
 function voiceHeard(transcript){
  const text=String(transcript||'').trim().slice(0,4000);if(!text)return null;
  const command=voiceCommand(text);if(command){voiceRun(command);return command;}
- const input=typeof $==='function'?$('#chat-message-input'):null;
- if(input&&!input.readOnly){VOICE.replyBy=Date.now()+5*60*1000;input.value=(input.value?input.value.replace(/\s*$/,' '):'')+text;input.value=input.value.slice(0,4000);if(typeof input.dispatchEvent==='function'&&typeof Event==='function')input.dispatchEvent(new Event('input',{bubbles:true}));input.focus?.();return {id:'dictation'};}
+ const popatInput=typeof $==='function'?$('#chat-message-input'):null,input=popatInput||(typeof $==='function'?$('#team-chat-input'):null);
+ if(input&&!input.readOnly){if(popatInput)VOICE.replyBy=Date.now()+5*60*1000;input.value=(input.value?input.value.replace(/\s*$/,' '):'')+text;input.value=input.value.slice(0,popatInput?4000:2000);if(typeof input.dispatchEvent==='function'&&typeof Event==='function')input.dispatchEvent(new Event('input',{bubbles:true}));input.focus?.();return {id:'dictation'};}
  toast('Say a command such as “open leads”, “read my alerts” or “next step”.');return null;
 }
 
@@ -275,10 +335,12 @@ function voiceHandleClick(event){
  else if(action==='mic')voiceListen();
  else if(action==='confirm')void voiceConfirmed();
  else if(action==='cancel')voiceCancelConfirm();
+ else if(action==='test-voice'){VOICE.unlocked=true;if(!voiceSpeak(`Hello, I am ${typeof popatName==='function'?popatName():'Popat'}. This is how I will sound.`))toast(voiceMuted()?'Sound is muted. Turn the alert sound on to hear Popat.':'Speech is not available in this browser.',true);}
+ else if(action==='reset-voice'){try{localStorage.removeItem(VOICE_SETTINGS_KEY);}catch{}voiceRefreshChanger();}
  else if(action==='dismiss-coach'){const box=document.getElementById?.('voice-coach');if(box)box.hidden=true;}
 }
 function stopVoice(){const top=typeof $==='function'?$('#voice-topbar-mic'):null;if(top&&typeof top.remove==='function')top.remove();voiceStop();try{VOICE.recognition?.abort?.();}catch{}VOICE.listening=false;VOICE.recognition=null;VOICE.confirm=null;VOICE.recent=[];voiceRenderConfirm();const box=typeof document!=='undefined'?document.getElementById?.('voice-coach'):null;if(box)box.hidden=true;}
 if(typeof window!=='undefined'&&typeof window.addEventListener==='function'){['pointerdown','keydown'].forEach(type=>window.addEventListener(type,voiceUnlock,{capture:true,passive:true}));}
-if(typeof document!=='undefined'&&typeof document.addEventListener==='function'){document.addEventListener('keydown',voiceConfirmKeydown,true);document.addEventListener('click',voiceHandleClick);document.addEventListener('change',event=>{if(event?.target?.dataset?.voiceAction==='read-aloud')setVoiceReadAloud(!!event.target.checked);});}
+if(typeof document!=='undefined'&&typeof document.addEventListener==='function'){document.addEventListener('keydown',voiceConfirmKeydown,true);document.addEventListener('click',voiceHandleClick);document.addEventListener('change',event=>{if(event?.target?.dataset?.voiceAction==='read-aloud')setVoiceReadAloud(!!event.target.checked);else if(event?.target?.dataset?.voiceSetting)voiceSettingChanged(event.target);});document.addEventListener('input',event=>{const key=event?.target?.dataset?.voiceSetting;if(key==='pitch'||key==='rate')voiceSettingChanged(event.target);});document.addEventListener('toggle',event=>{if(event?.target?.id==='voice-changer')VOICE.changerOpen=!!event.target.open;},true);}
 // A pending voice confirm belongs to the record drawer it was spoken in: closing the drawer drops it.
 if(typeof closeDrawer==='function'){const voiceBaseCloseDrawer=closeDrawer;closeDrawer=function(){if(VOICE.confirm){VOICE.confirm=null;voiceRenderConfirm();}return voiceBaseCloseDrawer.apply(this,arguments);};}

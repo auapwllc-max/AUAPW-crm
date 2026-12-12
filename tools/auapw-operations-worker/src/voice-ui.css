@@ -27,3 +27,17 @@
 .voice-top-mic.is-listening{color:#fff;background:var(--red,#c0392b);box-shadow:0 0 0 3px rgba(255,90,80,.35);animation:voice-pulse 1.2s ease-in-out infinite}
 @media (prefers-reduced-motion:reduce){.voice-top-mic.is-listening{animation:none}}
 .pipe-head-actions{display:inline-flex;align-items:center;gap:8px}.voice-record-mic{width:32px;height:32px}
+/* Voice changer on Popat's page */
+.chat-side{display:grid;gap:14px;align-content:start;min-width:0}
+.voice-changer{border:1px solid var(--line);border-radius:14px;background:var(--paper);overflow:hidden}
+.voice-changer>summary{list-style:none;display:flex;align-items:center;gap:9px;padding:15px 16px;font-size:12px;font-weight:650;cursor:pointer}
+.voice-changer>summary::-webkit-details-marker{display:none}
+.voice-changer>summary svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.voice-changer>summary small{margin-left:auto;color:var(--muted);font-size:10px;font-weight:500;text-align:right}
+.voice-changer-body{display:grid;gap:11px;padding:0 14px 14px}
+.voice-changer-body label{display:grid;gap:5px;font-size:11px;font-weight:600}
+.voice-changer-body label output{float:right;font-weight:500;color:var(--muted)}
+.voice-changer-body select{font-size:11px;padding:7px 9px;border:1px solid var(--line);border-radius:7px;background:var(--paper);color:var(--ink);min-width:0;width:100%}
+.voice-changer-body input[type=range]{width:100%;accent-color:var(--teal)}
+.voice-changer-actions{display:flex;gap:7px;flex-wrap:wrap}
+.voice-changer-note{font-size:10px;line-height:1.6;color:var(--muted);margin:0}
