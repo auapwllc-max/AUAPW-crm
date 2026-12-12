@@ -164,7 +164,7 @@ test('Popat talks from his mouth and listens: voice hooks are safe without a pag
   assert.match(context.motorBuddyMarkup('stand'), /class="mb-talk" aria-label="Talk to AUAPW Popat"/);
   assert.match(code, /voiceSpeak\(text,\{fromPopat:true\}\)/, 'Popat\'s own lines do not open a second bubble');
   assert.match(code, /signedIn=document\.querySelector\('\.sidebar \[data-route\]'\)/, 'Popat only appears for signed-in staff');
-  assert.match(css, /\.is-talking\.is-word \.mb-mouth\{/); assert.match(css, /\.is-listening \.mb-figure:after\{/);
+  assert.match(css, /\.is-talking\.is-word \.mb-head>\.mb-jaw\{/); assert.match(css, /\.is-listening \.mb-figure:after\{/);
   assert.match(css, /@media\(prefers-reduced-motion:reduce\)\{\.motor-buddy \*\{animation:none!important\}/);
   assert.match(css, /\[data-motion="paused"\] \.motor-buddy \*\{animation:none!important\}/);
 });
@@ -199,13 +199,17 @@ test('Popat talks from his mouth: a face close-up in his bubble, and both mouths
   const context = load();
   for (const figure of ['stand', 'wrench', 'spanner']) {
     const markup = context.motorBuddyMarkup(figure);
-    assert.match(markup, /<span class="mb-face" aria-hidden="true"><img src="data:image\/webp;base64,[^"]+" alt="" draggable="false"><i class="mb-face-mouth"><\/i><\/span><strong class="mb-name">/, figure);
-    assert.match(markup, /class="mb-part mb-head"><img[^>]+><i class="mb-mouth"><\/i>/, figure);
+    assert.match(markup, /<span class="mb-face" aria-hidden="true"><img src="data:image\/webp;base64,[^"]+" alt="" draggable="false"><i class="mb-face-mouth"><\/i><span class="mb-jaw mb-face-jaw"><img [^>]+><\/span><\/span><strong class="mb-name">/, figure);
+    assert.match(markup, /class="mb-part mb-head"><img[^>]+><i class="mb-mouth"><\/i><span class="mb-jaw"><img [^>]+><\/span><\/span>/, figure, 'the jaw copy sits over the mouth');
+    assert.match(css, new RegExp(`\\.is-${figure} \\.mb-head>\\.mb-jaw,\\.is-${figure} \\.mb-face-jaw img\\{clip-path:polygon\\(`), figure);
     // Lips are about 11-12% down each picture (the beard and chin are lower).
     const top = Number(css.match(new RegExp(`\\.is-${figure} \\.mb-mouth\\{[^}]*top:([\\d.]+)%`))[1]);
     assert.ok(top >= 10.5 && top <= 12.5, `${figure} mouth at ${top}%`);
     assert.match(css, new RegExp(`\\.is-${figure} \\.mb-face img\\{left:-[\\d.]+px;top:-[\\d.]+px\\}`));
   }
-  assert.match(css, /\.is-talking \.mb-face-mouth\{opacity:\.95;animation:mb-face-talk/);
-  assert.match(css, /\.is-talking\.is-word \.mb-face-mouth\{animation:none;transform:scaleY/);
+  // He talks with his jaw: it drops open while he speaks, wider on each spoken word, and is closed at rest.
+  assert.match(css, /\.is-talking \.mb-head>\.mb-jaw\{animation:mb-jaw /);
+  assert.match(css, /\.is-talking\.is-word \.mb-head>\.mb-jaw\{animation:none;transform:translateY/);
+  assert.match(css, /\.is-talking \.mb-face-jaw\{animation:mb-face-jaw /);
+  assert.doesNotMatch(css, /\n\.mb-jaw\{[^}]*transform:translate/, 'closed when he is quiet');
 });
