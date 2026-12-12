@@ -1,0 +1,179 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+const source = read('src/voice-ui.js'), css = read('src/voice-ui.css'), chatSource = read('src/chat-ui.js'), template = read('src/ui.html');
+const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function sandbox({ synth = true, recognition = true, muted = false, drawer = null, chat = false } = {}) {
+  const spoken = [], toasts = [], navigations = [], pipeline = [], listeners = {}, docListeners = {}, elements = new Map(), store = new Map(), recognizers = [];
+  class Utterance { constructor(text) { this.text = text; this.volume = 1; } }
+  const speechSynthesis = { speaking: false, cancel() { this.cancelled = (this.cancelled || 0) + 1; }, speak(u) { spoken.push(u); }, getVoices: () => [{ name: 'Fixture GB', lang: 'en-GB' }, { name: 'Fixture US', lang: 'en-US' }, { name: 'Fixture FR', lang: 'fr-FR' }] };
+  class Recognition { constructor() { recognizers.push(this); } start() { this.started = true; } stop() { this.stopped = true; this.onend?.(); } abort() { this.aborted = true; } }
+  const makeElement = () => ({ attributes: {}, dataset: {}, hidden: false, innerHTML: '', setAttribute(k, v) { this.attributes[k] = v; }, remove() { elements.delete(this.id); this.removed = true; } });
+  const body = { appendChild(el) { elements.set(el.id, el); } };
+  const input = { value: '', readOnly: false, events: [], dispatchEvent(event) { this.events.push(event.type); }, focus() { this.focused = true; } };
+  const window = { addEventListener: (type, fn) => { listeners[type] = fn; }, ...(synth ? { speechSynthesis, SpeechSynthesisUtterance: Utterance } : {}), ...(recognition ? { webkitSpeechRecognition: Recognition } : {}) };
+  const context = {
+    window, S: { user: { id: 'agent-1', role: 'sales' }, drawer, meta: {} },
+    document: { body, createElement: makeElement, getElementById: id => elements.get(id) || null, addEventListener: (type, fn) => { docListeners[type] = fn; } },
+    localStorage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) },
+    $: selector => selector === '#chat-message-input' ? (chat ? input : null) : null,
+    esc: escape, toast: (m, e) => toasts.push({ m, e: !!e }), navigate: route => navigations.push(route),
+    oversightMuted: () => muted, handlePipelineAction: async element => { pipeline.push({ ...element.dataset }); },
+    Event: class { constructor(type) { this.type = type; } },
+    setTimeout: () => 1, clearTimeout: () => {}, Object, Array, String, Number, JSON, Map, Set, Promise, RegExp,
+  };
+  vm.createContext(context);
+  vm.runInContext(source, context);
+  const unlock = () => listeners.pointerdown();
+  const click = dataset => docListeners.click({ target: { checked: dataset.checked, closest: () => ({ dataset, checked: dataset.checked }) }, preventDefault() {} });
+  return { context, spoken, toasts, navigations, pipeline, elements, store, recognizers, input, speechSynthesis, unlock, click, docListeners };
+}
+const words = utterance => utterance.text;
+const leadDrawer = (id = '4821') => ({ type: 'record', module: 'leads', id, pipeline: { view: { module: 'leads', stage: { key: 'contacted', label: 'Contacted' }, stages: [{ key: 'new', label: 'New' }, { key: 'contacted', label: 'Contacted' }, { key: 'quote_sent', label: 'Quote sent' }], tags: { options: [{ key: 'vin_requested', label: 'VIN requested' }], selected: [] }, suggestion: { missing: ['VIN not received'], nextAction: { text: 'Request the VIN before quoting.' }, ai: { status: 'completed', summary: 'Customer wants a front axle.' } } } } });
+
+test('the spoken command map recognises the six commands and leaves ordinary speech as dictation', () => {
+  const { context } = sandbox();
+  const cases = { 'Open my work': 'open_work', 'open leads.': 'open_leads', 'Show my orders': 'open_orders', 'Read my alerts': 'read_alerts', 'Summarize this lead': 'summarize', 'summarise this order': 'summarize', 'Next step': 'next_step', "What's the next step?": 'next_step', 'stop talking': 'stop' };
+  for (const [phrase, id] of Object.entries(cases)) assert.equal(context.voiceCommand(phrase)?.id, id, phrase);
+  assert.deepEqual({ ...context.voiceCommand('Move this lead to quote sent') }, { id: 'move_stage', arg: 'quote sent', write: true });
+  assert.equal(context.voiceCommand('Mark VIN requested').write, true);
+  for (const phrase of ['Hello, the customer needs a 2014 alternator', 'open the pod bay doors', '']) assert.equal(context.voiceCommand(phrase), null, phrase);
+});
+
+test('no audio plays before the first click or key; afterwards an English voice reads replies and commands', () => {
+  const h = sandbox();
+  assert.equal(h.context.voiceSpeak('Hello'), false); assert.equal(h.spoken.length, 0, 'silent before a user gesture');
+  h.context.voiceRun(h.context.voiceCommand('open leads')); assert.deepEqual(h.navigations, ['records/leads']); assert.equal(h.toasts.at(-1).m, 'Opening leads.', 'locked voice falls back to on-screen text');
+  h.unlock(); assert.equal(h.spoken[0].volume, 0, 'the unlock primer is silent');
+  assert.equal(h.context.voiceSpeak('**Quote** ready: https://example.invalid/x'), true); const said = h.spoken.at(-1);
+  assert.equal(words(said), 'Quote ready: a link'); assert.equal(said.voice.lang, 'en-US');
+  h.context.voiceRun(h.context.voiceCommand('open my work')); assert.equal(h.navigations.at(-1), 'oversight/me'); assert.equal(words(h.spoken.at(-1)), 'Opening your work.');
+  h.context.voiceRemember([{ title: 'New lead #77' }]); h.context.voiceRun(h.context.voiceCommand('read my alerts')); assert.equal(words(h.spoken.at(-1)), 'You have 1 recent alert. New lead 77', 'markdown symbols are not read out');
+  h.context.voiceRun(h.context.voiceCommand('stop')); assert.ok(h.speechSynthesis.cancelled >= 1);
+});
+
+test('the global mute keeps every assistant silent', () => {
+  const h = sandbox({ muted: true }); h.unlock(); const before = h.spoken.length;
+  assert.equal(h.context.voiceSpeak('Hello'), false); assert.equal(h.spoken.length, before);
+  assert.equal(h.context.voiceAnnounceReply({ role: 'assistant', status: 'completed', content: 'Hi' }), false);
+});
+
+test('read replies aloud is an opt-in stored toggle', () => {
+  const h = sandbox(); h.unlock();
+  assert.equal(h.context.voiceAnnounceReply({ role: 'assistant', status: 'completed', content: 'Saved reply.' }), false, 'off by default');
+  h.click({ voiceAction: 'read-aloud', checked: true }); assert.equal(h.store.get('auapw.voice.readAloud'), '1');
+  assert.equal(h.context.voiceAnnounceReply({ role: 'assistant', status: 'completed', content: 'Saved reply.' }), true); assert.equal(words(h.spoken.at(-1)), 'Saved reply.');
+  assert.equal(h.context.voiceAnnounceReply({ role: 'assistant', status: 'failed', content: 'x' }), false);
+});
+
+test('record changes asked by voice never apply on their own: Confirm is required, Cancel changes nothing', async () => {
+  const h = sandbox({ drawer: leadDrawer() }); h.unlock();
+  assert.equal(h.context.voiceHeard('Move this lead to quote sent').id, 'move_stage');
+  assert.equal(h.pipeline.length, 0, 'nothing applied by the command itself');
+  const box = h.elements.get('voice-confirm'); assert.match(box.innerHTML, /Move lead 4821 to Quote sent\?/); assert.match(box.innerHTML, /data-voice-action="confirm"/); assert.equal(box.attributes.role, 'alertdialog');
+  h.click({ voiceAction: 'cancel' }); await new Promise(r => setImmediate(r)); assert.equal(h.pipeline.length, 0); assert.equal(h.elements.has('voice-confirm'), false);
+  h.context.voiceHeard('move this lead to quote sent'); h.click({ voiceAction: 'confirm' }); await new Promise(r => setImmediate(r));
+  assert.deepEqual(h.pipeline, [{ pipelineAction: 'stage', stage: 'quote_sent' }], 'confirm opens the normal stage pre-check');
+  h.context.voiceHeard('mark VIN requested'); assert.equal(h.pipeline.length, 1); h.click({ voiceAction: 'confirm' }); await new Promise(r => setImmediate(r)); assert.deepEqual(h.pipeline.at(-1), { pipelineAction: 'tag', tag: 'vin_requested' });
+  h.context.voiceHeard('move this lead to warehouse nine'); assert.equal(h.elements.has('voice-confirm'), false); assert.match(words(h.spoken.at(-1)), /Nothing was changed/);
+  // A different record opened before confirming is never changed.
+  h.context.voiceHeard('move this lead to quote sent'); h.context.S.drawer = leadDrawer('9999'); h.click({ voiceAction: 'confirm' }); await new Promise(r => setImmediate(r)); assert.equal(h.pipeline.length, 2); assert.equal(h.toasts.at(-1).e, true);
+});
+
+test('summarize and next step read only the open record\'s pipeline view', () => {
+  const h = sandbox({ drawer: leadDrawer() }); h.unlock();
+  h.context.voiceRun(h.context.voiceCommand('next step')); assert.equal(words(h.spoken.at(-1)), 'Next step for lead 4821: Request the VIN before quoting.');
+  h.context.voiceRun(h.context.voiceCommand('summarize this lead')); assert.equal(words(h.spoken.at(-1)), 'Lead 4821 is at Contacted. Still missing: VIN not received. Customer wants a front axle. Next step: Request the VIN before quoting.');
+  const none = sandbox(); none.context.voiceRun(none.context.voiceCommand('next step')); assert.match(none.toasts.at(-1).m, /Open a lead or an order first/);
+});
+
+test('the microphone dictates into the composer or runs a command, and is hidden when unsupported', () => {
+  const h = sandbox({ chat: true });
+  assert.match(h.context.voiceComposerHTML(), /id="voice-mic"/); assert.match(h.context.voiceComposerHTML(), /Read replies aloud/); assert.match(h.context.voiceComposerHTML(), /id="voice-stop"[^>]*hidden/);
+  assert.equal(h.context.voiceListen(), true); const rec = h.recognizers[0]; assert.equal(rec.lang, 'en-US'); assert.equal(rec.started, true); assert.equal(rec.continuous, false);
+  rec.onresult({ results: [[{ transcript: 'Customer needs a 2014 alternator' }]] }); assert.equal(h.input.value, 'Customer needs a 2014 alternator'); assert.deepEqual(h.input.events, ['input']);
+  rec.onresult({ results: [[{ transcript: 'Open orders' }]] }); assert.deepEqual(h.navigations, ['records/orders']); assert.equal(h.input.value, 'Customer needs a 2014 alternator', 'commands are not typed into the message');
+  rec.onend(); assert.equal(vm.runInContext('VOICE.listening', h.context), false);
+  const bare = sandbox({ synth: false, recognition: false });
+  assert.equal(bare.context.voiceComposerHTML(), ''); assert.equal(bare.context.voiceReplyButton({ id: 'm', role: 'assistant', status: 'completed' }), '');
+  assert.equal(bare.context.voiceListen(), false); assert.match(bare.toasts[0].m, /not supported/);
+  const listenOnly = sandbox({ synth: false }); assert.match(listenOnly.context.voiceComposerHTML(), /voice-mic/); assert.doesNotMatch(listenOnly.context.voiceComposerHTML(), /Read replies aloud/);
+});
+
+test('signed-in staff get a talk button in the top bar and on the open record; sign-out removes it', () => {
+  const h = sandbox(); const host = { firstChild: null, insertBefore(el) { h.elements.set(el.id, el); this.firstChild = el; } };
+  h.context.$ = selector => selector === '.topbar-right' ? host : selector === '#voice-topbar-mic' ? (h.elements.get('voice-topbar-mic') || null) : null;
+  h.context.renderVoiceTopbar(); const mic = h.elements.get('voice-topbar-mic');
+  assert.ok(mic, 'the top bar gets a microphone'); assert.equal(mic.type, 'button'); assert.equal(mic.dataset.voiceAction, 'mic'); assert.match(mic.title, /open leads/);
+  h.context.renderVoiceTopbar(); assert.equal(h.elements.size, 1, 'rendering again does not add a second button');
+  assert.match(h.context.voiceRecordMicHTML(), /class="voice-mic voice-record-mic[^"]*" data-voice-action="mic"/); assert.match(h.context.voiceRecordMicHTML(), /aria-label="Ask your AI about this record"/);
+  h.context.stopVoice(); assert.equal(mic.removed, true); assert.equal(h.elements.has('voice-topbar-mic'), false);
+  h.context.renderVoiceTopbar(); h.context.S.user = null; h.context.renderVoiceTopbar(); assert.equal(h.elements.has('voice-topbar-mic'), false, 'signed-out pages have no microphone');
+  const bare = sandbox({ recognition: false }); const bareHost = { firstChild: null, insertBefore(el) { bare.elements.set(el.id, el); } };
+  bare.context.$ = selector => selector === '.topbar-right' ? bareHost : null; bare.context.renderVoiceTopbar();
+  assert.equal(bare.elements.size, 0, 'no microphone where the browser cannot listen'); assert.equal(bare.context.voiceRecordMicHTML(), '');
+  const pipeline = read('src/pipeline-ui.js'); assert.match(pipeline, /typeof voiceRecordMicHTML==='function'\?voiceRecordMicHTML\(\):''/);
+  assert.match(template, /startOversightAlerts\(\);[^\n]*renderVoiceTopbar\(\)/); assert.match(template, /stopVoice\(\)/);
+});
+
+test('coaching words are built only from finding codes and the record id', () => {
+  const { context } = sandbox();
+  assert.equal(context.voiceCoachingText({ module: 'leads', recordId: '4821', toStage: 'quote_sent', outcome: 'warning', codes: ['vin_missing'] }), 'You moved lead 4821 to Quote sent without a VIN. Ask the customer for the VIN, then send the quote.');
+  assert.equal(context.voiceCoachingText({ module: 'leads', recordId: 'manual-lead:3f0c1f6e-0000-4000-8000-000000000000', toStage: 'quote_sent', outcome: 'warning', codes: ['vin_missing', 'zip_missing'] }), 'You moved this lead to Quote sent without a VIN and a delivery ZIP code. Ask the customer for the VIN and ask for the delivery ZIP code so shipping can be priced, then send the quote.');
+  assert.equal(context.voiceCoachingText({ module: 'orders', recordId: '77', toStage: 'shipped', outcome: 'warning', codes: ['tracking_missing'] }), 'You moved order 77 to Shipped without a tracking number. Add the tracking number to the order, then mark it shipped.');
+  assert.equal(context.voiceCoachingText({ module: 'leads', recordId: '12', toStage: 'contacted', outcome: 'block', codes: ['card_number_in_notes'] }), 'Your move of lead 12 to Contacted was blocked. A card number was written in the notes. Remove it now, and never type card numbers into the CRM.');
+  assert.equal(context.voiceCoachingText({ module: 'leads', recordId: '12', toStage: 'contacted', outcome: 'warning', codes: ['lead_response_late'] }), 'Check lead 12 before it moves to Contacted. This lead waited too long for its first reply. Contact new leads within the response time.');
+  assert.equal(context.voiceCoachingText({ module: 'leads', recordId: '12', codes: ['unknown_code'] }), '');
+});
+
+test('coaching is spoken in words when sound is unlocked, otherwise shown as a coaching card', () => {
+  const alert = { kind: 'coaching', module: 'leads', recordId: '4821', toStage: 'quote_sent', outcome: 'warning', codes: ['vin_missing'] };
+  const locked = sandbox(); const shown = locked.context.voiceCoach(alert);
+  assert.equal(shown.spoken, false); const card = locked.elements.get('voice-coach'); assert.match(card.innerHTML, /Coaching from your team AI/); assert.match(card.innerHTML, /You moved lead 4821 to Quote sent without a VIN/); assert.equal(card.attributes.role, 'status');
+  const muted = sandbox({ muted: true }); muted.unlock(); assert.equal(muted.context.voiceCoach(alert).spoken, false); assert.ok(muted.elements.get('voice-coach'));
+  const live = sandbox(); live.unlock(); assert.equal(live.context.voiceCoach(alert).spoken, true); assert.match(words(live.spoken.at(-1)), /^You moved lead 4821 to Quote sent without a VIN\./); assert.equal(live.elements.has('voice-coach'), false);
+  live.context.voiceRun(live.context.voiceCommand('read my alerts')); assert.match(words(live.spoken.at(-1)), /You moved lead 4821/);
+});
+
+test('the oversight poller hands coaching to the voice instead of the chime', async () => {
+  const oversight = read('src/oversight-ui.js');
+  assert.match(oversight, /item\.kind==='coaching'/); assert.match(oversight, /voiceCoach\(item\)/); assert.match(oversight, /recordPortalAlerts\(fresh\)/);
+  const chime = oversight.indexOf('playAlertChime();if(typeof voiceRemember'); assert.ok(chime > oversight.indexOf("fresh=fresh.filter(item=>item.kind!=='coaching')"), 'the chime only plays for non-coaching work');
+});
+
+test('chat shows the team AI picker, speaker buttons and the microphone in the composer', () => {
+  const nodes = new Map(); const node = selector => { if (!nodes.has(selector)) nodes.set(selector, { innerHTML: '', value: '', dataset: {}, scrollTop: 0, scrollHeight: 10, contains: () => true }); return nodes.get(selector); };
+  class Utterance { constructor(text) { this.text = text; } }
+  const context = vm.createContext({ S: { user: { id: 'owner', role: 'admin', email: 'owner@example.invalid' }, request: 1, meta: { identityMode: 'individual account', chat: { canRead: true, canSend: true, storageReady: true, modelReady: true, defaultProvider: 'built_in', contextModules: ['leads', 'orders'], providers: [{ id: 'built_in', label: 'AUAPW Assistant', configured: true, available: true, reason: 'Ready' }], assistants: [{ id: 'main', label: 'AUAPW Main AI (all teams + finance)' }, { id: 'sales', label: 'Sales AI' }, { id: 'support', label: 'Support AI' }], defaultAssistant: 'main' } } },
+    window: { addEventListener() {}, speechSynthesis: { speak() {}, cancel() {}, getVoices: () => [] }, SpeechSynthesisUtterance: Utterance, SpeechRecognition: class {} },
+    document: { addEventListener() {} }, localStorage: { getItem: () => null, setItem() {} },
+    Map, Set, Object, Array, JSON, Intl, Date, URLSearchParams, crypto: { randomUUID: () => '11111111-1111-4111-8111-111111111111' },
+    $: node, $$: () => [], esc: escape, icon: name => `<i data-icon="${name}"></i>`, companyText: String, pageHeader: t => `<h1>${escape(t)}</h1>`, toast() {}, navigate() {},
+    api: async path => path === '/api/chat/threads' ? { threads: [], storageReady: true } : { thread: null, messages: [], canSend: true } });
+  vm.runInContext(chatSource + '\n' + source + '\nglobalThis.out={CHAT,renderChatWorkspace,chatMessageHTML};', context);
+  return context.out.renderChatWorkspace({ params: '', requestId: 1 }).then(() => {
+    const html = node('#page').innerHTML;
+    assert.match(html, /<label for="chat-assistant">Team AI<\/label>/); assert.match(html, /<option value="main" selected>AUAPW Main AI \(all teams \+ finance\)<\/option>/);
+    assert.match(html, /id="voice-mic"/); assert.match(html, /<span id="chat-message-count">0 \/ 4,000<\/span>/);
+    const work = context.out.CHAT.view.work; assert.equal(work.assistant, 'main');
+    const reply = context.out.chatMessageHTML(work, { id: 'r1:assistant', requestId: 'r1', role: 'assistant', status: 'completed', content: 'Revenue is up.', sources: [] });
+    assert.match(reply, /<strong>AUAPW Main AI \(all teams \+ finance\)<\/strong>/); assert.match(reply, /data-voice-action="speak" data-voice-message="r1:assistant"/);
+  });
+});
+
+test('voice assets are packaged after the record portal and before the theme, with steel styling and reduced motion', () => {
+  assert.doesNotMatch(source, /<\/script/i); assert.doesNotMatch(css, /<\/style/i);
+  for (const name of ['__VOICE_UI_STYLES__', '__VOICE_UI_CODE__']) assert.equal(template.split(name).length, 2, name);
+  assert.ok(template.indexOf('__RECORD_PORTAL_UI_STYLES__') < template.indexOf('__VOICE_UI_STYLES__') && template.indexOf('__VOICE_UI_STYLES__') < template.indexOf('__THEME_UI_STYLES__'));
+  assert.ok(template.indexOf('__RECORD_PORTAL_UI_CODE__') < template.indexOf('__VOICE_UI_CODE__') && template.indexOf('__VOICE_UI_CODE__') < template.indexOf('__THEME_UI_CODE__'));
+  assert.match(template, /if\(typeof stopVoice==='function'\)stopVoice\(\);/);
+  const build = read('scripts/build.mjs'), pack = read('scripts/package-upload.mjs');
+  assert.match(build, /\['voice','VOICE'\]/); assert.match(build, /VOICE\|/); assert.match(build, /\|PIPELINE\|OVERSIGHT\)_UI_/);
+  for (const name of ["'src/voice-ui.js'", "'src/voice-ui.css'", "'assistant-scope.js'"]) assert.ok(pack.includes(name), name);
+  assert.match(css, /prefers-reduced-motion:reduce/); assert.match(css, /var\(--steel-dark/); assert.match(css, /var\(--brushed\)/);
+  assert.doesNotMatch(source, /fetch\(|XMLHttpRequest|MediaRecorder|getUserMedia/, 'no audio is recorded or uploaded');
+});

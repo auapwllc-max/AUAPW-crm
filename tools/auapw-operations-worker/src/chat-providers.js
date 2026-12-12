@@ -5,7 +5,10 @@ import { AI_MODEL } from './ai.js';
 const PROVIDERS=Object.freeze([{id:'built_in',label:'AUAPW Assistant'},{id:'openai',label:'OpenAI'},{id:'anthropic',label:'Claude'}]);
 const MODEL=/^[a-z0-9][a-z0-9._:/-]{0,159}$/i;
 const MAX_BYTES=128000;
-const DEADLINE={built_in:25000,openai:12000,anthropic:12000};
+// Claude replies can take longer than a short chat completion; its own deadline matches
+// the chat request limit and the request asks for low effort so it finishes inside it.
+const DEADLINE={built_in:25000,openai:12000,anthropic:25000};
+const ANTHROPIC_MAX_TOKENS=8000;
 function fail(code='CHAT_UNAVAILABLE',status=503){const error=new Error(code==='CHAT_TIMEOUT'?'The assistant did not finish within the response limit.':'The selected assistant could not provide a verified reply.');error.code=code;error.status=status;error.chat=true;throw error;}
 function secret(value){return typeof value==='string'&&value.trim().length>=8&&value.trim().length<=2000&&!/[\s\u0000-\u001f\u007f]/.test(value.trim())?value.trim():null;}
 function model(value){return typeof value==='string'&&MODEL.test(value.trim())?value.trim():null;}
@@ -43,7 +46,7 @@ export async function runChatProvider(env,id,{system,context,mode},{timeoutMs,fe
    body:{model:selected.model,messages:[{role:'system',content:system},{role:'user',content:JSON.stringify(context)}],max_completion_tokens:2200,stream:false,store:false,response_format:{type:'json_schema',json_schema:{name:'auapw_staff_reply',strict:false,schema:schema(mode)}}},
   }:{
    url:'https://api.anthropic.com/v1/messages',headers:{'x-api-key':selected.key,'anthropic-version':'2023-06-01','content-type':'application/json'},
-   body:{model:selected.model,system,messages:[{role:'user',content:JSON.stringify(context)}],max_tokens:2200,stream:false,output_config:{format:{type:'json_schema',schema:schema(mode)}}},
+   body:{model:selected.model,system,messages:[{role:'user',content:JSON.stringify(context)}],max_tokens:ANTHROPIC_MAX_TOKENS,stream:false,output_config:{effort:'low',format:{type:'json_schema',schema:schema(mode)}}},
   };
   const response=await jsonResponse(await fetcher(request.url,{method:'POST',headers:request.headers,body:JSON.stringify(request.body),signal:controller.signal,redirect:'error'}));
   if(id==='openai'){

@@ -101,3 +101,17 @@ test('my work escapes record data and team view is withheld from agents', async 
   await box.context.renderOversightWorkspace({ view: 'team', requestId: 1 });
   assert.match(box.page.innerHTML, /Not a team manager/);
 });
+
+test('coaching for your own stage moves is handed to the team AI voice and never chimes', async () => {
+  const box = sandbox(), coached = [];
+  box.listeners.pointerdown(); box.context.startOversightAlerts(); await tick();
+  box.context.voiceCoach = item => { coached.push(item.key); return { spoken: true }; };
+  box.push([{ key: 'coaching:p-1', kind: 'coaching', module: 'leads', recordId: '4821', toStage: 'quote_sent', outcome: 'warning', codes: ['vin_missing'], title: 'Check this stage move on lead 4821' }]);
+  await box.timers.at(-1).fn(); await tick();
+  assert.deepEqual(coached, ['coaching:p-1']); assert.equal(box.oscillators.length, 0, 'no ding for coaching'); assert.equal(box.toasts.length, 0, 'spoken coaching needs no extra toast');
+  delete box.context.voiceCoach;
+  box.push([{ key: 'coaching:p-2', kind: 'coaching', title: 'Check this stage move on lead 12' }, { key: 'lead:5', title: 'New lead #5' }]);
+  await box.timers.at(-1).fn(); await tick();
+  assert.deepEqual(box.toasts.map(t => t.m), ['Check this stage move on lead 12', 'New lead #5'], 'without the voice module coaching still appears in words');
+  assert.equal(box.oscillators.length, 2, 'new work still chimes once');
+});
