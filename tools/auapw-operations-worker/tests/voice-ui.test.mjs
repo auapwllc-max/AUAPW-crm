@@ -149,7 +149,7 @@ test('the oversight poller hands coaching to the voice instead of the chime', as
 test('chat shows the team AI picker, speaker buttons and the microphone in the composer', () => {
   const nodes = new Map(); const node = selector => { if (!nodes.has(selector)) nodes.set(selector, { innerHTML: '', value: '', dataset: {}, scrollTop: 0, scrollHeight: 10, contains: () => true }); return nodes.get(selector); };
   class Utterance { constructor(text) { this.text = text; } }
-  const context = vm.createContext({ S: { user: { id: 'owner', role: 'admin', email: 'owner@example.invalid' }, request: 1, meta: { identityMode: 'individual account', chat: { canRead: true, canSend: true, storageReady: true, modelReady: true, defaultProvider: 'built_in', contextModules: ['leads', 'orders'], providers: [{ id: 'built_in', label: 'AUAPW Assistant', configured: true, available: true, reason: 'Ready' }], assistants: [{ id: 'main', label: 'AUAPW Main AI (all teams + finance)' }, { id: 'sales', label: 'Sales AI' }, { id: 'support', label: 'Support AI' }], defaultAssistant: 'main' } } },
+  const context = vm.createContext({ S: { user: { id: 'owner', role: 'admin', email: 'owner@example.invalid' }, request: 1, meta: { identityMode: 'individual account', chat: { canRead: true, canSend: true, storageReady: true, modelReady: true, defaultProvider: 'built_in', contextModules: ['leads', 'orders'], providers: [{ id: 'built_in', label: 'AUAPW Assistant', configured: true, available: true, reason: 'Ready' }], assistants: [{ id: 'main', label: 'Admin Popat' }, { id: 'sales', label: 'Sales AI' }, { id: 'support', label: 'Support AI' }], defaultAssistant: 'main' } } },
     window: { addEventListener() {}, speechSynthesis: { speak() {}, cancel() {}, getVoices: () => [] }, SpeechSynthesisUtterance: Utterance, SpeechRecognition: class {} },
     document: { addEventListener() {} }, localStorage: { getItem: () => null, setItem() {} },
     Map, Set, Object, Array, JSON, Intl, Date, URLSearchParams, crypto: { randomUUID: () => '11111111-1111-4111-8111-111111111111' },
@@ -158,11 +158,11 @@ test('chat shows the team AI picker, speaker buttons and the microphone in the c
   vm.runInContext(chatSource + '\n' + source + '\nglobalThis.out={CHAT,renderChatWorkspace,chatMessageHTML};', context);
   return context.out.renderChatWorkspace({ params: '', requestId: 1 }).then(() => {
     const html = node('#page').innerHTML;
-    assert.match(html, /<label for="chat-assistant">Team AI<\/label>/); assert.match(html, /<option value="main" selected>AUAPW Main AI \(all teams \+ finance\)<\/option>/);
+    assert.match(html, /<label for="chat-assistant">Your Popat<\/label>/); assert.match(html, /<option value="main" selected>Admin Popat · all teams \+ finance<\/option>/); assert.match(html, /id="chat-assistant-rename" data-popat-rename="main">Rename<\/button>/);
     assert.match(html, /id="voice-mic"/); assert.match(html, /<span id="chat-message-count">0 \/ 4,000<\/span>/);
     const work = context.out.CHAT.view.work; assert.equal(work.assistant, 'main');
     const reply = context.out.chatMessageHTML(work, { id: 'r1:assistant', requestId: 'r1', role: 'assistant', status: 'completed', content: 'Revenue is up.', sources: [] });
-    assert.match(reply, /<strong>AUAPW Main AI \(all teams \+ finance\)<\/strong>/); assert.match(reply, /data-voice-action="speak" data-voice-message="r1:assistant"/);
+    assert.match(reply, /<strong>Admin Popat<\/strong>/); assert.match(reply, /data-voice-action="speak" data-voice-message="r1:assistant"/);
   });
 });
 

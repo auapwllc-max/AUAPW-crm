@@ -131,3 +131,23 @@ test('metal brand pass: chrome lettering, AUAPW LLC plate, chrome-rim pill butto
   assert.match(html, /auth-footer">AUAPW LLC · AMERICAN UNIFIED AUTOMOTIVE PARTS WAREHOUSE/);
   assert.doesNotMatch(html, /404\) 555-0187|90-DAY WARRANTY|2,000\+ Salvage/, 'reference marketing claims are not copied');
 });
+
+test('Popat: carries the user\'s AI name safely and reads a row without contact details', () => {
+  const context = load();
+  for (const figure of ['stand', 'wrench', 'spanner']) assert.match(context.motorBuddyMarkup(figure), /src="data:image\/webp;base64,/, figure);
+  assert.match(context.motorBuddyMarkup('stand'), /<strong class="mb-name">AUAPW Popat<\/strong>/);
+  context.popatName = () => 'Sales <b>Popat</b>';
+  const named = context.motorBuddyMarkup('wrench');
+  assert.match(named, /Ask Sales &lt;b&gt;Popat&lt;\/b&gt;/); assert.doesNotMatch(named, /<b>/);
+  assert.match(named, /class="mb-rename"/);
+  const heads = ['Lead', 'Vehicle', 'Email', 'Phone', 'Status', 'ZIP', 'Note'];
+  const table = { querySelectorAll: () => heads.map(textContent => ({ textContent })) };
+  const values = ['L-1001  Pat Example', '2016 Honda Accord engine', 'pat@example.invalid', '555 010 4477', 'Quote sent', '90210', 'Call back +1 555 010 4477'];
+  const row = { cells: values.map(textContent => ({ textContent })), closest: () => table };
+  const summary = context.motorRowSummary(row);
+  assert.equal(summary, 'L-1001 Pat Example · Vehicle: 2016 Honda Accord engine · Status: Quote sent');
+  for (const secret of ['example.invalid', '555', '90210']) assert.ok(!summary.includes(secret), secret);
+  assert.equal(context.motorRowSummary(null), '');
+  assert.match(code, /closest\('\.record-row \.record-cell,tr\.lgc-row'\)/, 'only record and shipment rows are read');
+  assert.match(css, /\.motor-buddy\.is-reading\{z-index:120\}/);
+});

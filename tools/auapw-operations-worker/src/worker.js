@@ -20,6 +20,7 @@ import { assertCollaborationAccess, getRecordCollaboration, recordActivityInsigh
 import { handleLogisticsApi } from './logistics.js';
 import { backdropResponse } from './backdrops.js';
 import { handleOwnerAlertsApi, ownerAlertsMeta, runOwnerAlertCron, onPrecheckRecorded, recordShiftReport } from './owner-alerts.js';
+import { saveAssistantName } from './assistant-scope.js';
 
 export const BUILD = '2026.11.29-cloudflare.3';
 const SECURITY = {
@@ -249,6 +250,11 @@ async function handleApi(request,env,ctx,url){
   if(request.method!=='POST')return json({error:'Use the private record lookup form.'},405,headers);
   if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON record lookup.',415);
   return json(await searchChatRecords(env,user,await body(request,4096),{verifySession:liveSessionVerifier(env,request)}),200,headers);
+ }
+ if(path==='/api/assistant/name'){
+  if(request.method!=='POST')return json({error:'Use the Rename button to name your AI.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send the AI name as JSON.',415);
+  return json(await saveAssistantName(env,user,await body(request,1024)),200,headers);
  }
  if(path==='/api/chat/threads'&&request.method==='GET')return json(await listChatThreads(env,user),200,headers);
  if(path==='/api/chat/messages'){

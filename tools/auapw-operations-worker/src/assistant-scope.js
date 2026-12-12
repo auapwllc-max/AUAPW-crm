@@ -7,18 +7,49 @@ import { getDashboardMetrics } from './dashboard-metrics.js';
 import { businessDayStart } from './oversight.js';
 
 export const ASSISTANTS = Object.freeze([
- Object.freeze({id:'main',label:'AUAPW Main AI (all teams + finance)',knowledge:'general'}),
- Object.freeze({id:'sales',label:'Sales AI',knowledge:'sales'}),
- Object.freeze({id:'support',label:'Support AI',knowledge:'support'}),
- Object.freeze({id:'buying',label:'Buying AI',knowledge:'buying'}),
- Object.freeze({id:'shipping',label:'Shipping AI',knowledge:'orders'}),
- Object.freeze({id:'logistics',label:'Logistics AI',knowledge:'orders'}),
+ Object.freeze({id:'main',label:'Admin Popat',knowledge:'general'}),
+ Object.freeze({id:'sales',label:'Sales Popat',knowledge:'sales'}),
+ Object.freeze({id:'support',label:'Support Popat',knowledge:'support'}),
+ Object.freeze({id:'buying',label:'Buying Popat',knowledge:'buying'}),
+ Object.freeze({id:'shipping',label:'Shipping Popat',knowledge:'orders'}),
+ Object.freeze({id:'logistics',label:'Logistics Popat',knowledge:'orders'}),
 ]);
 export const ASSISTANT_IDS = Object.freeze(ASSISTANTS.map(item=>item.id));
 const TEAMS = ['sales','support','buying','shipping'];
 const CLAIM = /^(main|sales|support|buying|shipping|logistics):/;
 
-export function assistantLabel(id){return ASSISTANTS.find(item=>item.id===id)?.label||'AUAPW Assistant';}
+export function assistantLabel(id,names){return (names&&typeof names[id]==='string'&&names[id])||ASSISTANTS.find(item=>item.id===id)?.label||'AUAPW Popat';}
+/** "Popat" names: every team AI is called <Team> Popat by default, and each user may give
+ * the AIs they can use their own name. Names are plain words only (letters, numbers, space,
+ * . ' & -), 2–40 characters; an empty name goes back to the default. */
+export function cleanAssistantName(value){
+ if(value===undefined||value===null)return '';
+ if(typeof value!=='string')throw Object.assign(new Error('Enter a name for your AI.'),{status:400});
+ const name=value.normalize('NFC').replace(/\s+/g,' ').trim();
+ if(!name)return '';
+ if(name.length<2||name.length>40||!/^[\p{L}\p{N}][\p{L}\p{N} .'&-]*$/u.test(name))throw Object.assign(new Error('Use 2–40 letters or numbers for the AI name (spaces, . \' & - are fine).'),{status:400});
+ return name;
+}
+export async function assistantNames(env,user){
+ try{if(typeof env?.OPS?.prepare!=='function'||!user?.id)return {};
+  const rows=(await env.OPS.prepare('SELECT assistant_id,name FROM ops_assistant_names WHERE user_id=? LIMIT 20').bind(user.id).all()).results||[];
+  return Object.fromEntries(rows.filter(row=>ASSISTANT_IDS.includes(row.assistant_id)&&typeof row.name==='string'&&row.name).map(row=>[row.assistant_id,row.name.slice(0,40)]));
+ }catch{return {};}
+}
+/** Save (or clear) the signed-in user's name for one of their own assistants. */
+export async function saveAssistantName(env,user,input){
+ if(!input||typeof input!=='object'||Array.isArray(input))throw Object.assign(new Error('Send the AI and its new name.'),{status:400});
+ const id=String(input.assistant||''),name=cleanAssistantName(input.name);
+ const allowed=await allowedAssistants(env,user);
+ if(!allowed.ids.includes(id))throw Object.assign(new Error('You can only rename your own team AI.'),{status:403});
+ if(typeof env?.OPS?.prepare!=='function')throw Object.assign(new Error('AI names are unavailable until operations storage is ready.'),{status:503});
+ try{
+  if(name)await env.OPS.prepare('INSERT INTO ops_assistant_names(user_id,assistant_id,name,updated_at) VALUES(?,?,?,?) ON CONFLICT(user_id,assistant_id) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at').bind(user.id,id,name,new Date().toISOString()).run();
+  else await env.OPS.prepare('DELETE FROM ops_assistant_names WHERE user_id=? AND assistant_id=?').bind(user.id,id).run();
+ }catch{throw Object.assign(new Error('AI names are unavailable until operations storage is ready.'),{status:503});}
+ const names=await assistantNames(env,user);
+ return {ok:true,assistant:id,name:assistantLabel(id,names),defaultName:assistantLabel(id),assistants:ASSISTANTS.filter(item=>allowed.ids.includes(item.id)).map(item=>({id:item.id,label:assistantLabel(item.id,names),defaultLabel:item.label}))};
+}
 export function assistantKnowledgeTeam(id){return ASSISTANTS.find(item=>item.id===id)?.knowledge||'general';}
 /** The assistant a turn was sent to is carried in its claim token as `<assistant>:<uuid>`.
  * Turns saved before assistants existed carry a bare UUID and return null. */
@@ -60,7 +91,7 @@ const TEAM_SCOPE = Object.freeze({
  shipping:'You are the AUAPW Shipping AI. You help the shipping team only with order fulfilment: packing, freight and parcel readiness, tracking numbers, delivery status, damage and delay handling under AUAPW policy. Never name a carrier brand. Sales, support, buying and finance belong to the other AUAPW assistants: say so in one sentence instead of answering them.',
  logistics:'You are the AUAPW Logistics AI. You help logistics and shipping staff only with moving AUAPW orders: pickup scheduling, freight planning, route and delivery exceptions, tracking follow-up and dock readiness. Never name a carrier brand. Sales, support, buying and finance belong to the other AUAPW assistants: say so in one sentence instead of answering them.',
 });
-export function assistantSystemPrompt(id,base){return `${BRAND_LOCK} ${TEAM_SCOPE[id]||TEAM_SCOPE.sales} ${base}`;}
+export function assistantSystemPrompt(id,base,name){const who=name||assistantLabel(id);return `${BRAND_LOCK} ${TEAM_SCOPE[id]||TEAM_SCOPE.sales} Your name is ${who}; use that name when you introduce yourself. ${base}`;}
 
 /* --------------------------------------------------------------- brand filter */
 // Outside companies the assistants must never name. Extend with AI_BLOCKED_BRANDS

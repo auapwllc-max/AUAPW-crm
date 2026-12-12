@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { chatMeta, sendChatMessage, getChatThread, listChatThreads } from '../src/chat.js';
-import { allowedAssistants, brandFilter, brandClean, businessSummary, claimAssistant, assistantSystemPrompt, BRAND_LOCK } from '../src/assistant-scope.js';
+import { allowedAssistants, saveAssistantName, cleanAssistantName, brandFilter, brandClean, businessSummary, claimAssistant, assistantSystemPrompt, BRAND_LOCK } from '../src/assistant-scope.js';
 import { getAlerts, coachingAlert } from '../src/oversight.js';
 import { runChatProvider } from '../src/chat-providers.js';
 
@@ -17,7 +17,7 @@ const input=(extra={})=>({requestId:crypto.randomUUID(),message:'Give me today\'
 
 function fixture(t,{oversight=true}={}){
  const ops=new DatabaseSync(':memory:'),read=new DatabaseSync(':memory:');t.after(()=>{ops.close();read.close();});
- for(const file of ['schema.sql','ai-schema.sql','knowledge-schema.sql','chat-schema.sql','manual-records-schema.sql','dashboard-schema.sql',...(oversight?['oversight-schema.sql','pipeline-schema.sql']:[])])ops.exec(readFileSync(new URL('../'+file,import.meta.url),'utf8'));
+ for(const file of ['schema.sql','ai-schema.sql','knowledge-schema.sql','chat-schema.sql','assistant-names-schema.sql','manual-records-schema.sql','dashboard-schema.sql',...(oversight?['oversight-schema.sql','pipeline-schema.sql']:[])])ops.exec(readFileSync(new URL('../'+file,import.meta.url),'utf8'));
  read.exec(`CREATE TABLE orders(id TEXT PRIMARY KEY,order_number TEXT,customer_name TEXT,email TEXT,phone TEXT,ship_postal TEXT,vehicle_note TEXT,internal_note TEXT,currency TEXT NOT NULL DEFAULT 'USD',status TEXT NOT NULL DEFAULT 'pending',payment_status TEXT NOT NULL DEFAULT 'unpaid',created_at TEXT,paid_at TEXT,subtotal_cents INTEGER NOT NULL DEFAULT 0,shipping_cents INTEGER NOT NULL DEFAULT 0,tax_cents INTEGER NOT NULL DEFAULT 0,total_cents INTEGER NOT NULL DEFAULT 0,assigned_to TEXT);
   CREATE TABLE refunds(id TEXT PRIMARY KEY,order_id TEXT NOT NULL,amount_cents INTEGER NOT NULL,tax_cents INTEGER NOT NULL DEFAULT 0,parts_cents INTEGER NOT NULL DEFAULT 0,shipping_cents INTEGER NOT NULL DEFAULT 0,fee_cents INTEGER NOT NULL DEFAULT 0,return_shipping_cents INTEGER NOT NULL DEFAULT 0,created_at TEXT);
   CREATE TABLE parts_requests(id TEXT PRIMARY KEY,name TEXT,email TEXT,phone TEXT,vin TEXT,zip TEXT,status TEXT,created_at TEXT);`);
@@ -51,14 +51,14 @@ test('admin and owner accounts get every assistant including the Main AI; others
  assert.deepEqual((await allowedAssistants(f.env,MANAGER)).ids,['sales','support','buying','shipping','logistics'],'a manager without team rows keeps every team assistant but never Main');
  f.member(STAFF,'buying');assert.deepEqual((await allowedAssistants(f.env,STAFF)).ids,['buying'],'team membership replaces the role default');
  f.member(MANAGER,'shipping',1);assert.deepEqual((await allowedAssistants(f.env,MANAGER)).ids,['shipping','logistics'],'a shipping manager gets Shipping and Logistics only');
- const meta=await chatMeta(f.env,ADMIN);assert.equal(meta.defaultAssistant,'main');assert.equal(meta.assistants[0].label,'AUAPW Main AI (all teams + finance)');
- assert.deepEqual((await chatMeta(f.env,SALES)).assistants,[{id:'sales',label:'Sales AI'}]);
+ const meta=await chatMeta(f.env,ADMIN);assert.equal(meta.defaultAssistant,'main');assert.equal(meta.assistants[0].label,'Admin Popat');
+ assert.deepEqual((await chatMeta(f.env,SALES)).assistants,[{id:'sales',label:'Sales Popat'}]);
 });
 
 test('the server refuses another team\'s assistant and the Main AI with 403 before any model call', async t => {
  const f=fixture(t);
  await assert.rejects(f.send(input({assistant:'sales'}),STAFF),forbidden('CHAT_ASSISTANT_FORBIDDEN'));
- await assert.rejects(f.send(input({assistant:'support'}),SALES),error=>error.status===403&&/Sales AI/.test(error.message));
+ await assert.rejects(f.send(input({assistant:'support'}),SALES),error=>error.status===403&&/Sales Popat/.test(error.message));
  await assert.rejects(f.send(input({assistant:'main'}),MANAGER),forbidden('CHAT_ASSISTANT_FORBIDDEN'));
  await assert.rejects(f.send(input({assistant:'main'}),SALES),forbidden('CHAT_ASSISTANT_FORBIDDEN'));
  await assert.rejects(f.send(input({assistant:'finance'}),ADMIN),error=>error.status===400);
@@ -70,7 +70,7 @@ test('the server refuses another team\'s assistant and the Main AI with 403 befo
  f.ops.prepare("UPDATE ops_team_members SET team='support' WHERE user_id=?").run(STAFF.id);
  await assert.rejects(f.send(input({threadId:first.threadId}),STAFF),forbidden('CHAT_ASSISTANT_FORBIDDEN'));
  const history=await getChatThread(f.env,STAFF,first.threadId);assert.equal(history.thread.assistant,'sales');assert.equal(history.canSend,false,'own history stays readable but closed');
- assert.equal((await listChatThreads(f.env,STAFF)).threads[0].assistantLabel,'Sales AI');
+ assert.equal((await listChatThreads(f.env,STAFF)).threads[0].assistantLabel,'Sales Popat');
 });
 
 test('each team assistant is brand-locked and scoped to its own team in the system prompt', async t => {
@@ -154,4 +154,21 @@ test('assistant replies redact vehicle identification numbers like other persona
  const f=fixture(t);f.state.reply='The VIN 1HGCM82633A004352 (lower: 1hgcm82633a004352) fits. Part number ABCDEFGHJKLMNPRST and order 12345678901234567 are kept.';
  const result=await f.send(input(),SALES);assert.equal(result.status,'completed');
  assert.equal(result.message.content,'The VIN [VIN redacted] (lower: [VIN redacted]) fits. Part number ABCDEFGHJKLMNPRST and order 12345678901234567 are kept.');
+});
+
+test('every team AI is a Popat by default and each user can rename only their own AI', async t => {
+ const f=fixture(t);
+ assert.deepEqual((await chatMeta(f.env,STAFF)).assistants,[{id:'support',label:'Support Popat'}]);
+ const saved=await saveAssistantName(f.env,SALES,{assistant:'sales',name:'  Raju   Popat '});
+ assert.equal(saved.name,'Raju Popat');assert.deepEqual(saved.assistants,[{id:'sales',label:'Raju Popat',defaultLabel:'Sales Popat'}]);
+ assert.deepEqual((await chatMeta(f.env,SALES)).assistants,[{id:'sales',label:'Raju Popat',defaultLabel:'Sales Popat'}]);
+ assert.deepEqual((await chatMeta(f.env,STAFF)).assistants,[{id:'support',label:'Support Popat'}],'one user\'s name never changes another user\'s AI');
+ f.state.reply='Hello from your AI.';assert.equal((await f.send(input(),SALES)).status,'completed');
+ assert.match(f.systems.at(-1),/Your name is Raju Popat; use that name/);assert.match(f.systems.at(-1),/You are the AUAPW Sales AI/);
+ await assert.rejects(saveAssistantName(f.env,SALES,{assistant:'support',name:'Other'}),error=>error.status===403);
+ await assert.rejects(saveAssistantName(f.env,SALES,{assistant:'main',name:'Boss'}),error=>error.status===403);
+ for(const bad of ['<b>x</b>','a','x'.repeat(41),'http://x.example',42])assert.throws(()=>cleanAssistantName(bad),error=>error.status===400,String(bad));
+ const reset=await saveAssistantName(f.env,SALES,{assistant:'sales',name:''});assert.equal(reset.name,'Sales Popat');
+ assert.deepEqual((await chatMeta(f.env,SALES)).assistants,[{id:'sales',label:'Sales Popat'}]);
+ assert.deepEqual((await chatMeta(f.env,ADMIN)).assistants.map(item=>item.label),['Admin Popat','Sales Popat','Support Popat','Buying Popat','Shipping Popat','Logistics Popat']);
 });

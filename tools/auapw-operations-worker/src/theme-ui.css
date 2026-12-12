@@ -310,23 +310,28 @@ body:has(.inv-savebar) .toasts{bottom:150px}
 .motor-buddy.is-leaving{transform:translateX(min(70vw,900px));opacity:0;transition:transform 2.6s linear,opacity .6s ease 2s}
 .mb-walker{position:relative;display:flex;align-items:flex-end;gap:10px}
 .mb-figure{position:relative;display:block;height:170px;padding:0;margin:0;border:0;background:none;cursor:pointer;pointer-events:auto;filter:drop-shadow(0 10px 14px rgba(0,0,0,.6)) drop-shadow(0 0 10px rgba(61,155,255,.25))}
-.is-stand .mb-figure{aspect-ratio:179/420}.is-wrench .mb-figure{aspect-ratio:292/420}
+.is-stand .mb-figure{aspect-ratio:179/420}.is-wrench .mb-figure{aspect-ratio:293/420}.is-spanner .mb-figure{aspect-ratio:181/420}
 .mb-figure:focus-visible{outline:2px solid var(--neon,#3d9bff);outline-offset:4px;border-radius:8px}
 .mb-part{position:absolute;inset:0;display:block}
 .mb-part img{display:block;width:100%;height:100%;user-select:none;-webkit-user-drag:none}
 .mb-torso{z-index:2}.mb-head{z-index:3}.mb-leg{z-index:1}
 /* Figure "stand": hips at 47%, collar at 16%. */
-.is-stand .mb-leg-l{clip-path:polygon(22% 42%,50% 42%,50% 57%,46% 80%,37% 100%,3% 100%,15% 80%,20% 60%);transform-origin:36% 46%}
-.is-stand .mb-leg-r{clip-path:polygon(50% 42%,78% 42%,80% 60%,85% 80%,97% 100%,63% 100%,54% 80%,50% 57%);transform-origin:64% 46%}
-.is-stand .mb-torso{clip-path:polygon(0 0,35% 0,35% 15.5%,44% 16.5%,56% 16.5%,65% 15.5%,65% 0,100% 0,100% 62%,80% 62%,79% 46%,21% 46%,20% 62%,0 62%)}
-.is-stand .mb-head{clip-path:polygon(35% 0,65% 0,65% 15.5%,56% 16.6%,44% 16.6%,35% 15.5%);transform-origin:50% 16%}
-.is-stand .mb-mouth{left:46.5%;top:12.1%;width:6.5%}
+.is-stand .mb-leg-l{clip-path:polygon(25% 46%,50% 46%,50% 60%,45% 80%,40% 100%,4% 100%,14% 80%,22% 62%);transform-origin:37% 48%}
+.is-stand .mb-leg-r{clip-path:polygon(50% 46%,77% 46%,80% 62%,87% 80%,99% 100%,62% 100%,55% 80%,50% 60%);transform-origin:63% 48%}
+.is-stand .mb-torso{clip-path:polygon(0 0,36% 0,36% 16%,42% 19.5%,60% 19.5%,67% 16%,67% 0,100% 0,100% 63%,78% 63%,77% 46%,25% 46%,23% 63%,0 63%)}
+.is-stand .mb-head{clip-path:polygon(36% 0,67% 0,67% 16%,60% 19.5%,42% 19.5%,36% 16%);transform-origin:51% 19%}
+.is-stand .mb-mouth{left:47.7%;top:15.6%;width:8%}
 /* Figure "wrench": the left wrench stays on the body layer. */
-.is-wrench .mb-leg-l{clip-path:polygon(27% 42%,49% 42%,49% 57%,46% 80%,40% 100%,17% 100%,25% 80%,27% 62%);transform-origin:38% 46%}
-.is-wrench .mb-leg-r{clip-path:polygon(49% 42%,64% 42%,66% 62%,70% 80%,76% 100%,55% 100%,53% 80%,49% 57%);transform-origin:57% 46%}
-.is-wrench .mb-torso{clip-path:polygon(0 0,38% 0,38% 14.5%,44% 15.5%,54% 15.5%,56% 14.5%,56% 0,100% 0,100% 62%,66% 62%,64% 46%,43% 46%,42% 64%,0 64%)}
-.is-wrench .mb-head{clip-path:polygon(38% 0,56% 0,56% 14.5%,54% 15.6%,44% 15.6%,38% 14.5%);transform-origin:47% 15.5%}
-.is-wrench .mb-mouth{left:44.3%;top:12%;width:4.6%}
+.is-wrench .mb-leg-l{clip-path:polygon(20% 63%,46% 63%,44% 82%,38% 100%,16% 100%,21% 82%);transform-origin:34% 64%}
+.is-wrench .mb-leg-r{clip-path:polygon(46% 46%,65% 46%,67% 62%,70% 80%,76% 100%,54% 100%,52% 80%,46% 63%);transform-origin:56% 48%}
+.is-wrench .mb-torso{clip-path:polygon(0 0,37% 0,37% 15.5%,42% 19%,52% 19%,56% 15.5%,56% 0,100% 0,100% 60%,66% 60%,65% 46%,46% 46%,46% 63%,0 63%)}
+.is-wrench .mb-head{clip-path:polygon(37% 0,56% 0,56% 15.5%,52% 19%,42% 19%,37% 15.5%);transform-origin:47% 18.5%}
+.is-wrench .mb-mouth{left:43.9%;top:15.7%;width:5%}
+.is-spanner .mb-leg-l{clip-path:polygon(27% 63%,54% 63%,50% 82%,45% 100%,17% 100%,24% 82%);transform-origin:40% 64%}
+.is-spanner .mb-leg-r{clip-path:polygon(54% 44%,80% 44%,83% 62%,88% 80%,97% 100%,67% 100%,60% 80%,54% 63%);transform-origin:66% 46%}
+.is-spanner .mb-torso{clip-path:polygon(0 0,44% 0,44% 14%,48% 17%,62% 17%,67% 14%,67% 0,100% 0,100% 58%,82% 58%,80% 44%,54% 44%,54% 63%,0 63%)}
+.is-spanner .mb-head{clip-path:polygon(44% 0,67% 0,67% 14%,62% 17%,48% 17%,44% 14%);transform-origin:55% 16.5%}
+.is-spanner .mb-mouth{left:52.5%;top:13.1%;width:7%}
 .mb-mouth{position:absolute;height:1.3%;border-radius:50%;background:radial-gradient(ellipse at 50% 40%,#08090b 0 55%,#2a2e33 100%);box-shadow:0 0 0 .5px rgba(255,255,255,.18);transform:scaleY(.25);transform-origin:50% 0;opacity:0;transition:opacity .2s}
 .is-talking .mb-mouth{opacity:.92;animation:mb-talk .26s ease-in-out infinite alternate}
 .is-talking .mb-head{animation:mb-nod 1.3s ease-in-out infinite}
@@ -400,3 +405,9 @@ th :is(button,a,span,svg){color:#15181c}
 .metric,.metric :is(.metric-label,.metric-foot),.dash-kpi,.dash-kpi :is(.dash-kpi-label,.dash-kpi-detail,strong,svg){color:#15181c;text-shadow:0 1px 0 rgba(255,255,255,.55)}
 .metric .metric-value{background:none;-webkit-text-fill-color:#101316;color:#101316;filter:none;text-shadow:0 1px 0 rgba(255,255,255,.7)}
 .dash-kpi:hover{box-shadow:0 0 0 1px #0a0c0f,0 0 0 3px var(--neon),var(--neon-glow),0 8px 20px rgba(0,0,0,.5)}
+
+/* Popat: his name on the speech bubble, and reading a row the person opened (stays above the record pop-up). */
+.mb-name{display:block;margin:0 0 4px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;background:var(--chrome-text,linear-gradient(180deg,#fff,#9aa6b2));background-size:100% 1lh;-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+.motor-buddy.is-reading{z-index:120}
+.motor-buddy.is-reading .mb-bubble{max-width:320px;border-color:var(--neon,#3d9bff)}
+.mb-actions .mb-rename{border-style:dashed}

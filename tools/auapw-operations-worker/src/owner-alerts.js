@@ -352,6 +352,7 @@ const SCHEMA_TABLES=Object.freeze([
  ['knowledge-schema.sql','Knowledge library','OPS',['ops_knowledge_articles','ops_knowledge_events']],
  ['reviews-schema.sql','Public reviews','OPS',['ops_review_connections','ops_review_events','ops_review_runs','ops_review_cache']],
  ['chat-schema.sql','Assistant conversations','OPS',['portal_chat_threads','portal_chat_turns']],
+ ['assistant-names-schema.sql','Popat AI names','OPS',['ops_assistant_names']],
  ['dashboard-schema.sql','Order costs','OPS',['ops_order_costs','ops_order_cost_events']],
  ['routing-schema.sql','Availability and routing','OPS',['ops_work_routing_config','ops_work_availability','ops_staff_presence','ops_work_availability_requests','ops_work_assignments','ops_work_routing_cursors']],
  ['crm-schema.sql','CRM follow-ups','OPS',['ops_crm_followups','ops_communication_preferences','ops_crm_requests']],

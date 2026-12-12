@@ -40,7 +40,23 @@ function chatProvider(work){return chatProviders().find(provider=>provider.id===
 // Team AIs the server allows this account to use (admin also sees the Main AI).
 function chatAssistants(){return (Array.isArray(S.meta.chat?.assistants)?S.meta.chat.assistants:[]).filter(item=>item&&chatId(item.id,40)&&chatText(item.label,80));}
 function chatDefaultAssistant(){const items=chatAssistants(),preferred=S.meta.chat?.defaultAssistant;return items.find(item=>item.id===preferred)?.id||items[0]?.id||null;}
-function chatAssistantLabel(work){return work?.thread?.assistantLabel&&chatText(work.thread.assistantLabel,80)?work.thread.assistantLabel:chatAssistants().find(item=>item.id===work?.assistant)?.label||'AUAPW Assistant';}
+function chatAssistantLabel(work){const id=work?.thread?.assistant||work?.assistant,mine=chatAssistants().find(item=>item.id===id)?.label;return mine||(work?.thread?.assistantLabel&&chatText(work.thread.assistantLabel,80)?work.thread.assistantLabel:'AUAPW Popat');}
+// "Popat": the signed-in user's own name for an AI (e.g. Sales Popat, or a name they chose).
+function popatName(id){const items=chatAssistants(),pick=items.find(item=>item.id===id)||items.find(item=>item.id===S.meta.chat?.defaultAssistant)||items[0];return pick?.label||'AUAPW Popat';}
+function popatRename(id){
+  const items=chatAssistants(),item=items.find(entry=>entry.id===id)||items.find(entry=>entry.id===S.meta.chat?.defaultAssistant)||items[0];if(!item)return;
+  const fallback=item.defaultLabel||item.label;
+  showModal('Rename your AI',`<p class="crm-small">Give <strong>${esc(item.label)}</strong> your own name. Only you see it; your teammates keep their own names. Leave it empty to go back to <strong>${esc(fallback)}</strong>.</p><label>AI name<input id="popat-name" type="text" maxlength="40" autocomplete="off" value="${esc(item.defaultLabel?item.label:'')}" placeholder="${esc(fallback)}"></label><p class="crm-small" id="popat-name-error" role="alert"></p>`,'<button type="button" class="btn" data-action="close-modal">Cancel</button><button type="button" class="btn primary" id="popat-name-save">Save name</button>');
+  const save=$('#popat-name-save'),field=$('#popat-name');
+  const run=async()=>{if(save.disabled)return;save.disabled=true;$('#popat-name-error').textContent='';
+    try{const saved=await api('/api/assistant/name',{method:'POST',body:{assistant:item.id,name:field.value}});
+      if(S.meta.chat&&Array.isArray(saved.assistants))S.meta.chat.assistants=saved.assistants;
+      closeModal();toast(`Your AI is now called ${saved.name}.`);
+      if(typeof motorBuddyRename==='function')motorBuddyRename();
+      if(splitRoute(S.route).path==='assistant/chat'&&typeof renderRoute==='function')renderRoute({silent:true});
+    }catch(error){$('#popat-name-error').textContent=error.message||'The name could not be saved.';save.disabled=false;}};
+  save.onclick=run;field.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();run();}};
+}
 function chatContext(raw){if(raw==null)return null;if(!raw||!['leads','orders'].includes(raw.module)||!chatId(raw.recordId,200))throw new Error('The conversation record context could not be verified.');return {module:raw.module,recordId:raw.recordId};}
 function chatContextEqual(a,b){return a==null&&b==null||!!a&&!!b&&a.module===b.module&&a.recordId===b.recordId;}
 function chatNewKey(context){return context?'new:'+JSON.stringify([context.module,context.recordId]):'new';}
@@ -120,7 +136,7 @@ function chatAvailability(work){
 function chatAssistantHTML(work,locked){
   const items=chatAssistants();if(!items.length)return '';
   const current=work.thread?.assistant||work.assistant;
-  return `<div class="chat-assistant-control"><label for="chat-assistant">Team AI</label><select id="chat-assistant" ${locked?'disabled':''}>${items.map(item=>`<option value="${esc(item.id)}" ${item.id===current?'selected':''}>${esc(item.label)}</option>`).join('')}${current&&!items.some(item=>item.id===current)?`<option value="${esc(current)}" selected disabled>${esc(chatAssistantLabel(work))} · Not available to you</option>`:''}</select><span class="chat-provider-hint">${locked?'This conversation keeps its team AI. Start a new conversation to choose another.':'Only your own team’s AI is listed. It works only on AUAPW business and workflow.'}</span></div>`;
+  return `<div class="chat-assistant-control"><label for="chat-assistant">Your Popat</label><span class="chat-assistant-row"><select id="chat-assistant" ${locked?'disabled':''}>${items.map(item=>`<option value="${esc(item.id)}" ${item.id===current?'selected':''}>${esc(item.label)}${item.id==='main'?' · all teams + finance':''}</option>`).join('')}${current&&!items.some(item=>item.id===current)?`<option value="${esc(current)}" selected disabled>${esc(chatAssistantLabel(work))} · Not available to you</option>`:''}</select><button type="button" class="btn ghost" id="chat-assistant-rename" data-popat-rename="${esc(current||'')}">Rename</button></span><span class="chat-provider-hint">${locked?'This conversation keeps its team AI. Start a new conversation to choose another.':'Only your own team’s AI is listed. It works only on AUAPW business and workflow.'}</span></div>`;
 }
 function chatConfigurationHTML(work){
   const providers=chatProviders(),locked=!!work.threadId||!!work.pending;
@@ -173,6 +189,7 @@ function chatBind(view){
   };
   $('#chat-mode').onchange=event=>{if(chatGuard(view)&&!work.pending&&CHAT_MODES.some(([key])=>key===event.target.value))work.mode=event.target.value;};
   $('#chat-tone').onchange=event=>{if(chatGuard(view)&&!work.pending&&CHAT_TONES.some(([key])=>key===event.target.value))work.tone=event.target.value;};
+  const renameButton=$('#chat-assistant-rename');if(renameButton)renameButton.onclick=()=>popatRename(renameButton.dataset.popatRename);
   const assistantSelect=$('#chat-assistant');
   if(assistantSelect)assistantSelect.onchange=event=>{if(chatGuard(view)&&!work.threadId&&!work.pending&&chatAssistants().some(item=>item.id===event.target.value)){work.assistant=event.target.value;work.notice='';chatPage(view);}};
   $('#chat-provider').onchange=event=>{if(chatGuard(view)&&!work.threadId&&!work.pending&&chatProviders().some(provider=>provider.id===event.target.value&&provider.available)){work.provider=event.target.value;work.notice='';chatPage(view);}};
