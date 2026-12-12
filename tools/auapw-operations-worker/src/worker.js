@@ -16,6 +16,7 @@ import { getCrmWorkspace, getCommunicationSettings, saveCommunicationSettings, m
 import { oversightMeta, getMyWork, getTeamOverview, getTeamSettings, saveTeamSettings, listWorkRules, mutateWorkRule, getAlerts } from './oversight.js';
 import { pipelineMeta, getPipelineRecord, previewPrecheck, mutatePipeline, savePipelineTags, requestSuggestion, linkScheduledSuggestion, startPaidOrderChains, assignQueuedSteps } from './pipeline.js';
 import { assertCollaborationAccess, getRecordCollaboration, recordActivityInsights, mutateRecordCollaboration, getCollaborationReceipt, listHandoffs, getDepartmentSettings, saveDepartmentSettings, assignAvailableHandoffs } from './record-collaboration.js';
+import { handleLogisticsApi } from './logistics.js';
 
 export const BUILD = '2026.11.29-cloudflare.3';
 const SECURITY = {
@@ -150,6 +151,7 @@ async function handleApi(request,env,ctx,url){
   if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON work rule request.',415);
   return json(await mutateWorkRule(env,user,await body(request,8192),{verifySession:liveSessionVerifier(env,request)}),200,headers);
  }
+ if(path.startsWith('/api/logistics/')){const handled=await handleLogisticsApi(request,env,user,url,{json,body,headers,verifySession:liveSessionVerifier(env,request)});if(handled)return handled;}
  if(path==='/api/pipeline/actions'){
   if(request.method!=='POST')return json({error:'Use the record pipeline controls to change a stage.'},405,headers);
   if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON pipeline request.',415);

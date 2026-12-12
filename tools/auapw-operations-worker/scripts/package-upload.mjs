@@ -11,7 +11,7 @@ import { validateDeploymentConfiguration } from './deployment-config.mjs';
 export const MODULE_NAMES = Object.freeze([
   'worker.js', 'ui.js', 'data.js', 'schema.js', 'staging-auth.js', 'clerk-auth.js', 'ai.js',
   'knowledge.js', 'knowledge-data.js', 'manual-records.js', 'reviews.js',
-  'reviews-providers.js', 'review-links-page.js', 'team-users.js', 'chat.js', 'periods.js', 'dashboard-metrics.js', 'work-routing.js', 'crm.js', 'chat-providers.js', 'record-collaboration.js', 'oversight.js', 'pipeline.js',
+  'reviews-providers.js', 'review-links-page.js', 'team-users.js', 'chat.js', 'periods.js', 'dashboard-metrics.js', 'work-routing.js', 'crm.js', 'chat-providers.js', 'record-collaboration.js', 'oversight.js', 'pipeline.js', 'logistics.js',
 ]);
 
 // These authoring files generate ui.js and knowledge-data.js. Comparing only
@@ -26,6 +26,7 @@ export const SOURCE_INPUT_NAMES = Object.freeze([
   'src/oversight-ui.js', 'src/oversight-ui.css', 'oversight-schema.sql',
   'src/pipeline-ui.js', 'src/pipeline-ui.css', 'pipeline-schema.sql',
   'src/record-portal-ui.js', 'src/record-portal-ui.css',
+  'src/logistics-ui.js', 'src/logistics-ui.css', 'logistics-schema.sql',
   'src/theme-ui.js', 'src/theme-ui.css',
   '../../lib/knowledge-starters.ts', '../../lib/knowledge-policy.ts',
   'scripts/build.mjs', 'scripts/generate-knowledge.mjs', '../../docs/AUAPW_MASTER_REQUIREMENTS_INDEX.md',

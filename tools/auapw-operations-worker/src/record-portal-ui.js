@@ -91,7 +91,7 @@ function rportPanel(state){
  const hasTracking=module==='orders'&&(String(row.tracking_number||'').trim()!==''||selected.has('tracking_added'));
  const missing=(view.suggestion?.missing||[]).filter(item=>/tracking|address|zip|postal/i.test(item));
  const tracking=module==='orders'?`<div class="rport-status-row"><span class="rport-flag ${hasTracking?'is-on':''}">${icon(hasTracking?'check':'clock')}Tracking ${hasTracking?'added':'not added yet'}</span>${missing.map(item=>`<span class="rport-flag is-warn">${icon('info')}${esc(item)}</span>`).join('')}</div>${rportFields(row,RPORT_FIELDS.shipping)}`:`<p class="pipe-muted">Buying and shipping begin after the lead is won and the order is paid.</p>`;
- return `${precheck}<div class="pipe-grid">${rportCard('Buying',rportStep(view,'buying'))}${rportCard('Shipping',rportStep(view,'shipping'))}</div>${rportChainHint(view)}${rportCard(module==='orders'?'Delivery and tracking':'Fulfilment',tracking)}`;
+ return `${precheck}<div class="pipe-grid">${rportCard('Buying',rportStep(view,'buying'))}${rportCard('Shipping',rportStep(view,'shipping'))}</div>${rportChainHint(view)}${rportCard(module==='orders'?'Delivery and tracking':'Fulfilment',tracking)}${module==='orders'&&typeof logisticsPortalCard==='function'?logisticsPortalCard(row):''}`;
 }
 function rportAside(state){
  const view=state.pipeline?.view;
