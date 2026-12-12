@@ -3,7 +3,7 @@
    text you choose to send reaches the assistant. Nothing plays before your first click or key.
    Commands that would change a record always stop at a confirm step. */
 const VOICE_READ_KEY='auapw.voice.readAloud';
-const VOICE={unlocked:false,recognition:null,listening:false,recent:[],confirm:null,coachTimer:null,returnFocus:null,current:null,pending:null};
+const VOICE={unlocked:false,recognition:null,listening:false,recent:[],confirm:null,coachTimer:null,returnFocus:null,current:null,pending:null,replyBy:0};
 const VOICE_STAGE_LABELS={new:'New',contacted:'Contacted',quote_sent:'Quote sent',follow_up:'Follow-up',won:'Won',lost:'Lost',paid:'Paid',support_confirming:'Support confirming',buying:'Buying',ready_to_ship:'Ready to ship',shipped:'Shipped',delivered:'Delivered'};
 const VOICE_COACH_MISSING={vin_missing:'a VIN',zip_missing:'a delivery ZIP code',tracking_missing:'a tracking number',payment_not_confirmed:'payment confirmation'};
 const VOICE_COACH_FIX={
@@ -62,22 +62,44 @@ function voicePlain(text){return String(text||'').replace(/[*_`#>|~]+/g,' ').rep
 // while the voice plays, and stops when it ends. (fromPopat: he is already showing the words.)
 function voiceSpeak(text,{fromPopat=false}={}){
  const synth=voiceSynth(),clean=voicePlain(text);if(!clean||!voiceCanSpeak())return false;
- try{synth.cancel();
+ try{const busy=voiceBusy(synth);synth.cancel();
   const token={};VOICE.pending=token;
   const start=()=>{if(VOICE.pending!==token)return;VOICE.pending=null;
-   try{const utterance=new window.SpeechSynthesisUtterance(clean),voice=voicePick();if(voice){utterance.voice=voice;utterance.lang=voice.lang;}else utterance.lang='en-US';utterance.rate=1;utterance.pitch=voicePitch(voice);
-    utterance.onboundary=event=>{if((!event||!event.name||event.name==='word')&&typeof motorBuddyWord==='function')motorBuddyWord();};
-    // A cancelled earlier line also fires onend; only the line still playing may close his mouth.
-    utterance.onend=utterance.onerror=()=>{voiceRefreshControls();if(VOICE.current!==utterance)return;VOICE.current=null;if(typeof motorBuddyQuiet==='function')motorBuddyQuiet();};
-    VOICE.current=utterance;synth.speak(utterance);voiceRefreshControls(true);}catch{if(typeof motorBuddyQuiet==='function')motorBuddyQuiet();}
+   try{const voice=voicePick(),parts=voiceChunks(clean),group={parts:[]};
+    // A tab that was in the background can leave speech paused; resume before speaking.
+    try{synth.resume?.();}catch{}
+    parts.forEach((part,index)=>{
+     const utterance=new window.SpeechSynthesisUtterance(part);if(voice){utterance.voice=voice;utterance.lang=voice.lang;}else utterance.lang='en-US';utterance.rate=1;utterance.pitch=voicePitch(voice);
+     utterance.onboundary=event=>{if((!event||!event.name||event.name==='word')&&typeof motorBuddyWord==='function')motorBuddyWord();};
+     // A cancelled earlier line also fires onend; only the line still playing may close his mouth,
+     // and only when its last sentence ends (or any sentence fails).
+     utterance.onend=()=>{if(index===parts.length-1)voiceFinished(group);};
+     utterance.onerror=()=>voiceFinished(group);
+     group.parts.push(utterance);
+    });
+    VOICE.current=group;for(const utterance of group.parts)synth.speak(utterance);voiceRefreshControls(true);}catch{VOICE.current=null;if(typeof motorBuddyQuiet==='function')motorBuddyQuiet();}
   };
   // Chrome loads its voice list a moment after the page opens. Speaking before then uses the
   // browser's default (often a woman's) voice, so the first line waits briefly for the list.
   if(!voiceList().length&&typeof synth.addEventListener==='function'){
    const ready=()=>{synth.removeEventListener?.('voiceschanged',ready);start();};
    synth.addEventListener('voiceschanged',ready);setTimeout(ready,900);
-  }else start();
+  }else if(busy)setTimeout(start,80); // Chrome drops a line spoken in the same instant as cancel().
+  else start();
   if(!fromPopat&&typeof motorBuddyVoice==='function')motorBuddyVoice(clean);return true;}catch{VOICE.pending=null;return false;}
+}
+function voiceBusy(synth){try{return !!(synth.speaking||synth.pending);}catch{return false;}}
+function voiceFinished(group){voiceRefreshControls();if(VOICE.current!==group)return;VOICE.current=null;if(typeof motorBuddyQuiet==='function')motorBuddyQuiet();}
+/** Chrome stops long lines after about 15 seconds without ending them, so text is spoken sentence by sentence. */
+function voiceChunks(text,max=180){
+ const out=[];let line='';
+ for(const piece of String(text).match(/[^.!?;:]+[.!?;:]*\s*/g)||[String(text)]){
+  let rest=piece;
+  while(rest.length>max){const cut=rest.lastIndexOf(' ',max);const at=cut>40?cut:max;if(line.trim()){out.push(line.trim());line='';}out.push(rest.slice(0,at).trim());rest=rest.slice(at);}
+  if((line+rest).length>max&&line.trim()){out.push(line.trim());line='';}
+  line+=rest;
+ }
+ if(line.trim())out.push(line.trim());return out.length?out:[String(text)];
 }
 function voiceStop(){VOICE.pending=null;try{voiceSynth()?.cancel();}catch{}voiceRefreshControls(false);}
 function voiceSpeaking(){try{return !!VOICE.pending||!!voiceSynth()?.speaking;}catch{return false;}}
@@ -100,7 +122,8 @@ function voiceRefreshControls(speaking=voiceSpeaking()){
 }
 function voiceChatMessage(id){const work=typeof CHAT!=='undefined'?CHAT.view?.work:null;return work?.messages?.find(message=>message.id===id)||null;}
 /** Called by the chat when a new reply is saved: speaks it when "Read replies aloud" is on. */
-function voiceAnnounceReply(message){if(voiceReadAloud()&&message?.role==='assistant'&&message.status==='completed')return voiceSpeak(message.content);return false;}
+// When you talk to Popat, he answers out loud even if "Read replies aloud" is off.
+function voiceAnnounceReply(message){if(message?.role!=='assistant'||message.status!=='completed')return false;const talked=VOICE.replyBy>Date.now();VOICE.replyBy=0;if(voiceReadAloud()||talked)return voiceSpeak(message.content);return false;}
 
 // A microphone in the top bar gives spoken commands on every page, including an open record.
 function renderVoiceTopbar(){
@@ -111,13 +134,21 @@ function renderVoiceTopbar(){
 }
 
 /* ------------------------------------------------------------------ dictation */
+const VOICE_HEAR_ERRORS={
+ 'not-allowed':'Allow microphone access for this site (the lock icon in the address bar) to talk to your AI.',
+ 'service-not-allowed':'Allow microphone access for this site (the lock icon in the address bar) to talk to your AI.',
+ 'audio-capture':'No microphone was found. Plug one in or check your sound settings.',
+ 'no-speech':'I did not hear anything. Tap the microphone and speak again.',
+ 'network':'Voice input needs an internet connection. Check your connection and try again.',
+};
 function voiceListen(){
  const Ctor=voiceRecognitionCtor();if(!Ctor){toast('Voice input is not supported in this browser.',true);return false;}
  if(VOICE.listening){try{VOICE.recognition?.stop();}catch{}return false;}
+ if(voiceSpeaking())voiceStop();
  let recognition;try{recognition=new Ctor();}catch{toast('Voice input could not start.',true);return false;}
  recognition.lang='en-US';recognition.interimResults=false;recognition.maxAlternatives=1;recognition.continuous=false;
  recognition.onresult=event=>{const result=event?.results?.[0]?.[0];if(result&&typeof result.transcript==='string'){if(typeof motorBuddyListening==='function')motorBuddyListening(false,result.transcript);voiceHeard(result.transcript);}};
- recognition.onerror=event=>{if(event?.error==='not-allowed'||event?.error==='service-not-allowed')toast('Allow microphone access in your browser to talk to your AI.',true);};
+ recognition.onerror=event=>{const message=VOICE_HEAR_ERRORS[event?.error];if(message)toast(message,true);};
  recognition.onend=()=>{VOICE.listening=false;VOICE.recognition=null;voiceRefreshControls();if(typeof motorBuddyListening==='function')motorBuddyListening(false);};
  VOICE.recognition=recognition;VOICE.listening=true;voiceRefreshControls();if(typeof motorBuddyListening==='function')motorBuddyListening(true);
  try{recognition.start();}catch{VOICE.listening=false;VOICE.recognition=null;voiceRefreshControls();return false;}
@@ -128,7 +159,7 @@ function voiceHeard(transcript){
  const text=String(transcript||'').trim().slice(0,4000);if(!text)return null;
  const command=voiceCommand(text);if(command){voiceRun(command);return command;}
  const input=typeof $==='function'?$('#chat-message-input'):null;
- if(input&&!input.readOnly){input.value=(input.value?input.value.replace(/\s*$/,' '):'')+text;input.value=input.value.slice(0,4000);if(typeof input.dispatchEvent==='function'&&typeof Event==='function')input.dispatchEvent(new Event('input',{bubbles:true}));input.focus?.();return {id:'dictation'};}
+ if(input&&!input.readOnly){VOICE.replyBy=Date.now()+5*60*1000;input.value=(input.value?input.value.replace(/\s*$/,' '):'')+text;input.value=input.value.slice(0,4000);if(typeof input.dispatchEvent==='function'&&typeof Event==='function')input.dispatchEvent(new Event('input',{bubbles:true}));input.focus?.();return {id:'dictation'};}
  toast('Say a command such as “open leads”, “read my alerts” or “next step”.');return null;
 }
 

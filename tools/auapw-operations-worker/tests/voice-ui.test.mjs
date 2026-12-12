@@ -250,3 +250,46 @@ test('Popat waits for the browser voice list so his first line is not spoken in 
   voices = [];h.context.voiceSpeak('Stopped'); h.context.voiceStop(); const after = h.spoken.length; listeners.voiceschanged?.();
   assert.equal(h.spoken.length, after, 'a stopped line never starts late');
 });
+
+test('Popat talks: long replies are spoken sentence by sentence, his mouth closes after the last one, and a busy voice is not cut off mid-cancel', () => {
+  const popat = [], timers = [];
+  const h = sandbox({ extra: { motorBuddyVoice: () => {}, motorBuddyWord: () => {}, motorBuddyQuiet: () => popat.push('quiet'), setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; } } });
+  h.unlock(); h.speechSynthesis.resumed = 0; h.speechSynthesis.resume = function () { this.resumed++; };
+  const sentence = 'The rebuilt transmission for this truck is tested and ready to ship today. ';
+  const before = h.spoken.length;
+  assert.equal(h.context.voiceSpeak(sentence.repeat(6)), true);
+  const parts = h.spoken.slice(before);
+  assert.ok(parts.length > 1, 'a long reply is split');
+  assert.ok(parts.every(u => u.text.length <= 180), 'no piece is long enough for Chrome to cut it off');
+  assert.equal(parts.map(u => u.text).join(' '), sentence.repeat(6).trim(), 'nothing is lost or reordered');
+  assert.ok(h.speechSynthesis.resumed >= 1, 'paused speech is resumed first');
+  parts[0].onend(); assert.equal(popat.length, 0, 'his mouth stays open between sentences');
+  parts.at(-1).onend(); assert.deepEqual(popat, ['quiet']);
+  // One word with no spaces longer than the limit is still split.
+  assert.ok(h.context.voiceChunks('x'.repeat(400)).every(part => part.length <= 180));
+  // While the browser is still speaking, the new line waits a moment after cancel() so Chrome does not drop it.
+  h.speechSynthesis.speaking = true; const count = h.spoken.length;
+  assert.equal(h.context.voiceSpeak('Next line'), true); assert.equal(h.spoken.length, count, 'not spoken in the same instant as cancel');
+  const wait = timers.at(-1); assert.ok(wait.ms > 0 && wait.ms < 300); h.speechSynthesis.speaking = false; wait.fn();
+  assert.equal(h.spoken.at(-1).text, 'Next line');
+});
+
+test('Popat listens: a spoken question is answered out loud, he stops talking to listen, and microphone problems are explained', () => {
+  const h = sandbox({ chat: true });
+  h.unlock();
+  const reply = { role: 'assistant', status: 'completed', content: 'The axle ships tomorrow.' };
+  assert.equal(h.context.voiceAnnounceReply(reply), false, 'typed questions stay silent while read aloud is off');
+  h.context.voiceHeard('when does the axle ship'); assert.equal(h.input.value, 'when does the axle ship');
+  assert.equal(h.context.voiceAnnounceReply(reply), true, 'a question you spoke is answered out loud'); assert.equal(h.spoken.at(-1).text, 'The axle ships tomorrow.');
+  assert.equal(h.context.voiceAnnounceReply(reply), false, 'only that one reply');
+  h.speechSynthesis.speaking = true; const cancelled = h.speechSynthesis.cancelled || 0;
+  h.context.voiceListen(); assert.ok(h.speechSynthesis.cancelled > cancelled, 'he stops talking so he does not hear himself'); h.speechSynthesis.speaking = false;
+  const rec = h.recognizers.at(-1);
+  for (const [error, pattern] of [['not-allowed', /Allow microphone access/], ['audio-capture', /No microphone/], ['no-speech', /did not hear/], ['network', /internet connection/]]) { rec.onerror({ error }); assert.match(h.toasts.at(-1).m, pattern); }
+  const toasts = h.toasts.length; rec.onerror({ error: 'aborted' }); assert.equal(h.toasts.length, toasts, 'a stop you asked for is not an error');
+});
+
+test('the CRM lets its own pages use the microphone, and only its own pages', () => {
+  const worker = read('src/worker.js');
+  assert.match(worker, /'permissions-policy':'camera=\(\),microphone=\(self\),geolocation=\(\)'/);
+});

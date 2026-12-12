@@ -31,7 +31,7 @@ export const BUILD = '2026.11.29-cloudflare.3';
 const SECURITY = {
  'cache-control':'no-store', 'x-content-type-options':'nosniff',
  'x-frame-options':'DENY','referrer-policy':'no-referrer',
- 'permissions-policy':'camera=(),microphone=(),geolocation=()',
+ 'permissions-policy':'camera=(),microphone=(self),geolocation=()',
  'strict-transport-security':'max-age=31536000; includeSubDomains',
  'x-robots-tag':'noindex, nofollow, noarchive',
 };
