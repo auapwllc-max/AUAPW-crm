@@ -85,7 +85,7 @@ function contextValue(value){
  return {module:value.module,recordId:value.recordId};
 }
 function threadContext(row){return row.context_module===null&&row.context_record_id===null||row.context_module===undefined&&row.context_record_id===undefined?null:contextValue({module:row.context_module,recordId:row.context_record_id});}
-function threadConfiguration(row,assistant=null){const provider=row.provider||'built_in';return {provider,providerLabel:provider==='openai'?'OpenAI':provider==='anthropic'?'Claude':'AUAPW Assistant',context:threadContext(row),...(assistant?{assistant,assistantLabel:assistantLabel(assistant)}:{})};}
+function threadConfiguration(row,assistant=null){const provider=row.provider||'built_in';return {provider,providerLabel:provider==='openai'?'OpenAI':provider==='anthropic'?'Claude':'Popat built-in AI',context:threadContext(row),...(assistant?{assistant,assistantLabel:assistantLabel(assistant)}:{})};}
 // A thread keeps the assistant of its first turn. Turns saved before assistants existed
 // belong to the account's current default assistant.
 function threadAssistant(claim,allowed){return claimAssistant(claim)||allowed.defaultAssistant;}

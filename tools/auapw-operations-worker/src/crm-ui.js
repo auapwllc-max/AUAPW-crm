@@ -40,7 +40,7 @@ function crmFollowup(raw){
   return {...raw};
 }
 function crmRoute(view,values={}){const params=values instanceof URLSearchParams?values:new URLSearchParams(Object.entries(values).filter(([,value])=>value!==null&&value!==undefined&&value!==''));return 'crm/'+view+(params.size?'?'+params:'');}
-function crmNavigation(view){return `<nav class="crm-tabs" aria-label="CRM workspaces"><button type="button" class="btn ${view==='home'?'primary':''}" data-route="crm/home">${icon('leads')}My CRM</button><button type="button" class="btn ${view==='settings'?'primary':''}" data-route="crm/settings">${icon('settings')}Calls &amp; email</button><button type="button" class="btn" data-route="assistant/chat?mode=email">${icon('ai')}Draft with AUAPW Assistant</button></nav>`;}
+function crmNavigation(view){return `<nav class="crm-tabs" aria-label="CRM workspaces"><button type="button" class="btn ${view==='home'?'primary':''}" data-route="crm/home">${icon('leads')}My CRM</button><button type="button" class="btn ${view==='settings'?'primary':''}" data-route="crm/settings">${icon('settings')}Calls &amp; email</button><button type="button" class="btn" data-route="assistant/chat?mode=email">${icon('ai')}Draft with ${esc(typeof popatName==='function'?popatName():'AUAPW Popat')}</button></nav>`;}
 function crmPage(view,title,description,content){if(!crmCurrent(view))return;$('#page').innerHTML=pageHeader(title,description,'','AUAPW · CUSTOMER WORK')+crmNavigation(view.name)+`<div id="crm-workspace" class="crm-workspace">${content}</div>`;}
 function crmRecordName(row,module){return String(row?.customer_name||row?.name||row?.email||row?.order_number||(module==='leads'?'Lead':'Order')).slice(0,220);}
 function crmRecordActions(module,row){

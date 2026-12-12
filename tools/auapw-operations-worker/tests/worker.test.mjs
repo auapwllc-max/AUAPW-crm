@@ -162,11 +162,11 @@ test('settings derive connection readiness from current bindings and zero-row sc
  const f=fixture(USERS.admin);t.after(()=>f.close());
  f.ops.prepare('INSERT INTO deploy_checks(id,status,details) VALUES(?,?,?)').run('ai-runtime','passed','Historical fixture success');
  const initial=await f.call('/api/settings');assert.equal(initial.response.status,200);assert.equal(initial.data.configuration.sourceReady,true);assert.equal(initial.data.configuration.operationsReady,true);assert.equal(initial.data.configuration.manualReady,false);assert.equal(initial.data.configuration.knowledgeReady,false);assert.equal(initial.data.configuration.reviewsReady,false);
- assert.equal(initial.data.integrations.find(item=>item.name==='AUAPW Assistant service').status,'not connected');assert.equal(initial.data.integrations.find(item=>item.name==='Assistant queue').status,'not connected');
+ assert.equal(initial.data.integrations.find(item=>item.name==='Popat AI service').status,'not connected');assert.equal(initial.data.integrations.find(item=>item.name==='Assistant queue').status,'not connected');
  assert.ok(f.env.READ.queries.every(item=>item.query.endsWith('LIMIT 0')));
  for(const schema of ['manual-records-schema.sql','knowledge-schema.sql','reviews-schema.sql'])f.ops.exec(readFileSync(new URL('../'+schema,import.meta.url),'utf8'));
  let externalCalls=0;f.env.AI={async run(){externalCalls++;throw Error('Settings must not invoke inference');}};f.env.AI_QUEUE={async send(){externalCalls++;throw Error('Settings must not send queued work');}};
- const configured=(await f.call('/api/settings')).data;assert.equal(configured.configuration.manualReady,true);assert.equal(configured.configuration.knowledgeReady,true);assert.equal(configured.configuration.reviewsReady,true);assert.equal(configured.configuration.queueBinding,true);assert.equal(configured.integrations.find(item=>item.name==='AUAPW Assistant service').status,'configured');assert.equal(externalCalls,0);
+ const configured=(await f.call('/api/settings')).data;assert.equal(configured.configuration.manualReady,true);assert.equal(configured.configuration.knowledgeReady,true);assert.equal(configured.configuration.reviewsReady,true);assert.equal(configured.configuration.queueBinding,true);assert.equal(configured.integrations.find(item=>item.name==='Popat AI service').status,'configured');assert.equal(externalCalls,0);
  f.source.exec('ALTER TABLE parts_requests DROP COLUMN part_description');
  const broken=(await f.call('/api/settings')).data;assert.equal(broken.configuration.sourceReady,false);assert.equal(broken.integrations.find(item=>item.name==='Staging records').status,'not connected');
 });

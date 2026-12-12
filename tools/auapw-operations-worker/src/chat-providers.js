@@ -2,7 +2,7 @@
  * endpoint overrides, automatic retries, or client-supplied model credentials. */
 import { AI_MODEL } from './ai.js';
 
-const PROVIDERS=Object.freeze([{id:'built_in',label:'AUAPW Assistant'},{id:'openai',label:'OpenAI'},{id:'anthropic',label:'Claude'}]);
+const PROVIDERS=Object.freeze([{id:'built_in',label:'Popat built-in AI'},{id:'openai',label:'OpenAI'},{id:'anthropic',label:'Claude'}]);
 const MODEL=/^[a-z0-9][a-z0-9._:/-]{0,159}$/i;
 const MAX_BYTES=128000;
 // Claude replies can take longer than a short chat completion; its own deadline matches
