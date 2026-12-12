@@ -52,3 +52,27 @@ test('theme assets embed safely in the portal page', () => {
   assert.ok(html.indexOf('__THEME_UI_STYLES__') > html.indexOf('__OVERSIGHT_UI_STYLES__'), 'theme styles load last so they win the cascade');
 });
 
+
+test('each page gets its own car and the chat launcher uses the existing router', () => {
+  const context = load();
+  const pick = route => context.motorSceneFor(route);
+  assert.deepEqual({ ...pick('#/records/orders') }, { ...pick('#/records/orders') }, 'same page, same scene');
+  assert.notEqual(pick('#/records/leads').model + pick('#/records/leads').tone, pick('#/records/orders').model + pick('#/records/orders').tone);
+  assert.equal(pick('#/admin/records/orders').model, pick('#/records/orders').model, 'public admin paths resolve like internal ones');
+  for (const model of ['coupe', 'sedan', 'pickup', 'suv', 'muscle', 'truck']) {
+    const svg = context.motorSceneMarkup(model, 'amber', 7);
+    assert.match(svg, /^<svg class="motor-scene-art"/);
+    assert.doesNotMatch(svg, /<script|on[a-z]+=|href=/i);
+  }
+  assert.match(code, /data-route="assistant\/chat"/, 'launcher opens chat through the app router');
+  assert.match(code, /motorRoute\(location\.hash\)==='assistant\/chat'/, 'launcher hides on the chat page itself');
+  assert.match(code, /getElementById\('motion-toggle'\)/, 'the motion switch is docked, not removed');
+  for (const src of Object.values(vm.runInContext('MOTOR_MASCOTS', context))) assert.match(src, /^data:image\/webp;base64,/);
+});
+
+test('car scenes, login scenes and the launcher stop for paused and reduced motion', () => {
+  for (const sel of ['.motor-scene \\*', '.motor-login-scene \\*', '.motor-chat-launcher img']) {
+    assert.match(css, new RegExp(`\\[data-motion="paused"\\] ${sel}`));
+    assert.match(css, new RegExp(`@media\\(prefers-reduced-motion:reduce\\)\\{[^}]*${sel}`));
+  }
+});

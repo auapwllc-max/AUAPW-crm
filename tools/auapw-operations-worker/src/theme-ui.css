@@ -172,3 +172,100 @@ td{border-bottom:1px solid #262c33}
 @supports not ((-webkit-backdrop-filter:blur(1px)) or (backdrop-filter:blur(1px))){.overlay{background:rgba(5,7,10,.82)}}
 
 @media(max-width:700px){.card,.metric,.team-card,.workspace-card,.insight-card,.dash-panel,.dash-kpi,.crm-panel,.collab-panel,.availability-card{border-radius:12px}.workspace-tabs{width:auto}.motor-engine{width:100%}.portal-backdrop .motor-layer{opacity:.09}.page-header h1{letter-spacing:0}}
+
+/* Colour: one accent per team and portal, vivid status colours and a moving colour line under the top bar. */
+:root{--c-blue:#3d9bff;--c-amber:#ffa53c;--c-teal:#27d3b0;--c-violet:#9b7bff;--c-red:#ff5d6e}
+.topbar:after{content:"";position:absolute;left:0;right:0;bottom:-2px;height:2px;background:linear-gradient(90deg,var(--c-blue),var(--c-teal),var(--c-amber),var(--c-violet),var(--c-blue));background-size:200% 100%;animation:theme-colorline 8s linear infinite;box-shadow:0 0 10px rgba(61,155,255,.6)}
+.topbar{position:relative}
+@keyframes theme-colorline{to{background-position:200% 0}}
+.metric:nth-child(4n+1),.dash-kpi:nth-child(4n+1){--accent:var(--c-blue)}.metric:nth-child(4n+2),.dash-kpi:nth-child(4n+2){--accent:var(--c-amber)}.metric:nth-child(4n+3),.dash-kpi:nth-child(4n+3){--accent:var(--c-teal)}.metric:nth-child(4n+4),.dash-kpi:nth-child(4n+4){--accent:var(--c-violet)}
+.metric:before,.dash-kpi:before{background:linear-gradient(90deg,transparent,var(--accent,var(--neon)),transparent);box-shadow:0 0 12px var(--accent,var(--neon));height:3px;opacity:.95}
+.metric,.dash-kpi{background:radial-gradient(120% 90% at 100% 0%,color-mix(in srgb,var(--accent,var(--neon)) 18%,transparent),transparent 55%) padding-box,var(--screws),var(--brushed) padding-box,linear-gradient(180deg,#1d2228,#14181d) padding-box,var(--steel-frame) border-box}
+.metric svg,.dash-kpi svg{color:var(--accent,var(--neon));filter:drop-shadow(0 0 6px var(--accent,var(--neon)))}
+.sidebar .nav-item:nth-child(5n+1) svg{color:#7cc0ff}.sidebar .nav-item:nth-child(5n+2) svg{color:#ffbf73}.sidebar .nav-item:nth-child(5n+3) svg{color:#5fe3c4}.sidebar .nav-item:nth-child(5n+4) svg{color:#b8a3ff}.sidebar .nav-item:nth-child(5n+5) svg{color:#ff8c98}
+.card-header svg{filter:drop-shadow(0 0 5px rgba(61,155,255,.7))}
+.page-header h1:after{content:"";display:block;width:120px;height:3px;margin-top:10px;border-radius:3px;background:linear-gradient(90deg,var(--c-blue),var(--c-teal),var(--c-amber));box-shadow:0 0 12px rgba(61,155,255,.6)}
+.badge.good{background:linear-gradient(180deg,#1f6a4f,#123b2c);color:#c8ffe9;border-color:#3fd39e;box-shadow:0 0 8px rgba(39,211,176,.35)}
+.badge.warn{background:linear-gradient(180deg,#6b4a14,#3a270a);color:#ffe3b0;border-color:#ffb547;box-shadow:0 0 8px rgba(255,165,60,.35)}
+.badge.bad{background:linear-gradient(180deg,#6d1f2a,#3b0f16);color:#ffd2d8;border-color:#ff6b7d;box-shadow:0 0 8px rgba(255,93,110,.35)}
+.rport-tab:nth-child(1){--tab:var(--c-blue)}.rport-tab:nth-child(2){--tab:var(--c-amber)}.rport-tab:nth-child(3){--tab:var(--c-teal)}.rport-tab:nth-child(4){--tab:var(--c-violet)}
+.rport-tab svg{color:var(--tab,var(--neon))}
+.rport-tab.active,.rport-tab[aria-selected="true"]{border-color:var(--tab,var(--neon))!important;box-shadow:0 0 14px color-mix(in srgb,var(--tab,var(--neon)) 60%,transparent),inset 0 1px 0 rgba(255,255,255,.15)!important;background:linear-gradient(180deg,color-mix(in srgb,var(--tab,var(--neon)) 35%,#0e1620),#0c1118)!important}
+.chat-message.is-assistant{border-left:3px solid var(--c-blue)}.chat-message.is-user{border-left:3px solid var(--c-amber)}
+
+/* Car scene: a road banner at the top of each page. */
+.motor-scene{position:relative;height:150px;margin:0 0 22px;border:1px solid #59626c;border-radius:14px;overflow:hidden;pointer-events:none;background:linear-gradient(180deg,#0b0f15,#141a22);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 14px 34px rgba(0,0,0,.45)}
+.motor-scene:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(11,15,21,.55),transparent 30%,transparent 80%,rgba(11,15,21,.35));box-shadow:inset 0 0 0 1px rgba(255,255,255,.04)}
+.motor-scene-art{position:absolute;inset:0;width:100%;height:100%}
+.ms-tower{fill:#121821}.ms-win{fill:var(--c-blue);opacity:.55}.ms-win.warm{fill:#ffd27a;opacity:.5}
+.ms-lamp line{stroke:#38414c;stroke-width:3}.ms-bulb{fill:#fff}
+.ms-road{fill:#07090c}.ms-curb{stroke-width:2;opacity:.8}.ms-edgeline{stroke-width:3;opacity:.7}
+.ms-lane{stroke:#d5dde6;stroke-width:3;stroke-dasharray:46 34;animation:ms-lane .45s linear infinite}
+.ms-streak{stroke-width:2;stroke-linecap:round;opacity:.85;animation:ms-streak var(--d,2s) linear infinite;animation-delay:var(--delay,0s)}
+.ms-city{animation:ms-scroll 120s linear infinite}.ms-lights{animation:ms-scroll 8s linear infinite}
+.ms-shadow{fill:rgba(0,0,0,.75)}.ms-beam{opacity:.75;animation:ms-beam 3s ease-in-out infinite alternate}
+.ms-body{animation:ms-bob 1.1s ease-in-out infinite alternate}
+.ms-edge{fill:none;stroke:rgba(255,255,255,.4);stroke-width:1}.ms-glass{stroke:rgba(255,255,255,.25);stroke-width:.8}.ms-trim,.ms-stripe{stroke:rgba(255,255,255,.35);stroke-width:1.4;fill:none}
+.ms-label{font:italic 900 26px system-ui,sans-serif;fill:#0b0e12;letter-spacing:1px;opacity:.85}
+.ms-tail{fill:#ff3b4e;filter:drop-shadow(0 0 6px #ff3b4e) drop-shadow(0 0 14px #ff3b4e)}.ms-head{fill:#f4fbff;filter:drop-shadow(0 0 8px #cfe8ff)}
+.ms-tire{fill:#07080a;stroke:#262b31;stroke-width:3}
+.ms-rim{transform-box:fill-box;transform-origin:center;animation:ms-spin .5s linear infinite}.ms-rim circle{fill:none;stroke:#cfd6de;stroke-width:2}.ms-rim line{stroke:#9aa3ad;stroke-width:2}.ms-rim .ms-hub{fill:#cfd6de}
+@keyframes ms-lane{to{stroke-dashoffset:80}}
+@keyframes ms-scroll{to{transform:translateX(-1200px)}}
+@keyframes ms-streak{from{transform:translateX(1300px)}to{transform:translateX(-400px)}}
+@keyframes ms-spin{to{transform:rotate(360deg)}}
+@keyframes ms-bob{to{transform:translateY(-1.4px)}}
+@keyframes ms-beam{from{opacity:.55}to{opacity:.85}}
+@media(max-width:700px){.motor-scene{height:104px;margin-bottom:16px;border-radius:10px}}
+
+/* Sign-in: a different car scene each visit. */
+.auth-story{position:relative;overflow:hidden}
+.auth-story>*:not(.motor-login-scene){position:relative;z-index:1}
+.motor-login-scene{position:absolute;inset:0;z-index:0;pointer-events:none}
+.motor-login-scene:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,10,14,.82) 0%,rgba(8,10,14,.55) 45%,rgba(8,10,14,.1) 70%,transparent)}
+.motor-login-scene.is-drive{top:auto;height:300px}.motor-login-scene.is-drive:after{background:linear-gradient(180deg,rgba(8,10,14,.6),transparent 40%)}
+.motor-rush{position:absolute;inset:0;width:100%;height:100%}
+.mr-skyline{fill:#0b1119}
+.mr-edge{stroke-width:3;opacity:.8;filter:drop-shadow(0 0 6px currentColor)}
+.mr-lane{stroke:#dfe6ee;stroke-width:5;stroke-dasharray:26 46;animation:mr-lane .5s linear infinite}
+.mr-trail{stroke-width:3;stroke-dasharray:60 140;opacity:.75;animation:mr-lane .7s linear infinite}.mr-trail.slow{animation-duration:1.1s;opacity:.5}
+.mr-lamp{animation:mr-left 2.4s linear infinite}.mr-lamp.right{animation-name:mr-right}
+.mr-lamp line{stroke:#4a535e;stroke-width:6}.mr-bulb{fill:#fff}
+.mr-glass{fill:#0b0f15;stroke:rgba(255,255,255,.25)}.mr-body{stroke:rgba(255,255,255,.3)}
+.mr-tail{fill:#ff3b4e;filter:drop-shadow(0 0 8px #ff3b4e) drop-shadow(0 0 22px #ff3b4e);animation:mr-brake 2.6s ease-in-out infinite}
+.mr-plate{fill:#e9edf1}.mr-badge{font:italic 900 11px system-ui,sans-serif;fill:#0b0e12}.mr-tyre{fill:#07080a}
+.mr-sway{animation:mr-sway 3.2s ease-in-out infinite alternate;transform-origin:0 60px}
+@keyframes mr-lane{to{stroke-dashoffset:-72}}
+@keyframes mr-left{0%{transform:translate(296px,312px) scale(.03);opacity:0}12%{opacity:1}100%{transform:translate(-180px,900px) scale(1.9);opacity:1}}
+@keyframes mr-right{0%{transform:translate(304px,312px) scale(.03);opacity:0}12%{opacity:1}100%{transform:translate(780px,900px) scale(1.9);opacity:1}}
+@keyframes mr-brake{0%,70%,100%{opacity:.85}80%{opacity:1}}
+@keyframes mr-sway{from{transform:translateX(-6px) rotate(-.5deg)}to{transform:translateX(6px) rotate(.5deg)}}
+
+/* Mechanic mascots on the assistants. */
+.chat-welcome-mark.has-mascot{width:120px;height:170px;background:none!important;border:0!important;box-shadow:none!important;display:block;margin:0 auto 6px}
+.motor-mascot{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 10px 18px rgba(0,0,0,.6)) drop-shadow(0 0 14px rgba(61,155,255,.35));animation:theme-mascot 4s ease-in-out infinite}
+.chat-message-avatar.has-mascot{background:radial-gradient(circle at 50% 30%,#2a3644,#0c1016)!important;border:1px solid var(--c-blue)!important;overflow:hidden;padding:0!important;box-shadow:0 0 10px rgba(61,155,255,.45)}
+.chat-message-avatar.has-mascot img{width:100%;height:240%;object-fit:cover;object-position:50% 0}
+.motor-mascot-badge{float:right;width:58px;height:84px;object-fit:contain;margin:-6px -4px 4px 8px;filter:drop-shadow(0 6px 10px rgba(0,0,0,.6))}
+.auth-card{position:relative}
+.motor-mascot-guide{position:absolute;right:-26px;top:-120px;height:170px;pointer-events:none;filter:drop-shadow(0 12px 20px rgba(0,0,0,.65)) drop-shadow(0 0 16px rgba(61,155,255,.3));animation:theme-mascot 5s ease-in-out infinite}
+@keyframes theme-mascot{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+@media(max-width:700px){.motor-mascot-guide{display:none}}
+
+/* Scene and colour motion obeys the same switches. */
+[data-motion="paused"] .motor-scene *,[data-motion="paused"] .motor-login-scene *,[data-motion="paused"] .topbar:after,[data-motion="paused"] .motor-mascot,[data-motion="paused"] .motor-mascot-guide{animation:none!important}
+@media(prefers-reduced-motion:reduce){.motor-scene *,.motor-login-scene *,.topbar:after,.motor-mascot,.motor-mascot-guide{animation:none!important}}
+
+/* Motion switch docked in the top bar; chatbot launcher on every page. */
+.topbar-right .motion-toggle.is-docked{position:static;width:34px;height:34px;padding:0;justify-content:center;border-radius:50%;font-size:0;letter-spacing:0;box-shadow:inset 0 1px 0 rgba(255,255,255,.15)}
+.topbar-right .motion-toggle.is-docked:before{font-size:13px}
+.motor-chat-launcher{position:fixed;right:18px;bottom:16px;z-index:66;display:flex;align-items:center;gap:10px;padding:5px 18px 5px 5px;border:1px solid #9aa3ad;border-radius:44px;background:linear-gradient(180deg,#2b323b,#151a20);color:#eef3f8;font:inherit;font-weight:800;font-size:13px;letter-spacing:.05em;text-transform:uppercase;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 0 0 3px rgba(61,155,255,.18),0 16px 34px rgba(0,0,0,.55)}
+.motor-chat-launcher[hidden]{display:none}
+.motor-chat-launcher:hover,.motor-chat-launcher:focus-visible{border-color:var(--neon);box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 0 0 3px rgba(61,155,255,.45),0 0 26px rgba(61,155,255,.45)}
+.motor-chat-launcher .launcher-face{display:grid;place-items:end center;width:54px;height:54px;border-radius:50%;overflow:hidden;background:radial-gradient(circle at 50% 35%,#3d9bff55,#0d1218 70%);border:1px solid #6d7782}
+.motor-chat-launcher img{height:60px;transform:translateY(6px);animation:theme-mascot 4s ease-in-out infinite}
+.motor-chat-launcher .launcher-dot{width:8px;height:8px;border-radius:50%;background:#27d3b0;box-shadow:0 0 10px #27d3b0}
+body:has(.motor-chat-launcher:not([hidden])) .toasts{bottom:92px}
+@media(max-width:700px){.motor-chat-launcher{padding:4px}.motor-chat-launcher .launcher-label,.motor-chat-launcher .launcher-dot{display:none}.motor-chat-launcher .launcher-face{width:50px;height:50px}}
+[data-motion="paused"] .motor-chat-launcher img{animation:none!important}
+@media(prefers-reduced-motion:reduce){.motor-chat-launcher img{animation:none!important}}
