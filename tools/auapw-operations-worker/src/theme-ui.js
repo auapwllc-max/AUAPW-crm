@@ -92,10 +92,12 @@ function motorPhotoFor(hash,signedOut){
  const route=motorRoute(hash),hit=MOTOR_PHOTO_ROUTES.find(([prefix])=>route===prefix||route.startsWith(prefix+'/'));
  return hit?hit[1]:MOTOR_PHOTOS[motorHash(route)%MOTOR_PHOTOS.length];
 }
+// Brand plate on each page banner: the company name and tagline as chrome lettering on a steel plate.
+const MOTOR_BRAND_PLATE='<div class="mp-plate"><span class="mp-plate-word">AUAPW LLC</span><span class="mp-plate-tag">American Unified Automotive Parts Warehouse</span></div>';
 function motorPhotoStageMarkup(kind,seed){
  const rnd=motorRandom(seed||1);let streaks='';
  for(let i=0;i<8;i++)streaks+=`<i class="mp-streak${rnd()<.45?' is-tail':''}" style="--y:${(50+rnd()*42).toFixed(1)}%;--d:${(2.4+rnd()*3.2).toFixed(2)}s;--delay:-${(rnd()*6).toFixed(2)}s;--w:${Math.round(12+rnd()*24)}%"></i>`;
- return `<div class="motor-photo-stage is-${kind}" aria-hidden="true"><div class="mp-photo"></div><div class="mp-photo"></div><div class="mp-shade"></div><div class="mp-streaks">${streaks}</div><div class="mp-glint"></div></div>`;
+ return `<div class="motor-photo-stage is-${kind}" aria-hidden="true"><div class="mp-photo"></div><div class="mp-photo"></div><div class="mp-shade"></div><div class="mp-streaks">${streaks}</div><div class="mp-glint"></div>${kind==='banner'?MOTOR_BRAND_PLATE:''}</div>`;
 }
 function motorShowPhoto(stage,name){
  if(!stage||!MOTOR_PHOTOS.includes(name)||stage.dataset.photo===name)return;

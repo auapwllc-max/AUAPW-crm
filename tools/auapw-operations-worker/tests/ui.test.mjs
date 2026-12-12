@@ -482,10 +482,13 @@ test('workflow requests still send existing same-origin session and CSRF contrac
 });
 
 test('supplied company logo is embedded once and reference marketing assertions are absent', () => {
-  const encoded = html.match(/<symbol id="auapw-company-mark"[^>]*><image[^>]*href="data:image\/jpeg;base64,([^"]+)"/)[1];
+  const encoded = html.match(/<symbol id="auapw-company-mark"[^>]*><image[^>]*href="data:image\/webp;base64,([^"]+)"/)[1];
   const image = Buffer.from(encoded, 'base64');
-  assert.equal(image.length, 144317);
-  assert.equal((html.match(/data:image\/jpeg;base64,/g) || []).length, 1);
+  assert.equal(image.subarray(0, 4).toString('latin1'), 'RIFF');
+  assert.equal(image.subarray(8, 12).toString('latin1'), 'WEBP');
+  assert.ok(image.length > 10000 && image.length < 60000, 'cut-out emblem stays small');
+  assert.equal((html.match(/href="data:image\/webp;base64,UklGR/g) || []).length, 1, 'logo symbol is embedded once and reused');
+  assert.match(html, /AUAPW LLC<\/span><small>American Unified Automotive Parts Warehouse<\/small>/);
   assert.ok(html.includes('prefers-reduced-motion:reduce'));
   assert.ok(html.includes('data-action="toggle-motion"'));
   assert.doesNotMatch(html, /404\) 555-0187|90-DAY WARRANTY|2,000\+ Salvage/);

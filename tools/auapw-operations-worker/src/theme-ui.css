@@ -354,3 +354,49 @@ body:has(.inv-savebar) .toasts{bottom:150px}
 @media(max-width:700px){.motor-buddy{left:8px;bottom:70px}.mb-figure{height:120px}.mb-bubble{max-width:200px;font-size:12.5px}}
 [data-motion="paused"] .motor-buddy *{animation:none!important}[data-motion="paused"] .motor-buddy{transition:opacity .3s}
 @media(prefers-reduced-motion:reduce){.motor-buddy *{animation:none!important}.motor-buddy{transition:opacity .3s}}
+
+/* Metal brand pass: chrome lettering, AUAPW LLC brand plate, black glossy pill buttons with
+   chrome rims, brushed-silver column headers and tiles, as on the AUAPW website design. */
+:root{--chrome-text:linear-gradient(180deg,#fdfefe 0%,#e4e8ec 26%,#aab2ba 46%,#5b636b 53%,#b7bec5 70%,#f2f4f6 100%);
+ --chrome-rim:linear-gradient(180deg,#ffffff 0%,#a6adb5 28%,#3d434a 50%,#d6dade 72%,#767d85 100%);
+ --black-gloss:linear-gradient(180deg,#4a5057 0%,#1a1d21 44%,#060708 54%,#1d2024 100%);
+ --silver-plate:repeating-linear-gradient(90deg,rgba(255,255,255,.08) 0 1px,rgba(0,0,0,.05) 1px 3px,rgba(255,255,255,.03) 3px 5px),linear-gradient(180deg,#eef0f2 0%,#c9ced3 45%,#aeb5bc 55%,#d5d9dd 100%)}
+.page-header h1,.brand-word,.auth-story h1,.auth-card h2,.card-header h2,.metric-value,.mp-plate-word{background:var(--chrome-text);background-size:100% 1lh;-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent;filter:drop-shadow(0 1px 0 rgba(0,0,0,.9)) drop-shadow(0 3px 5px rgba(0,0,0,.45))}
+:is(.page-header h1,.card-header h2,.auth-card h2) :is(.badge,.btn,button,a){-webkit-text-fill-color:initial}
+/* Brand: logo and AUAPW LLC lettering on an angled steel plate. */
+.company-mark{background:transparent;border:0;border-radius:0;box-shadow:none;filter:drop-shadow(0 3px 6px rgba(0,0,0,.7))}
+.sidebar>.brand{position:relative;padding:16px 14px 16px 12px;gap:8px;background:var(--brushed),linear-gradient(135deg,#5b626a 0%,#2a2f35 32%,#171a1e 58%,#3a4047 100%);clip-path:polygon(0 0,100% 0,100% 82%,92% 100%,0 100%);border-bottom:0;box-shadow:inset 0 -2px 0 var(--neon),inset 0 1px 0 rgba(255,255,255,.25)}
+.sidebar .company-mark{width:58px;height:57px}
+.brand-name{display:flex;flex-direction:column;font-style:normal;line-height:1}
+.brand-word{font-size:20px;font-weight:900;font-style:italic;letter-spacing:.03em;white-space:nowrap}
+.sidebar .brand-word{font-size:18px}
+.brand-name small{display:block;margin-top:6px;max-width:150px;font-size:7.5px;line-height:1.45;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#cfd5db;font-style:normal;white-space:normal}
+.auth-mobile-brand .brand-word{font-size:22px}
+/* Banner brand plate (decorative copy of the name; the page heading carries the real title). */
+.mp-plate{position:absolute;left:clamp(14px,3%,34px);top:50%;transform:translateY(-50%);display:flex;flex-direction:column;align-items:flex-start;gap:7px;pointer-events:none}
+.mp-plate-word{font-size:clamp(26px,3.3vw,46px);font-weight:900;font-style:italic;letter-spacing:.02em;line-height:1;white-space:nowrap}
+.mp-plate-tag{position:relative;padding:5px 46px 5px 14px;font-size:clamp(8px,.8vw,11px);font-weight:900;font-style:italic;letter-spacing:.14em;text-transform:uppercase;color:#14171b;text-shadow:0 1px 0 rgba(255,255,255,.6);background:var(--silver-plate);clip-path:polygon(4% 0,100% 0,96% 100%,0 100%);box-shadow:inset 0 1px 0 #fff;white-space:nowrap}
+.mp-plate-tag:after{content:"";position:absolute;right:10px;top:3px;bottom:3px;width:26px;background:repeating-linear-gradient(115deg,#2a2f35 0 3px,transparent 3px 7px)}
+@media(max-width:700px){.mp-plate{display:none}}
+/* Buttons: black gloss inside a chrome rim; primary buttons are polished silver. */
+.btn{border-radius:999px;border:2px solid transparent;background:var(--black-gloss) padding-box,var(--chrome-rim) border-box;color:#f2f4f7;text-shadow:0 1px 1px #000;box-shadow:0 0 0 1px #050607,inset 0 1px 0 rgba(255,255,255,.28),0 5px 14px rgba(0,0,0,.55)}
+.btn:hover{background:var(--black-gloss) padding-box,linear-gradient(180deg,#d8ecff,#3d9bff 50%,#b6dcff) border-box;box-shadow:0 0 0 1px #050607,var(--neon-glow),0 6px 16px rgba(0,0,0,.55)}
+.btn svg{color:#dfe4ea}
+.btn.primary{border:2px solid transparent;background:linear-gradient(180deg,#ffffff 0%,#dfe3e7 42%,#a9b0b8 56%,#e8ebee 100%) padding-box,linear-gradient(180deg,#fff,#5a6168 50%,#eef0f2) border-box;color:#0e1114;text-shadow:0 1px 0 rgba(255,255,255,.7);box-shadow:0 0 0 1px #08090b,inset 0 -2px 3px rgba(0,0,0,.2),0 6px 16px rgba(0,0,0,.55)}
+.btn.primary:hover{background:linear-gradient(180deg,#ffffff,#e9ecef 42%,#bfc5cc 56%,#f3f5f7) padding-box,linear-gradient(180deg,#d8ecff,#3d9bff 50%,#b6dcff) border-box;box-shadow:0 0 0 1px #08090b,var(--neon-glow),0 6px 18px rgba(0,0,0,.55)}
+.btn.primary svg{color:#0e1114}
+.btn.danger{background:linear-gradient(180deg,#6b3039,#2a1015 50%,#1a080b) padding-box,var(--chrome-rim) border-box;color:#ffe3e6}
+.btn.ghost{background:transparent;border-color:transparent;box-shadow:none;text-shadow:none}
+.btn.ghost:hover{background:rgba(255,255,255,.06);border-color:#4d555e;box-shadow:none}
+.btn:disabled,.btn:disabled:hover{background:var(--black-gloss) padding-box,linear-gradient(180deg,#8a9097,#3d434a 50%,#6d747b) border-box;box-shadow:none}
+/* Tabs: steel bar with engraved lettering; the active tab stays blue-lit. */
+.workspace-tabs{border-radius:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 6px 18px rgba(0,0,0,.45)}
+.workspace-tab,.drawer-tab{border-radius:8px;text-shadow:0 1px 1px #000;color:#e3e7eb}
+/* Columns: brushed-silver header plates with engraved dark lettering. */
+th{background:var(--silver-plate);color:#15181c;text-shadow:0 1px 0 rgba(255,255,255,.6);border-bottom:1px solid #4d545c;box-shadow:inset 0 1px 0 #fff,inset 0 -1px 0 rgba(0,0,0,.3)}
+th :is(button,a,span,svg){color:#15181c}
+/* Tiles: brushed-silver plates with dark lettering, like the website's feature tiles. */
+.metric,.dash-kpi{background:var(--silver-plate);border:1px solid #f4f6f8;box-shadow:0 0 0 1px #0a0c0f,0 0 0 3px #59616a,inset 0 1px 0 #fff,0 8px 20px rgba(0,0,0,.5)}
+.metric,.metric :is(.metric-label,.metric-foot),.dash-kpi,.dash-kpi :is(.dash-kpi-label,.dash-kpi-detail,strong,svg){color:#15181c;text-shadow:0 1px 0 rgba(255,255,255,.55)}
+.metric .metric-value{background:none;-webkit-text-fill-color:#101316;color:#101316;filter:none;text-shadow:0 1px 0 rgba(255,255,255,.7)}
+.dash-kpi:hover{box-shadow:0 0 0 1px #0a0c0f,0 0 0 3px var(--neon),var(--neon-glow),0 8px 20px rgba(0,0,0,.5)}

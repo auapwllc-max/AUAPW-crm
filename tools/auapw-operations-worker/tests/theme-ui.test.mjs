@@ -117,3 +117,17 @@ test('walking mechanic: a tip per page, safe markup, session-only memory, motion
   assert.match(css, /\[data-motion="paused"\] \.motor-buddy \*\{animation:none!important\}/);
   assert.match(css, /@media\(prefers-reduced-motion:reduce\)\{[^}]*\.motor-buddy \*\{animation:none!important\}/);
 });
+
+test('metal brand pass: chrome lettering, AUAPW LLC plate, chrome-rim pill buttons, silver columns', () => {
+  const context = load();
+  const banner = context.motorPhotoStageMarkup('banner', 7);
+  assert.match(banner, /class="mp-plate"><span class="mp-plate-word">AUAPW LLC<\/span><span class="mp-plate-tag">American Unified Automotive Parts Warehouse<\/span>/);
+  assert.match(banner, /aria-hidden="true"/, 'the plate is decorative; page headings carry the titles');
+  assert.doesNotMatch(context.motorPhotoStageMarkup('page', 7), /mp-plate/, 'only the banner shows the plate');
+  assert.match(css, /background-clip:text;color:transparent;-webkit-text-fill-color:transparent/);
+  assert.match(css, /\.btn\{border-radius:999px;border:2px solid transparent;background:var\(--black-gloss\) padding-box,var\(--chrome-rim\) border-box/);
+  assert.match(css, /th\{background:var\(--silver-plate\);color:#15181c/);
+  assert.match(css, /@media\(max-width:700px\)\{\.mp-plate\{display:none\}\}/);
+  assert.match(html, /auth-footer">AUAPW LLC · AMERICAN UNIFIED AUTOMOTIVE PARTS WAREHOUSE/);
+  assert.doesNotMatch(html, /404\) 555-0187|90-DAY WARRANTY|2,000\+ Salvage/, 'reference marketing claims are not copied');
+});
