@@ -251,7 +251,7 @@ const MOTOR_BUDDY_LINES=[
  ['records/users','stand','Give each teammate only the access their job needs.']
 ];
 const MOTOR_BUDDY_OFF='auapw-buddy-off',MOTOR_BUDDY_SEEN='auapw-buddy-seen',MOTOR_BUDDY_WELCOME='auapw-popat-welcome';
-let motorBuddyTimers=[],motorBuddyRoute=null,motorBuddyWasIn=false,motorBuddyQuietUntil=0;
+let motorBuddyTimers=[],motorBuddyRoute=null,motorBuddyWasIn=false,motorBuddyQuietUntil=0,motorBuddyWelcomed=false;
 function motorBuddyLine(hash){
  const route=motorRoute(hash),hit=MOTOR_BUDDY_LINES.find(([prefix])=>route===prefix||route.startsWith(prefix+'/'));
  return hit?{key:hit[0],figure:hit[1],text:hit[2]}:{key:route.split('/')[0]||'overview',figure:'stand',text:'Need help? Click me, or ask me anything about your AUAPW work.'};
@@ -274,7 +274,8 @@ function motorBuddyRename(){
 }
 // Reading a row: the visible cells of the opened table row, with their column names.
 // Contact and identity columns (email, phone, address, ZIP, VIN, card) are never read out.
-const MOTOR_ROW_SKIP=/e-?mail|phone|mobile|tel\b|address|street|zip|postal|vin\b|card|ip address|password|token/i;
+// Free-text columns (notes, messages, city) are skipped too: someone may have typed contact details there.
+const MOTOR_ROW_SKIP=/e-?mail|phone|mobile|tel\b|address|street|city|zip|postal|vin\b|card|ip address|password|token|note|message|subject|comment|description|detail/i;
 function motorRowSummary(row){
  if(!row||!row.cells)return '';
  const table=row.closest('table'),heads=table?[...table.querySelectorAll('thead th')].map(th=>th.textContent.replace(/\s+/g,' ').trim()):[];
@@ -283,7 +284,7 @@ function motorRowSummary(row){
   if(parts.length>=5)return;
   const head=heads[index]||'',value=cell.textContent.replace(/\s+/g,' ').trim();
   if(!value||value==='—'||value==='-'||MOTOR_ROW_SKIP.test(head))return;
-  if(/@|\+?\d[\d\s().-]{8,}\d/.test(value))return;
+  if(/@|\+?\d[\d\s().-]{8,}\d/.test(value)||/\b[A-HJ-NPR-Z0-9]{17}\b/i.test(value)||/\b\d{5}(-\d{4})?\b/.test(value))return;
   parts.push((head&&parts.length?head+': ':'')+(value.length>48?value.slice(0,47)+'…':value));
  });
  return parts.join(' · ').slice(0,260);
@@ -305,17 +306,19 @@ function motorBuddySpeak(el,text,aloud){
  const stop=()=>{if(spoke&&typeof voiceSpeaking==='function'&&voiceSpeaking())return motorBuddyLater(300,stop);el.classList.remove('is-talking');};
  motorBuddyLater(ms,stop);return ms;
 }
-function motorBuddyHide(el){motorBuddyClear();el.classList.remove('is-in','is-walking','is-talking','is-leaving','is-said');el.hidden=true;}
+function motorBuddyHide(el){motorBuddyClear();el.classList.remove('is-in','is-walking','is-talking','is-leaving','is-said','is-welcome','is-listening','is-reading','is-word');el.hidden=true;}
 function motorBuddyGo(force,custom){
  if(typeof document==='undefined'||!document.body)return;
  const signedIn=document.querySelector('.sidebar [data-route]')&&!document.querySelector('#auth-view:not(.hidden)');
  let el=document.getElementById('motor-buddy');
  // Signing out (not a page reload, which also starts on the sign-in screen) means the next sign-in gets the welcome again.
- if(!signedIn){if(motorBuddyWasIn){motorBuddyWasIn=false;motorBuddyStore(MOTOR_BUDDY_WELCOME,'');}if(el&&!el.hidden)motorBuddyHide(el);return;}
+ if(!signedIn){if(motorBuddyWasIn){motorBuddyWasIn=false;motorBuddyWelcomed=false;motorBuddyStore(MOTOR_BUDDY_WELCOME,'');motorBuddyStore(MOTOR_BUDDY_OFF,'');}if(el&&!el.hidden)motorBuddyHide(el);return;}
  motorBuddyWasIn=true;
- if(!force&&!motorBuddyStore(MOTOR_BUDDY_WELCOME)){motorBuddyStore(MOTOR_BUDDY_WELCOME,'1');motorBuddyWelcome();return;}
+ // The in-memory flag keeps the welcome to once even where sessionStorage is blocked.
+ if(!force&&!motorBuddyWelcomed&&!motorBuddyStore(MOTOR_BUDDY_WELCOME)){motorBuddyWelcomed=true;motorBuddyStore(MOTOR_BUDDY_WELCOME,'1');motorBuddyWelcome();return;}
  if(!force&&Date.now()<motorBuddyQuietUntil)return;
- if(motorBuddyStore(MOTOR_BUDDY_OFF)==='1'){if(el&&!el.hidden)motorBuddyHide(el);return;}
+ // "Not now" stops his tips; it never cuts off the welcome, his listening or an answer he is speaking.
+ if(motorBuddyStore(MOTOR_BUDDY_OFF)==='1'){if(el&&!el.hidden&&!el.matches('.is-welcome,.is-listening,.is-talking'))motorBuddyHide(el);return;}
  const line=custom||motorBuddyLine(location.hash);
  if(!force){
   // While Popat is saying something or listening, a page change does not replace his words.
@@ -348,13 +351,15 @@ function motorBuddyEnsure(){
  el.addEventListener('click',event=>{
   const t=event.target instanceof Element?event.target:null;if(!t)return;
   if(t.closest('.mb-close')){if(typeof voiceStop==='function')try{voiceStop();}catch{}motorBuddyStore(MOTOR_BUDDY_OFF,'1');motorBuddyHide(el);return;}
-  if(t.closest('.mb-ask')){motorBuddyHide(el);return;}
-  if(t.closest('.mb-rename')){if(typeof popatRename==='function')popatRename();return;}
+  if(t.closest('.mb-ask')){if(el.classList.contains('is-welcome'))motorBuddyWelcomeDone(el);else motorBuddyHide(el);return;}
+  // The rename window opens above the page, so the full-screen welcome steps aside first.
+  if(t.closest('.mb-rename')){if(el.classList.contains('is-welcome'))motorBuddyWelcomeDone(el);if(typeof popatRename==='function')popatRename();return;}
   if(t.closest('.mb-done')||t===el){if(el.classList.contains('is-welcome'))motorBuddyWelcomeDone(el);return;}
   if(t.closest('.mb-open-work')){motorBuddyWelcomeDone(el);return;}
   if(t.closest('.mb-talk')){motorBuddyTalkToMe();return;}
   if(t.closest('.mb-figure')){motorBuddyClear();el.classList.remove('is-leaving','is-walking');el.classList.add('is-in','is-said');const ms=motorBuddySpeak(el,el.dataset.line||'',true);motorBuddyLater(ms+6000,()=>motorBuddyLeave(el));}
  });
+ el.addEventListener('keydown',event=>{if(event.key==='Escape'&&el.classList.contains('is-welcome'))motorBuddyWelcomeDone(el);});
  return el;
 }
 /** Popat's sign-in greeting: who he is, then the person's own work update in plain words. */
@@ -456,7 +461,7 @@ function motorBuddyTalkToMe(){
  voiceListen();
 }
 function motorBuddyLeave(el){
- if(el.matches(':hover,:focus-within'))return motorBuddyLater(2500,()=>motorBuddyLeave(el));
+ if(el.matches(':hover'))return motorBuddyLater(2500,()=>motorBuddyLeave(el));
  el.classList.remove('is-said','is-talking','is-welcome');el.classList.add('is-leaving','is-walking');
  motorBuddyLater(2600,()=>motorBuddyHide(el));
 }

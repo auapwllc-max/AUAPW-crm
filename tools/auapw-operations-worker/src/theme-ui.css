@@ -305,7 +305,7 @@ body:has(.inv-savebar) .toasts{bottom:150px}
 /* Walking, talking mechanic. Legs, body and head are clipped layers of one cut-out picture:
    the legs swing from the hips, the body bobs, the head nods and the mouth moves while he talks. */
 .motor-buddy{position:fixed;left:calc(var(--mb-left,0px) + 18px);bottom:0;z-index:64;pointer-events:none;transform:translateX(-260px);opacity:0;transition:transform 2.3s linear,opacity .5s ease}
-.motor-buddy[hidden]{display:none}
+.motor-buddy[hidden]{display:none!important}
 .motor-buddy.is-in{transform:translateX(0);opacity:1}
 .motor-buddy.is-leaving{transform:translateX(min(70vw,900px));opacity:0;transition:transform 2.6s linear,opacity .6s ease 2s}
 .mb-walker{position:relative;display:flex;align-items:flex-end;gap:10px}

@@ -147,6 +147,10 @@ test('Popat: carries the user\'s AI name safely and reads a row without contact 
   const summary = context.motorRowSummary(row);
   assert.equal(summary, 'L-1001 Pat Example · Vehicle: 2016 Honda Accord engine · Status: Quote sent');
   for (const secret of ['example.invalid', '555', '90210']) assert.ok(!summary.includes(secret), secret);
+  const freeHeads = ['Lead', 'Notes', 'City', 'Status', 'Ref'];
+  const freeTable = { querySelectorAll: () => freeHeads.map(textContent => ({ textContent })) };
+  const freeRow = { cells: ['L-1002', 'VIN 1HGCM82633A004352', 'Springfield', 'Open', 'ZIP 90210'].map(textContent => ({ textContent })), closest: () => freeTable };
+  assert.equal(context.motorRowSummary(freeRow), 'L-1002 · Status: Open', 'free-text notes, city, VINs and ZIPs are never read');
   assert.equal(context.motorRowSummary(null), '');
   assert.match(code, /closest\('\.record-row \.record-cell,tr\.lgc-row'\)/, 'only record and shipment rows are read');
   assert.match(css, /\.motor-buddy\.is-reading\{z-index:120\}/);
@@ -176,7 +180,13 @@ test('Popat welcome: says hi as your assistant and reads the person\'s own work 
   assert.match(context.popatWelcomeText(null), /couldn't load your work update/);
   assert.doesNotMatch(context.popatWelcomeText({ counts: {} }, { person: '<img src=x>' }), /[<>]/, 'the name is plain text');
   assert.match(code, /motorBuddyStore\(MOTOR_BUDDY_WELCOME,'1'\);motorBuddyWelcome\(\)/, 'once per sign-in');
-  assert.match(code, /if\(motorBuddyWasIn\)\{motorBuddyWasIn=false;motorBuddyStore\(MOTOR_BUDDY_WELCOME,''\);\}/, 'only a real sign-out resets it, not a reload');
+  assert.match(code, /if\(motorBuddyWasIn\)\{motorBuddyWasIn=false;motorBuddyWelcomed=false;motorBuddyStore\(MOTOR_BUDDY_WELCOME,''\);motorBuddyStore\(MOTOR_BUDDY_OFF,''\);\}/, 'only a real sign-out resets it (and "Not now"), not a reload');
+  assert.match(code, /!motorBuddyWelcomed&&!motorBuddyStore\(MOTOR_BUDDY_WELCOME\)/, 'once even when sessionStorage is blocked');
+  assert.match(code, /el\.classList\.remove\('is-in','is-walking','is-talking','is-leaving','is-said','is-welcome','is-listening','is-reading','is-word'\);el\.hidden=true;/, 'hiding drops the full-screen welcome too');
+  assert.match(code, /!el\.matches\('\.is-welcome,\.is-listening,\.is-talking'\)\)motorBuddyHide\(el\)/, '"Not now" never cuts off the welcome or a spoken answer');
+  assert.match(code, /if\(t\.closest\('\.mb-rename'\)\)\{if\(el\.classList\.contains\('is-welcome'\)\)motorBuddyWelcomeDone\(el\);/, 'rename window is not hidden behind the welcome');
+  assert.match(code, /event\.key==='Escape'&&el\.classList\.contains\('is-welcome'\)/, 'Escape closes the welcome');
+  assert.match(readFileSync(new URL('../src/theme-ui.css', import.meta.url), 'utf8'), /\.motor-buddy\[hidden\]\{display:none!important\}/);
   assert.match(code, /oversightWorkForPopat\(\)/, 'the update comes from the My work module');
   const oversight = readFileSync(new URL('../src/oversight-ui.js', import.meta.url), 'utf8');
   assert.match(oversight, /async function oversightWorkForPopat\(\)\{if\(!oversightAllowed\(\)\)return null;try\{return await api\('\/api\/oversight\/me',\{quiet:true\}\)/, 'scoped on the server, only for people who can open My work');

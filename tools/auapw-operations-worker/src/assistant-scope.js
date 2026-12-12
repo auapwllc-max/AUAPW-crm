@@ -27,7 +27,8 @@ export function cleanAssistantName(value){
  if(typeof value!=='string')throw Object.assign(new Error('Enter a name for your AI.'),{status:400});
  const name=value.normalize('NFC').replace(/\s+/g,' ').trim();
  if(!name)return '';
- if(name.length<2||name.length>40||!/^[\p{L}\p{N}][\p{L}\p{N} .'&-]*$/u.test(name))throw Object.assign(new Error('Use 2–40 letters or numbers for the AI name (spaces, . \' & - are fine).'),{status:400});
+ const letters=[...name].length;
+ if(letters<2||letters>40||!/^[\p{L}\p{N}][\p{L}\p{N} .'&-]*$/u.test(name))throw Object.assign(new Error('Use 2–40 letters or numbers for the AI name (spaces, . \' & - are fine).'),{status:400});
  return name;
 }
 export async function assistantNames(env,user){
@@ -48,7 +49,7 @@ export async function saveAssistantName(env,user,input){
   else await env.OPS.prepare('DELETE FROM ops_assistant_names WHERE user_id=? AND assistant_id=?').bind(user.id,id).run();
  }catch{throw Object.assign(new Error('AI names are unavailable until operations storage is ready.'),{status:503});}
  const names=await assistantNames(env,user);
- return {ok:true,assistant:id,name:assistantLabel(id,names),defaultName:assistantLabel(id),assistants:ASSISTANTS.filter(item=>allowed.ids.includes(item.id)).map(item=>({id:item.id,label:assistantLabel(item.id,names),defaultLabel:item.label}))};
+ return {ok:true,assistant:id,name:assistantLabel(id,names),defaultName:assistantLabel(id),assistants:ASSISTANTS.filter(item=>allowed.ids.includes(item.id)).map(item=>{const label=assistantLabel(item.id,names);return label===item.label?{id:item.id,label}:{id:item.id,label,defaultLabel:item.label};})};
 }
 export function assistantKnowledgeTeam(id){return ASSISTANTS.find(item=>item.id===id)?.knowledge||'general';}
 /** The assistant a turn was sent to is carried in its claim token as `<assistant>:<uuid>`.
