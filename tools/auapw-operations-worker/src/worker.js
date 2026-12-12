@@ -9,6 +9,10 @@ import { reviewsMeta, getReviewsWorkspace, getReviewConfiguration, mutateReviews
 import { renderPublicReviewPage } from './review-links-page.js';
 import { SOURCE_COLUMNS } from './schema.js';
 import { createTeamUser, getUserCreationReceipt, userManagementMeta } from './team-users.js';
+import { listInvites, createInvite, resendInvite, revokeInvite, checkInvite, acceptInvite } from './invites.js';
+import { financeAccess, financeSummary, listInvoices, getInvoice, createInvoice, sendInvoice, recordPayment, voidInvoice, listEmail, sendCrmEmail } from './finance.js';
+import { renderInvitePage } from './invite-page.js';
+import { emailConfigured } from './mailer.js';
 import { chatMeta, listChatThreads, getChatThread, getChatReceipt, sendChatMessage, searchChatRecords } from './chat.js';
 import { getDashboardMetrics, getOrderCosts, saveOrderCosts, getCostRequest } from './dashboard-metrics.js';
 import { workRoutingMeta, getWorkAvailability, getAvailabilityRequest, setWorkAvailability, heartbeatWorkAvailability, assignAvailableWork, getTeamPresence } from './work-routing.js';
@@ -39,6 +43,7 @@ function csrf(request,headers){let value=cookies(request)[CSRF_COOKIE];if(!/^[a-
 function checkMutation(request){assertPortalOrigin(request);if(!safeEqual(request.headers.get('x-csrf-token'),cookies(request)[CSRF_COOKIE]))fail('Refresh the page and try again. The security token is missing or expired.',403);}
 function mergeHeaders(target,source){for(const [k,v] of source||[]){if(k==='set-cookie')continue;target.set(k,v);}for(const v of source?.getSetCookie?.()||[]){target.append('set-cookie',v);}if(source&&!source.getSetCookie&&source.get('set-cookie'))target.append('set-cookie',source.get('set-cookie'));}
 function json(value,status=200,headers=new Headers()){const h=new Headers(SECURITY);mergeHeaders(h,headers);h.set('content-type','application/json; charset=utf-8');return new Response(JSON.stringify(value),{status,headers:h});}
+function requireJson(request,label){if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail(`Send a JSON ${label}.`,415);}
 async function body(request,maxBytes=20000){if(Number(request.headers.get('content-length'))>maxBytes)fail('Request is too large.',413);let text='',size=0;const reader=request.body?.getReader();if(!reader)return {};const decoder=new TextDecoder();for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>maxBytes){await reader.cancel();fail('Request is too large.',413);}text+=decoder.decode(value,{stream:true});}text+=decoder.decode();try{const parsed=JSON.parse(text||'{}');if(!parsed||Array.isArray(parsed)||typeof parsed!=='object')throw 0;return parsed;}catch{fail('Enter valid request data.');}}
 function teamFor(key,user){const t=TEAMS.find(x=>x.key===key);if(!t)fail('Assistant team not found.',404);const min=typeof t.minRole==='number'?t.minRole:(ROLE_RANK[t.minRole]||1);requireRank(user,min);return t;}
 function visibleJob(job,user){if(!job)return false;const m=MODULES.find(x=>x.key===job.module);if(!m||rank(user)<m.min)return false;return rank(user)>=3||job.owner_id===user.id||job.ownerId===user.id;}
@@ -99,7 +104,7 @@ async function settingsView(env,user){
    integration('CRM follow-ups and preferences',ready(crm),'Record-bound follow-ups and personal communication preferences are ready. Open My CRM or Calls & email.','CRM follow-up and communication preference storage is unavailable.'),
    integration('Buying, Support & internal conversations',ready(collaboration),'Department queues, current membership, record messages and source-attribution storage are ready.','Team-work storage is unavailable. Apply or repair the reviewed collaboration schema.'),
    {name:'JustCall dialer',status:'setup available',detail:'Calls & email opens the official JustCall dialer for a user-reviewed number. Sign in to JustCall to place the call. Call-history API sync is not connected.',lastChecked:checkedAt},
-   {name:'Email workspace',status:'setup available',detail:'Choose System email, Gmail or Outlook and save your signature in Calls & email. Drafting and app handoff are available; inbox sync and server-side sending are not connected.',lastChecked:checkedAt},
+   {name:'Email workspace',status:emailConfigured(env)?'configured':'setup available',detail:emailConfigured(env)?'Server email is connected: invitations, invoices and Email & calls messages are sent from the portal and kept per contact. Replies arrive in your normal inbox; inbox sync is not connected.':'Email & calls, invitations and invoices save each message and open it in your own email app. Add the RESEND_API_KEY and CRM_EMAIL_FROM secrets on this worker to send directly from the portal.',lastChecked:checkedAt},
    {name:'Customer messaging',status:'not connected',detail:'No automatic external messages are sent.'},
    {name:'Public reviews',status:ready(reviews)?'setup available':'storage unavailable',detail:ready(reviews)?'Review configuration, history and cache tables are reachable. Open Reviews to check provider credentials and saved listing status.':'Review connection storage is unavailable. Apply or repair its reviewed operations schema.',lastChecked:checkedAt}
   ],checks:rank(user)>=3&&history.status==='fulfilled'?history.value:[],configuration:{sourceReady:ready(source),operationsReady:ready(core),manualReady:ready(core)&&ready(manual),knowledgeReady:ready(knowledge),reviewsReady:ready(reviews),chatReady:ready(chat),costsReady:ready(costs),routingReady:ready(routing),crmReady:ready(crm),collaborationReady:ready(collaboration),automationReady:automation.configurationReady,queueBinding:typeof env.AI_QUEUE?.send==='function'},sourceMutations:false,externalActions:false,identityMode:user.email==='break-glass@local'?'shared admin key':'individual account'};
@@ -107,6 +112,11 @@ async function settingsView(env,user){
 async function handleApi(request,env,ctx,url){
  const path=url.pathname,headers=new Headers();
  if(path==='/api/review-links'&&request.method==='GET')return json(await getPublicReviewLinks(env),200,headers);
+ if(path==='/api/invites/check'||path==='/api/invites/accept'){
+  if(request.method!=='POST')return json({error:'Open the invitation link from your email.'},405,headers);
+  assertPortalOrigin(request);if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON request.',415);
+  const input=await body(request,2048);return json(path==='/api/invites/check'?await checkInvite(env,input):await acceptInvite(env,input),200,headers);
+ }
  if(path==='/api/session'&&request.method==='GET'){
   const auth=await authUser(env,request,headers);const c=csrf(request,headers);
   if(auth.setupRequired)return json({error:'Complete your required password or two-factor setup in the original admin.',setupRequired:true,setupUrl:'https://auapw-staging.jolly-poetry-b8b3.workers.dev/admin/security'},403,headers);
@@ -270,6 +280,26 @@ async function handleApi(request,env,ctx,url){
   if(!result)return json({error:'Assistant request not found.',code:'CHAT_NOT_FOUND'},404,headers);
   return json(result,200,headers);
  }
+ if(path==='/api/invites'){
+  requireRank(user,4);if(request.method==='GET')return json(await listInvites(env,user),200,headers);
+  if(request.method!=='POST')return json({error:'Use the invite form.'},405,headers);requireJson(request,'invitation');
+  return json(await createInvite(env,user,await body(request,4096),{origin:url.origin}),200,headers);
+ }
+ {const m=path.match(/^\/api\/invites\/([^/]+)\/(resend|revoke)$/);if(m){requireRank(user,4);if(request.method!=='POST')return json({error:'Use the invitation buttons.'},405,headers);
+  const id=decodeURIComponent(m[1]);return json(m[2]==='resend'?await resendInvite(env,user,id,{origin:url.origin}):await revokeInvite(env,user,id),200,headers);}}
+ if(path==='/api/finance/summary'&&request.method==='GET')return json(await financeSummary(env,user),200,headers);
+ if(path==='/api/finance/access'&&request.method==='GET')return json(await financeAccess(env,user),200,headers);
+ if(path==='/api/finance/invoices'){
+  if(request.method==='GET')return json(await listInvoices(env,user,url.searchParams),200,headers);
+  if(request.method!=='POST')return json({error:'Use the invoice form.'},405,headers);requireJson(request,'invoice');
+  return json(await createInvoice(env,user,await body(request,32768)),200,headers);
+ }
+ {const m=path.match(/^\/api\/finance\/invoices\/([^/]+)(?:\/(send|payments|void))?$/);if(m){const id=decodeURIComponent(m[1]);
+  if(!m[2]){if(request.method!=='GET')return json({error:'Use the invoice actions.'},405,headers);return json(await getInvoice(env,user,id),200,headers);}
+  if(request.method!=='POST')return json({error:'Use the invoice actions.'},405,headers);requireJson(request,'invoice action');const input=await body(request,4096);
+  return json(m[2]==='send'?await sendInvoice(env,user,id,input):m[2]==='payments'?await recordPayment(env,user,id,input):await voidInvoice(env,user,id,input),200,headers);}}
+ if(path==='/api/email/messages'&&request.method==='GET')return json(await listEmail(env,user,url.searchParams),200,headers);
+ if(path==='/api/email/send'){if(request.method!=='POST')return json({error:'Use the email form.'},405,headers);requireJson(request,'email');return json(await sendCrmEmail(env,user,await body(request,24576)),200,headers);}
  if(path==='/api/admin/users'){
   requireRank(user,4);
   if(request.method!=='POST')return json({error:'Use the manual user form to create an account.'},405,headers);
@@ -462,13 +492,18 @@ const worker = {
     const logo=UI_HTML.match(/href="(data:image\/jpeg;base64,[A-Za-z0-9+/=]+)"/)?.[1]||'';
     return new Response(request.method==='HEAD'?null:renderPublicReviewPage(links,logo,nonce),{headers});
    }
+   if(url.pathname==='/invite'&&['GET','HEAD'].includes(request.method)){
+    const nonce=token(),headers=new Headers(SECURITY);headers.set('content-type','text/html; charset=utf-8');headers.set('cache-control','no-store');headers.set('referrer-policy','no-referrer');
+    headers.set('content-security-policy',`default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);
+    return new Response(request.method==='HEAD'?null:renderInvitePage(nonce),{headers});
+   }
    if(url.pathname.startsWith('/media/backdrops/')){const media=backdropResponse(url.pathname,request.method,SECURITY);if(media)return media;}
    if(url.pathname.startsWith('/api/'))return await handleApi(request,env,ctx,url);
    if(url.pathname==='/'||url.pathname==='/admin'||url.pathname.startsWith('/admin/')){
     const nonce=token(),headers=new Headers(SECURITY);headers.set('content-type','text/html; charset=utf-8');headers.set('content-security-policy',`default-src 'self'; script-src 'nonce-${nonce}'; style-src 'self' 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);return new Response(UI_HTML.replaceAll('__CSP_NONCE__',nonce),{headers});
    }
    return json({error:'Not found.'},404);
-  }catch(e){const status=Number(e.status)||500;const incident=crypto.randomUUID();console.error(JSON.stringify({event:'request_failed',incident,path:url.pathname.slice(0,150),status}));const safeKnowledge=e.knowledge===true&&['KNOWLEDGE_STORAGE_INVALID','KNOWLEDGE_STORAGE_UNAVAILABLE','KNOWLEDGE_UNAVAILABLE'].includes(e.code);const safeReviews=e.reviews===true&&['REVIEW_STORAGE_INVALID','REVIEW_STORAGE_UNAVAILABLE','REVIEW_STORAGE_ERROR'].includes(e.code);const safeManual=e.manualRecord===true&&['MANUAL_SAVE_UNCERTAIN','MANUAL_STORAGE_UNAVAILABLE','MANUAL_STORAGE_INVALID'].includes(e.code);const safeUser=e.userCreation===true&&['USER_SAVE_UNCERTAIN','USER_STORAGE_UNAVAILABLE','USER_STORAGE_INVALID'].includes(e.code);const safeChat=e.chat===true&&/^CHAT_[A-Z_]+$/.test(String(e.code||''));const safeDashboard=e.dashboard===true&&/^(?:COST_|SOURCE_ORDER_|DASHBOARD_)[A-Z_]+$/.test(String(e.code||''));const safeRouting=e.routing===true&&/^ROUTING_[A-Z_]+$/.test(String(e.code||''));const safeCrm=e.crm===true&&/^CRM_[A-Z_]+$/.test(String(e.code||''));const safeCollaboration=e.collaboration===true&&/^COLLABORATION_[A-Z_]+$/.test(String(e.code||''));const safeOversight=e.oversight===true&&/^OVERSIGHT_[A-Z_]+$/.test(String(e.code||''));const safePipeline=e.pipeline===true&&/^PIPELINE_[A-Z_]+$/.test(String(e.code||''));const safeInventory=e.inventory===true&&/^INVENTORY_[A-Z_]+$/.test(String(e.code||''));return json({error:status<500||safeKnowledge||safeReviews||safeManual||safeUser||safeChat||safeDashboard||safeRouting||safeCrm||safeCollaboration||safeOversight||safePipeline||safeInventory?e.message:'The request could not be completed. Please try again.',...((e.knowledge===true||e.reviews===true||e.manualRecord===true||e.userCreation===true||e.chat===true||e.dashboard===true||e.routing===true||e.crm===true||e.collaboration===true||e.oversight===true||e.pipeline===true||e.inventory===true)&&typeof e.code==='string'?{code:e.code}:{}),incident},status);}
+  }catch(e){const status=Number(e.status)||500;const incident=crypto.randomUUID();console.error(JSON.stringify({event:'request_failed',incident,path:url.pathname.slice(0,150),status}));const safeKnowledge=e.knowledge===true&&['KNOWLEDGE_STORAGE_INVALID','KNOWLEDGE_STORAGE_UNAVAILABLE','KNOWLEDGE_UNAVAILABLE'].includes(e.code);const safeReviews=e.reviews===true&&['REVIEW_STORAGE_INVALID','REVIEW_STORAGE_UNAVAILABLE','REVIEW_STORAGE_ERROR'].includes(e.code);const safeManual=e.manualRecord===true&&['MANUAL_SAVE_UNCERTAIN','MANUAL_STORAGE_UNAVAILABLE','MANUAL_STORAGE_INVALID'].includes(e.code);const safeUser=e.userCreation===true&&['USER_SAVE_UNCERTAIN','USER_STORAGE_UNAVAILABLE','USER_STORAGE_INVALID'].includes(e.code);const safeChat=e.chat===true&&/^CHAT_[A-Z_]+$/.test(String(e.code||''));const safeDashboard=e.dashboard===true&&/^(?:COST_|SOURCE_ORDER_|DASHBOARD_)[A-Z_]+$/.test(String(e.code||''));const safeRouting=e.routing===true&&/^ROUTING_[A-Z_]+$/.test(String(e.code||''));const safeCrm=e.crm===true&&/^CRM_[A-Z_]+$/.test(String(e.code||''));const safeCollaboration=e.collaboration===true&&/^COLLABORATION_[A-Z_]+$/.test(String(e.code||''));const safeOversight=e.oversight===true&&/^OVERSIGHT_[A-Z_]+$/.test(String(e.code||''));const safePipeline=e.pipeline===true&&/^PIPELINE_[A-Z_]+$/.test(String(e.code||''));const safeInventory=e.inventory===true&&/^INVENTORY_[A-Z_]+$/.test(String(e.code||''));const safeInvite=(e.invite===true&&/^INVITE_[A-Z_]+$/.test(String(e.code||'')))||(e.finance===true&&/^FINANCE_[A-Z_]+$/.test(String(e.code||'')));return json({error:status<500||safeKnowledge||safeReviews||safeManual||safeUser||safeChat||safeDashboard||safeRouting||safeCrm||safeCollaboration||safeOversight||safePipeline||safeInventory||safeInvite?e.message:'The request could not be completed. Please try again.',...((e.knowledge===true||e.reviews===true||e.manualRecord===true||e.userCreation===true||e.chat===true||e.dashboard===true||e.routing===true||e.crm===true||e.collaboration===true||e.oversight===true||e.pipeline===true||e.inventory===true||e.invite===true||e.finance===true)&&typeof e.code==='string'?{code:e.code}:{}),incident},status);}
  },
  async scheduled(controller,env,ctx){
   // Owner alerts run first and on their own: an assistant scheduling failure never stops an away report or escalation.

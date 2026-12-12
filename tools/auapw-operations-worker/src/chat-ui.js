@@ -10,6 +10,7 @@ const CHAT_STARTERS = [
   ['Email follow-up','follow_up','Draft a helpful follow-up email using these confirmed details. Leave missing information as clearly marked placeholders:\n']
 ];
 const CHAT = {owner:null,epoch:0,view:null,threads:[],work:new Map()};
+function chatStarterHint(label){return ({'Customer reply':'Paste the customer\'s message (and the order or part, if you have it) after the colon, then send.','Parts fitment checklist':'Add the vehicle (year, make, model, engine) and the part after the colon, then send.','Handle an objection':'Type what the customer said after the colon, then send.','Email follow-up':'Add the confirmed details (name, part, price, next step) after the colon, then send.'})[label]||'Add the details after the colon, then send.';}
 
 function chatOwner(){return S.user?JSON.stringify([S.user.id||'',S.user.email||'',S.user.role||'',S.meta.identityMode||'']):null;}
 function chatCanRead(){return !!S.user&&S.meta.chat?.canRead===true;}
@@ -306,6 +307,9 @@ async function chatSend(view){
   if(!chatGuard(view)||!chatSendAllowed(view.work))return;
   const work=view.work,message=work.draft.trim();
   if(!message||message.length>4000){work.notice='Enter a message containing 1–4,000 characters.';chatPage(view);return;}
+  // A quick prompt on its own has nothing for Popat to work with: ask for the details instead of sending it empty.
+  const bareStarter=CHAT_STARTERS.find(item=>item[2].trim()===message);
+  if(bareStarter&&!work.context){work.notice=chatStarterHint(bareStarter[0]);chatPage(view);$('#chat-message-input')?.focus();return;}
   const payload=Object.freeze({...(work.threadId?{threadId:work.threadId}:{provider:work.provider,...(work.assistant?{assistant:work.assistant}:{}),...(work.context?{context:Object.freeze({...work.context})}:{})}),requestId:crypto.randomUUID(),message,mode:work.mode,tone:work.tone});
   const pending={owner:CHAT.owner,requestId:payload.requestId,threadId:work.threadId,provider:work.provider,context:work.context,payload,phase:'sending',note:''};
   work.pending=pending;work.notice='';chatPage(view);chatScroll(view);

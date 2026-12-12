@@ -361,6 +361,7 @@ const SCHEMA_TABLES=Object.freeze([
  ['pipeline-schema.sql','Record pipeline','OPS',['ops_pipeline_config','ops_record_stages','ops_record_tags','ops_handoff_steps','ops_record_suggestions','ops_stage_prechecks']],
  ['logistics-schema.sql','Logistics','OPS',['ops_suppliers','ops_shipments','ops_shipment_tasks']],
  ['inventory-schema.sql','Inventory editor','OPS',['ops_catalog_product_edits','ops_catalog_field_history','ops_catalog_publish_queue','ops_catalog_index','ops_catalog_index_state']],
+ ['finance-schema.sql','Invitations, finance desk and email','OPS',['ops_user_invites','ops_finance_members','ops_invoices','ops_invoice_payments','ops_email_messages']],
  ['owner-alerts-schema.sql','Owner alerts','OPS',['ops_owner_alert_sends','ops_owner_escalations','ops_shift_reports']],
  ['users-schema.sql','Team account receipts','IDENTITY',['portal_user_creation_requests']]
 ]);

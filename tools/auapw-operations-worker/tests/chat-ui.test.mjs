@@ -343,3 +343,12 @@ test('late lookup results cannot populate a signed-out or changed workspace',asy
  h.S.user=null;h.clearChatSession();release({module:'orders',scope:'mine',records:[{id:'private',reference:'PRIVATE_LOOKUP',status:'paid',paymentStatus:'paid',workflowStatus:'',vehicle:'',updatedAt:''}],hasMore:false,totalsComplete:true});
  await running;assert.doesNotMatch(h.node('#page').innerHTML,/PRIVATE_LOOKUP/);
 });
+
+test('a quick prompt with nothing added asks for the details instead of sending an empty request to Popat',async()=>{
+  const h=harness(call=>call.path==='/api/chat/threads'?{threads:[],storageReady:true}:call.method==='POST'?reply(call.body):{threads:[],storageReady:true});
+  const view=await open(h);
+  view.work.draft='Help me reply to this customer. Ask for any missing facts before drafting a response:\n';await h.chatSend(view);
+  assert.equal(h.calls.filter(call=>call.method==='POST').length,0);assert.match(view.work.notice,/Paste the customer's message/);
+  view.work.draft+='Customer asks if the engine fits a 2012 Civic.';await h.chatSend(view);
+  assert.equal(h.calls.filter(call=>call.method==='POST').length,1);
+});
