@@ -11,7 +11,7 @@ import { validateDeploymentConfiguration } from './deployment-config.mjs';
 export const MODULE_NAMES = Object.freeze([
   'worker.js', 'ui.js', 'data.js', 'schema.js', 'staging-auth.js', 'clerk-auth.js', 'ai.js',
   'knowledge.js', 'knowledge-data.js', 'manual-records.js', 'reviews.js',
-  'reviews-providers.js', 'review-links-page.js', 'team-users.js', 'chat.js', 'periods.js', 'dashboard-metrics.js', 'work-routing.js', 'crm.js', 'chat-providers.js', 'record-collaboration.js', 'oversight.js', 'pipeline.js', 'logistics.js',
+  'reviews-providers.js', 'review-links-page.js', 'team-users.js', 'chat.js', 'periods.js', 'dashboard-metrics.js', 'work-routing.js', 'crm.js', 'chat-providers.js', 'record-collaboration.js', 'oversight.js', 'pipeline.js', 'logistics.js', 'inventory.js',
   'assistant-scope.js',
 ]);
 
@@ -30,6 +30,7 @@ export const SOURCE_INPUT_NAMES = Object.freeze([
   'src/voice-ui.js', 'src/voice-ui.css',
   'src/logistics-ui.js', 'src/logistics-ui.css', 'logistics-schema.sql',
   'src/theme-ui.js', 'src/theme-ui.css',
+  'src/inventory-ui.js', 'src/inventory-ui.css', 'inventory-schema.sql',
   '../../lib/knowledge-starters.ts', '../../lib/knowledge-policy.ts',
   'scripts/build.mjs', 'scripts/generate-knowledge.mjs', '../../docs/AUAPW_MASTER_REQUIREMENTS_INDEX.md',
 ]);
