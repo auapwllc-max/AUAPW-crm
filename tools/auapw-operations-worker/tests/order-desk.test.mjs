@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { SOURCE_COLUMNS } from '../src/schema.js';
-import { listOrderDesk, getOrderDeskOrder, saveOrderWorksheet, saveOrderCase, listDncYards, saveDncYard, DESK_SECTIONS, orderDeskMeta } from '../src/order-desk.js';
+import { listOrderDesk, getOrderDeskOrder, saveOrderWorksheet, saveOrderCase, listDncYards, saveDncYard, DESK_SECTIONS, orderDeskMeta, orderPortalState, leadPortalState, getOrderPortal, orderPortalSummary } from '../src/order-desk.js';
 
 // Synthetic accounts and orders only (example.invalid, fake numbers).
 const ADMIN={id:'desk-admin',name:'Synthetic Owner',role:'admin',is_active:1};
@@ -130,4 +130,49 @@ test('missing storage is reported clearly and sign-in is required', async t => {
  await rejects(getOrderDeskOrder(f.env,ADMIN,'o-1'),503,'ORDER_DESK_STORAGE_UNAVAILABLE');
  await rejects(listOrderDesk(f.env,null,new URLSearchParams()),401,'ORDER_DESK_UNAUTHORIZED');
  await rejects(listOrderDesk(f.env,{id:'c1',role:'customer'},new URLSearchParams()),403,'ORDER_DESK_FORBIDDEN');
+});
+
+test('portal states follow the order through billing, buying and shipping, and support', () => {
+ const st=(portal,x)=>orderPortalState(portal,x);
+ assert.equal(st('billing',{stage:'paid',stageTeam:'support',fields:{}}),'to_invoice');
+ assert.equal(st('billing',{stage:'support_confirming',stageTeam:'support',fields:{invoice:'sent'}}),'invoiced');
+ assert.equal(st('billing',{stage:'support_confirming',stageTeam:'support',fields:{charge_status:'payment_link'}}),'invoiced');
+ assert.equal(st('billing',{stage:'buying',stageTeam:'buying',fields:{charge_status:'charged'},recent:true}),'paid');
+ assert.equal(st('billing',{stage:'buying',stageTeam:'buying',fields:{}}),null,'not billing work once it left support unpaid');
+ assert.equal(st('shipping',{stage:'buying'}),'to_source');
+ assert.equal(st('shipping',{stage:'ready_to_ship'}),'ready');
+ assert.equal(st('shipping',{stage:'shipped'}),'shipped');
+ assert.equal(st('shipping',{stage:'delivered',recent:false}),null);
+ assert.equal(st('support',{stage:'shipped',fields:{}}),'follow_up');
+ assert.equal(st('support',{stage:'buying',cases:[{status:'open'}]}),'in_progress');
+ assert.equal(st('support',{stage:'delivered',cases:[{status:'resolved'}],recent:true}),'closed');
+ assert.equal(st('support',{stage:'paid',fields:{}}),null);
+ assert.deepEqual(['new','contacted','quote_sent','follow_up','won','lost',undefined].map(leadPortalState),['new','quoted','quoted','quoted','won',null,'new']);
+});
+
+test('team portals list each team queue with counts, filters and search, without contact details', async t => {
+ const f=fixture(t);
+ const stage=(id,stageKey,team)=>f.ops.prepare("INSERT INTO ops_record_stages(module,record_id,stage,team,revision,last_request_id,updated_by,created_at,updated_at) VALUES('orders',?,?,?,1,?,?,?,?)").run(id,stageKey,team,rid(),ADMIN.id,f.now,f.now);
+ stage('o-1','buying','buying');stage('o-2','paid','support');
+ await save(f.env,SALES,'sale',{part:'Transmission 6-speed',selling_price:1200},0);
+ await save(f.env,BUYER,'buying',{yard_name:'Fixture Yard'},1);
+ let shipping=await getOrderPortal(f.env,BUYER,new URLSearchParams({portal:'shipping'}));
+ assert.equal(shipping.portal.title,'Buying & Shipping');assert.equal(shipping.myPortal,true);
+ assert.deepEqual(shipping.states.map(s=>[s.key,s.count]),[['to_source',1],['ready',0],['shipped',0]]);
+ assert.equal(shipping.items[0].reference,'AAP-1001');assert.equal(shipping.items[0].title,'Transmission 6-speed');assert.equal(shipping.items[0].yardName,'Fixture Yard');
+ const billing=await getOrderPortal(f.env,BUYER,new URLSearchParams({portal:'billing'}));
+ assert.deepEqual(billing.states.map(s=>s.count),[1,0,0]);assert.equal(billing.myPortal,false);assert.equal(billing.items[0].id,'o-2');
+ const filtered=await getOrderPortal(f.env,ADMIN,new URLSearchParams({portal:'shipping',state:'ready'}));
+ assert.equal(filtered.items.length,0);assert.equal(filtered.states[0].count,1,'counts stay for every state while filtered');
+ const searched=await getOrderPortal(f.env,ADMIN,new URLSearchParams({portal:'shipping',q:'nothing-matches'}));
+ assert.equal(searched.items.length,0);
+ await saveOrderCase(f.env,SALES,{orderId:'o-1',requestId:rid(),kind:'chargeback',issue:'Bank dispute opened'});
+ const support=await getOrderPortal(f.env,ADMIN,new URLSearchParams({portal:'support'}));
+ assert.deepEqual(support.states.map(s=>s.count),[0,1,0]);assert.equal(support.items[0].dispute,true);
+ const text=JSON.stringify([shipping,billing,support]);
+ for(const secret of ['pat@example.invalid','555-010-0000','sam@example.invalid'])assert.equal(text.includes(secret),false,secret);
+ await rejects(getOrderPortal(f.env,ADMIN,new URLSearchParams({portal:'admin'})),404,'ORDER_DESK_NOT_FOUND');
+ const summary=await orderPortalSummary(f.env,BUYER);
+ assert.deepEqual(summary.portals.map(p=>p.key),['sales','billing','shipping','support']);
+ assert.equal(summary.portals.find(p=>p.key==='shipping').mine,true);assert.equal(summary.portals.find(p=>p.key==='billing').mine,false);
 });

@@ -11,7 +11,7 @@ import { SOURCE_COLUMNS } from './schema.js';
 import { createTeamUser, getUserCreationReceipt, userManagementMeta } from './team-users.js';
 import { listInvites, createInvite, resendInvite, revokeInvite, checkInvite, acceptInvite } from './invites.js';
 import { listTeamChat, listTeamMessages, postTeamMessage, markTeamChannelRead, getNotifications, markNotificationsSeen } from './team-chat.js';
-import { orderDeskMeta, listOrderDesk, getOrderDeskOrder, saveOrderWorksheet, saveOrderCase, listDncYards, saveDncYard } from './order-desk.js';
+import { orderDeskMeta, listOrderDesk, getOrderDeskOrder, saveOrderWorksheet, saveOrderCase, listDncYards, saveDncYard, getOrderPortal, orderPortalSummary } from './order-desk.js';
 import { financeAccess, financeSummary, listInvoices, getInvoice, createInvoice, sendInvoice, recordPayment, voidInvoice, listEmail, sendCrmEmail } from './finance.js';
 import { renderInvitePage } from './invite-page.js';
 import { getTeamActivity } from './team-activity.js';
@@ -301,6 +301,8 @@ async function handleApi(request,env,ctx,url){
   if(request.method!=='POST')return json({error:'Use the team chat composer.'},405,headers);requireJson(request,'team message');
   return json(await postTeamMessage(env,user,await body(request,12288)),200,headers);
  }
+ if(path==='/api/order-desk/portal'){if(request.method!=='GET')return json({error:'Use GET to open a team portal.'},405,headers);return json(await getOrderPortal(env,user,url.searchParams),200,headers);}
+ if(path==='/api/order-desk/portals'){if(request.method!=='GET')return json({error:'Use GET to list the team portals.'},405,headers);return json(await orderPortalSummary(env,user),200,headers);}
  if(path==='/api/order-desk'){if(request.method!=='GET')return json({error:'Use GET to list the order desk.'},405,headers);return json(await listOrderDesk(env,user,url.searchParams),200,headers);}
  if(path==='/api/order-desk/order'){if(request.method!=='GET')return json({error:'Use GET to open an order.'},405,headers);return json(await getOrderDeskOrder(env,user,url.searchParams.get('id')||''),200,headers);}
  if(path==='/api/order-desk/worksheet'){if(request.method!=='POST')return json({error:'Save the worksheet with POST.'},405,headers);requireJson(request,'worksheet');return json(await saveOrderWorksheet(env,user,await body(request,16384)),200,headers);}

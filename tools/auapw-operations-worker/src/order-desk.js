@@ -6,7 +6,7 @@
 // Every read and write first opens the order through readRecord, so a person only sees
 // the orders their role already allows. Card numbers, CVV codes and customer contact
 // details are never stored: text that looks like a card number is refused.
-import { rank, readRecord, eventStatement } from './data.js';
+import { rank, readRecord, listRecords, eventStatement } from './data.js';
 import { teamScope } from './oversight.js';
 import { containsCardNumber } from './pipeline.js';
 
@@ -118,7 +118,7 @@ function orderSummary(record,id){
  return {id,orderNumber:String(record?.order_number||record?.manual_reference||id).slice(0,120),status:String(record?.status||'').slice(0,40),paymentStatus:String(record?.payment_status||'').slice(0,40),totalCents:Number.isFinite(Number(record?.total_cents))?Number(record.total_cents):null,createdAt:record?.created_at||null,customerFirstName:String(record?.customer_name||'').trim().split(/\s+/)[0]?.slice(0,40)||'',items};
 }
 
-export function orderDeskMeta(user){return {canRead:rank(user)>=1,teams:DESK_TEAMS.map(key=>({key,label:TEAM_LABELS[key]})),sections:DESK_SECTIONS,caseKinds:CASE_KINDS,caseStatuses:CASE_STATUSES};}
+export function orderDeskMeta(user){return {canRead:rank(user)>=1,portals:Object.entries(PORTALS).map(([key,p])=>({key,label:p.label,team:p.team,teams:p.teams||[p.team]})),teams:DESK_TEAMS.map(key=>({key,label:TEAM_LABELS[key]})),sections:DESK_SECTIONS,caseKinds:CASE_KINDS,caseStatuses:CASE_STATUSES};}
 
 /** The desk list: the orders waiting at a team's step, or the ones assigned to me. */
 export async function listOrderDesk(env,user,params){
@@ -154,6 +154,130 @@ export async function listOrderDesk(env,user,params){
   items.push({...summary,part:fields.part||summary.items[0]||'',yardName:fields.yard_name||'',stage:stageBy.get(id)?.stage||null,stageTeam:stageBy.get(id)?.team||null,assignedName:stepBy.get(id)?.assigned_name||'',progress:sectionProgress(fields),profit:profitFor(fields,orderCases),openCases:orderCases.filter(row=>!CLOSED.has(row.status)).length,updatedAt:sheet?.updated_at||stageBy.get(id)?.updated_at||summary.createdAt});
  });
  return {view,team,teams:teams.map(key=>({key,label:TEAM_LABELS[key]})),allTeams:DESK_TEAMS.map(key=>({key,label:TEAM_LABELS[key]})),items,generatedAt:iso()};
+}
+
+/* ---------- Team portals: one workspace per team, each with its own queue ---------- */
+const LEAD_QUOTED=new Set(['contacted','quote_sent','follow_up']);
+export const PORTALS=Object.freeze({
+ sales:{label:'Sales',title:'Sales leads',team:'sales',queue:'Lead queue',noun:'leads',description:'Capture new inquiries, send quotes, and turn leads into orders.',
+  states:[['new','New leads'],['quoted','Quoted'],['won','Converted']]},
+ billing:{label:'Billing',title:'Billing orders',team:'support',queue:'Order queue',noun:'orders',description:'Track invoices and confirm payments before orders move to buying.',
+  states:[['to_invoice','To invoice'],['invoiced','Invoiced'],['paid','Paid']]},
+ shipping:{label:'Buying & Shipping',title:'Buying & Shipping',team:'buying',teams:['buying','shipping'],queue:'Order queue',noun:'orders',description:'Source the right part, prepare the shipment, and add tracking.',
+  states:[['to_source','To source'],['ready','Ready to ship'],['shipped','Shipped']]},
+ support:{label:'Support',title:'Support orders',team:'support',queue:'Order queue',noun:'orders',description:'Follow up after shipping, record problems and resolutions, and close out orders.',
+  states:[['follow_up','To follow up'],['in_progress','In progress'],['closed','Closed']]}
+});
+const RECENT_DAYS=21;
+function portalKey(value){if(!Object.hasOwn(PORTALS,value))issue('Choose a team portal.',404,'ORDER_DESK_NOT_FOUND');return value;}
+/** Which state of a portal an order is in, from its stage, worksheet and cases. null = not in this portal. */
+export function orderPortalState(portal,{stage=null,stageTeam=null,fields={},cases=[],recent=true}={}){
+ const open=cases.some(row=>!CLOSED.has(row.status));
+ if(portal==='billing'){
+  if(fields.charge_status==='charged')return stageTeam==='support'||recent?'paid':null;
+  if(stageTeam!=='support')return null;
+  return ['sent','confirmed'].includes(fields.invoice)||fields.charge_status==='payment_link'?'invoiced':'to_invoice';
+ }
+ if(portal==='shipping'){
+  if(stage==='buying')return 'to_source';
+  if(stage==='ready_to_ship')return 'ready';
+  if(stage==='shipped')return 'shipped';
+  if(stage==='delivered'&&recent)return 'shipped';
+  return null;
+ }
+ if(portal==='support'){
+  if(open)return 'in_progress';
+  if(cases.length)return recent?'closed':null;
+  if(['shipped','delivered'].includes(stage)&&fields.delivery_status!=='delivered')return 'follow_up';
+  if(stage==='delivered'&&recent)return 'closed';
+  return null;
+ }
+ return null;
+}
+export function leadPortalState(stage){if(stage==='won')return 'won';if(LEAD_QUOTED.has(stage))return 'quoted';if(stage==='lost')return null;return 'new';}
+function portalShape(key){const p=PORTALS[key];return {key,label:p.label,title:p.title,queue:p.queue,noun:p.noun,description:p.description};}
+
+async function salesPortal(env,user,state,query){
+ const params=new URLSearchParams({pageSize:'100',period:'all',sort:'created_at',direction:'desc'});if(query)params.set('search',query);
+ if(rank(user)<2)params.set('scope','mine');
+ const page=await listRecords(env,user,'leads',params,{insights:false});
+ const ids=page.rows.map(row=>String(row.id));
+ const stages=ids.length?await soft(env.OPS,"SELECT record_id,stage FROM ops_record_stages WHERE module='leads' AND record_id IN (SELECT value FROM json_each(?))",[JSON.stringify(ids)]):[];
+ const stageBy=new Map(stages.map(row=>[row.record_id,row.stage]));
+ const counts={new:0,quoted:0,won:0},items=[];
+ for(const row of page.rows){
+  const stage=stageBy.get(String(row.id))||'new',s=leadPortalState(stage);if(!s)continue;counts[s]++;
+  if(state&&s!==state)continue;
+  const vehicle=[row.year,row.make,row.model].filter(Boolean).join(' ');
+  items.push({id:String(row.id),kind:'lead',title:String(row.part_description||row.part||'Part request').slice(0,160),reference:String(row.manual_reference||row.id).slice(0,80),vehicle:vehicle.slice(0,120),
+   customer:String(row.name||'').trim().split(/\s+/)[0]||'',state:s,stage,owner:row.workflow_assigned_name||'',createdAt:row.created_at||null});
+ }
+ return {counts,items:items.slice(0,60)};
+}
+
+async function orderPortal(env,user,key,state,query){
+ const def=PORTALS[key],cutoff=new Date(Date.now()-RECENT_DAYS*864e5).toISOString();
+ await rows(env.OPS,'SELECT 1 FROM ops_order_worksheets LIMIT 1');
+ const stageRows=await soft(env.OPS,"SELECT record_id,stage,team,updated_at FROM ops_record_stages WHERE module='orders' AND (stage<>'delivered' OR updated_at>=?) ORDER BY updated_at DESC LIMIT 300",[cutoff]);
+ const extra=key==='support'?await soft(env.OPS,"SELECT DISTINCT order_id AS id FROM ops_order_cases WHERE status NOT IN ('resolved','won','lost') OR updated_at>=? LIMIT 200",[cutoff]):
+  key==='billing'?await soft(env.OPS,"SELECT order_id AS id FROM ops_order_worksheets WHERE updated_at>=? AND json_extract(fields_json,'$.charge_status')='charged' LIMIT 200",[cutoff]):[];
+ const ids=[...new Set([...stageRows.map(row=>row.record_id),...extra.map(row=>row.id)])];
+ if(!ids.length)return {counts:Object.fromEntries(def.states.map(([s])=>[s,0])),items:[]};
+ const list=JSON.stringify(ids);
+ const [sheets,cases,steps]=await Promise.all([
+  soft(env.OPS,'SELECT order_id,fields_json,updated_at FROM ops_order_worksheets WHERE order_id IN (SELECT value FROM json_each(?))',[list]),
+  soft(env.OPS,'SELECT order_id,kind,status,updated_at FROM ops_order_cases WHERE order_id IN (SELECT value FROM json_each(?))',[list]),
+  soft(env.OPS,"SELECT record_id,assigned_name FROM ops_handoff_steps WHERE module='orders' AND status='assigned' AND record_id IN (SELECT value FROM json_each(?))",[list])]);
+ const stageBy=new Map(stageRows.map(row=>[row.record_id,row])),sheetBy=new Map(sheets.map(row=>[row.order_id,row])),stepBy=new Map(steps.map(row=>[row.record_id,row.assigned_name]));
+ const classified=[];
+ for(const id of ids){
+  const st=stageBy.get(id),sheet=sheetBy.get(id),fields=parseFields(sheet?.fields_json),orderCases=cases.filter(row=>row.order_id===id);
+  const touched=[st?.updated_at,sheet?.updated_at,...orderCases.map(row=>row.updated_at)].filter(Boolean).sort().pop()||'';
+  const s=orderPortalState(key,{stage:st?.stage||null,stageTeam:st?.team||null,fields,cases:orderCases,recent:touched>=cutoff});
+  if(s)classified.push({id,s,st,fields,orderCases,touched});
+ }
+ classified.sort((a,b)=>String(b.touched).localeCompare(String(a.touched)));
+ // Staff see every order, so OPS state gives the counts; anyone narrower only counts the orders they can open.
+ const wide=rank(user)>=2;
+ const pool=wide?classified.filter(row=>!state||row.s===state).slice(0,query?120:40):classified.slice(0,120);
+ const records=await Promise.all(pool.map(row=>readRecord(env,user,'orders',row.id).catch(()=>null)));
+ const counts=Object.fromEntries(def.states.map(([s])=>[s,0]));
+ if(wide)for(const row of classified)counts[row.s]++;
+ const items=[];
+ pool.forEach((row,index)=>{
+  const record=records[index];if(!record)return;
+  if(!wide)counts[row.s]++;
+  if(state&&row.s!==state)return;
+  const summary=orderSummary(record,row.id),fields=row.fields;
+  const haystack=[summary.orderNumber,fields.part,fields.yard_name,fields.carrier,fields.pro_number,summary.customerFirstName].filter(Boolean).join(' ').toLowerCase();
+  if(query&&!haystack.includes(query))return;
+  const open=row.orderCases.filter(c=>!CLOSED.has(c.status));
+  items.push({id:row.id,kind:'order',title:fields.part||summary.items[0]||'Part not recorded yet',reference:summary.orderNumber,customer:summary.customerFirstName,state:row.s,stage:row.st?.stage||null,
+   totalCents:summary.totalCents,owner:stepBy.get(row.id)||'',yardName:fields.yard_name||'',carrier:fields.carrier||'',proNumber:fields.pro_number||'',chargeStatus:fields.charge_status||'',invoice:fields.invoice||'',
+   openCases:open.length,dispute:open.some(c=>c.kind==='chargeback'),profit:profitFor(fields,row.orderCases),createdAt:summary.createdAt,updatedAt:row.touched||null});
+ });
+ return {counts,items:items.slice(0,40)};
+}
+
+/** A team portal: its three states with counts, and the queue (optionally one state, optionally searched). */
+export async function getOrderPortal(env,user,params){
+ actor(user);const key=portalKey(params.get('portal')||'');
+ const def=PORTALS[key],stateParam=params.get('state')||'';
+ const state=def.states.some(([s])=>s===stateParam)?stateParam:'';
+ const query=cleanText(params.get('q')).toLowerCase().slice(0,80);
+ const scope=await scopeFor(env,user),teams=def.teams||[def.team];
+ const result=key==='sales'?await salesPortal(env,user,state,query):await orderPortal(env,user,key,state,query);
+ return {portal:portalShape(key),state,query,states:def.states.map(([s,label])=>({key:s,label,count:result.counts[s]||0})),items:result.items,
+  myPortal:scope.admin||rank(user)>=3||teams.some(team=>scope.teams.includes(team)),generatedAt:iso()};
+}
+
+/** Counts for the portal directory and the menu badges: the first (waiting) state of each portal. */
+export async function orderPortalSummary(env,user){
+ actor(user);const scope=await scopeFor(env,user);
+ const keys=Object.keys(PORTALS);
+ const results=await Promise.all(keys.map(key=>getOrderPortal(env,user,new URLSearchParams({portal:key})).catch(error=>error?.code==='ORDER_DESK_STORAGE_UNAVAILABLE'?Promise.reject(error):null)));
+ return {portals:keys.map((key,index)=>{const def=PORTALS[key],r=results[index],teams=def.teams||[def.team];
+  return {...portalShape(key),mine:scope.admin||rank(user)>=3||teams.some(team=>scope.teams.includes(team))||(key==='sales'&&user.role==='sales'),states:r?r.states:def.states.map(([s,label])=>({key:s,label,count:null}))};}),generatedAt:iso()};
 }
 
 async function loadSheet(env,id){return first(env.OPS,'SELECT * FROM ops_order_worksheets WHERE order_id=?',[id]);}
