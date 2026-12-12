@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { ArrowRight, CheckCircle2, Eye, EyeOff, Mail, LockKeyhole, UserRound, PackageCheck, ShieldCheck } from 'lucide-react'
 import { useAuth } from '@/lib/auth-context'
+import { RememberedVehiclePanel } from '@/components/customer/my-vehicle'
 
 function AccountLoginForm() {
   const router = useRouter()
@@ -73,6 +74,7 @@ function AccountLoginForm() {
             <div className="mt-9 space-y-4 text-sm text-slate-200">
               {['Request quotes for the parts you need', 'Keep your account details in one place', 'Get a smoother experience on your next visit'].map(item => <div key={item} className="flex items-center gap-3"><CheckCircle2 className="h-5 w-5 shrink-0 text-cyan-300" />{item}</div>)}
             </div>
+            <RememberedVehiclePanel />
           </div>
           <div className="relative flex items-center justify-between border-t border-white/10 pt-5 text-xs text-slate-500"><span>ALL USED AUTO PARTS WAREHOUSE</span><span>Customer account</span></div>
         </section>

@@ -8,6 +8,7 @@ import { authClient } from '@/lib/auth-client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { RememberedVehiclePanel } from '@/components/customer/my-vehicle'
 
 export function AuthForm({ mode, redirectTo = '/customer/dashboard', inviteToken, googleEnabled = false }: { mode: 'sign-in' | 'sign-up'; redirectTo?: string; inviteToken?: string; googleEnabled?: boolean }) {
   const router = useRouter()
@@ -91,6 +92,7 @@ export function AuthForm({ mode, redirectTo = '/customer/dashboard', inviteToken
               <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.2em] text-orange-200"><span className="size-1.5 rounded-full bg-[#f36b21]" /> Built for the road ahead</span>
               <h2 className="mt-7 max-w-lg text-4xl font-semibold leading-[1.05] tracking-tight sm:text-5xl">{isSignUp ? 'Find the right part. Get back out there.' : 'Good to have you back.'}</h2>
               <p className="mt-5 max-w-md text-sm leading-6 text-neutral-300 sm:text-base">{isSignUp ? 'Create your customer account to make your next parts search simpler.' : 'Sign in to continue your parts search and manage your customer account.'}</p>
+              {isSignUp ? null : <RememberedVehiclePanel />}
             </div>
             <div className="mt-10 grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-4 backdrop-blur-sm"><PackageSearch className="size-5 text-[#f36b21]" /><p className="mt-3 text-sm font-semibold">Parts made easier</p><p className="mt-1 text-xs leading-5 text-neutral-400">Keep your customer journey in one place.</p></div>
