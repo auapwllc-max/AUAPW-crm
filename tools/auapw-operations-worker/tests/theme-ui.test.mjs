@@ -151,3 +151,16 @@ test('Popat: carries the user\'s AI name safely and reads a row without contact 
   assert.match(code, /closest\('\.record-row \.record-cell,tr\.lgc-row'\)/, 'only record and shipment rows are read');
   assert.match(css, /\.motor-buddy\.is-reading\{z-index:120\}/);
 });
+
+test('Popat talks from his mouth and listens: voice hooks are safe without a page, mouth and ear styles stop for reduced motion', () => {
+  const context = load();
+  for (const fn of ['motorBuddyVoice', 'motorBuddyWord', 'motorBuddyQuiet', 'motorBuddyListening', 'motorBuddySay', 'motorBuddyTalkToMe']) assert.equal(typeof context[fn], 'function', fn);
+  assert.doesNotThrow(() => { context.motorBuddyVoice('Hello'); context.motorBuddyWord(); context.motorBuddyQuiet(); context.motorBuddyListening(true); context.motorBuddyListening(false, 'hi'); });
+  assert.equal(context.motorBuddySay('Hello'), false, 'no page, nothing shown');
+  assert.match(context.motorBuddyMarkup('stand'), /class="mb-talk" aria-label="Talk to AUAPW Popat"/);
+  assert.match(code, /voiceSpeak\(text,\{fromPopat:true\}\)/, 'Popat\'s own lines do not open a second bubble');
+  assert.match(code, /signedIn=document\.querySelector\('\.sidebar \[data-route\]'\)/, 'Popat only appears for signed-in staff');
+  assert.match(css, /\.is-talking\.is-word \.mb-mouth\{/); assert.match(css, /\.is-listening \.mb-figure:after\{/);
+  assert.match(css, /@media\(prefers-reduced-motion:reduce\)\{\.motor-buddy \*\{animation:none!important\}/);
+  assert.match(css, /\[data-motion="paused"\] \.motor-buddy \*\{animation:none!important\}/);
+});

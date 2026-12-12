@@ -203,3 +203,27 @@ test('the voice confirm step takes keyboard focus, Escape cancels it first, and 
   assert.equal(h.elements.has('voice-confirm'), false);
   h.click({ voiceAction: 'confirm' }); await new Promise(r => setImmediate(r)); assert.equal(h.pipeline.length, 0);
 });
+
+test('Popat is a man: a male English voice is chosen, a deeper pitch is the fallback, and the voice comes out of Popat', () => {
+  const popat = [];
+  const h = sandbox({ extra: { motorBuddyVoice: text => popat.push(['voice', text]), motorBuddyWord: () => popat.push(['word']), motorBuddyQuiet: () => popat.push(['quiet']), motorBuddyListening: (on, heard) => popat.push(['listen', on, heard]) } });
+  h.unlock();
+  h.speechSynthesis.getVoices = () => [{ name: 'Microsoft Zira - English (United States)', lang: 'en-US' }, { name: 'Google UK English Female', lang: 'en-GB' }, { name: 'Microsoft David - English (United States)', lang: 'en-US' }, { name: 'Google UK English Male', lang: 'en-GB' }];
+  assert.equal(h.context.voiceSpeak('Order is packed'), true); let said = h.spoken.at(-1);
+  assert.equal(said.voice.name, 'Microsoft David - English (United States)', 'a male US voice beats a female one'); assert.equal(said.pitch, 0.9);
+  assert.deepEqual(popat.at(-1), ['voice', 'Order is packed'], 'Popat appears and his mouth moves with the words');
+  said.onboundary({ name: 'word' }); assert.deepEqual(popat.at(-1), ['word']);
+  said.onend(); assert.deepEqual(popat.at(-1), ['quiet'], 'his mouth closes when the voice ends');
+  h.context.voiceSpeak('First line'); const first = h.spoken.at(-1); h.context.voiceSpeak('Second line'); const count = popat.length;
+  first.onend(); assert.equal(popat.length, count, 'a cancelled earlier line does not close his mouth on the new one');
+  h.speechSynthesis.getVoices = () => [{ name: 'Microsoft Zira - English (United States)', lang: 'en-US' }, { name: 'Fixture US', lang: 'en-US' }];
+  h.context.voiceSpeak('Hello'); said = h.spoken.at(-1); assert.equal(said.voice.name, 'Fixture US', 'female voices are skipped'); assert.equal(said.pitch, 0.72, 'unknown voices are pitched down to sound male');
+  h.speechSynthesis.getVoices = () => [{ name: 'Microsoft Zira - English (United States)', lang: 'en-US' }];
+  h.context.voiceSpeak('Hello'); assert.equal(h.spoken.at(-1).pitch, 0.72, 'only a female voice installed: still pitched down');
+  const before = popat.filter(p => p[0] === 'voice').length; h.context.voiceSpeak('Popat already shows this', { fromPopat: true });
+  assert.equal(popat.filter(p => p[0] === 'voice').length, before, 'Popat\'s own lines do not re-open his bubble');
+  h.context.voiceListen(); assert.deepEqual(popat.at(-1), ['listen', true, undefined], 'Popat listens when the mic opens');
+  const rec = h.recognizers.at(-1); rec.onresult({ results: [[{ transcript: 'open leads' }]] }); assert.deepEqual(popat.find(p => p[0] === 'listen' && p[1] === false), ['listen', false, 'open leads']);
+  const locked = sandbox({ extra: { motorBuddySay: text => (popat.push(['say', text]), true) } });
+  locked.context.voiceRun(locked.context.voiceCommand('open leads')); assert.deepEqual(popat.at(-1), ['say', 'Opening leads.'], 'with no sound, Popat shows the line in his bubble instead of a toast'); assert.equal(locked.toasts.length, 0);
+});

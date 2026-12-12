@@ -3,7 +3,7 @@
    text you choose to send reaches the assistant. Nothing plays before your first click or key.
    Commands that would change a record always stop at a confirm step. */
 const VOICE_READ_KEY='auapw.voice.readAloud';
-const VOICE={unlocked:false,recognition:null,listening:false,recent:[],confirm:null,coachTimer:null,returnFocus:null};
+const VOICE={unlocked:false,recognition:null,listening:false,recent:[],confirm:null,coachTimer:null,returnFocus:null,current:null};
 const VOICE_STAGE_LABELS={new:'New',contacted:'Contacted',quote_sent:'Quote sent',follow_up:'Follow-up',won:'Won',lost:'Lost',paid:'Paid',support_confirming:'Support confirming',buying:'Buying',ready_to_ship:'Ready to ship',shipped:'Shipped',delivered:'Delivered'};
 const VOICE_COACH_MISSING={vin_missing:'a VIN',zip_missing:'a delivery ZIP code',tracking_missing:'a tracking number',payment_not_confirmed:'payment confirmation'};
 const VOICE_COACH_FIX={
@@ -39,12 +39,29 @@ function voiceMuted(){return typeof oversightMuted==='function'&&oversightMuted(
 function voiceReadAloud(){try{return localStorage.getItem(VOICE_READ_KEY)==='1';}catch{return false;}}
 function setVoiceReadAloud(on){try{localStorage.setItem(VOICE_READ_KEY,on?'1':'0');}catch{}voiceRefreshControls();}
 function voiceCanSpeak(){return !!voiceSynth()&&VOICE.unlocked&&!voiceMuted();}
-function voicePick(){const synth=voiceSynth();let voices=[];try{voices=synth?.getVoices?.()||[];}catch{voices=[];}return voices.find(v=>/^en[-_]US/i.test(v.lang||''))||voices.find(v=>/^en/i.test(v.lang||''))||null;}
+// Popat is a man: prefer a male English voice (US, then UK, then India, then any English).
+// Browsers do not label voice gender, so known male voice names are matched; female names are skipped.
+const VOICE_MALE=/\b(male|man|david|mark|guy|daniel|alex|fred|aaron|arthur|oliver|james|ryan|christopher|eric|roger|steffan|thomas|tom|george|brian|matthew|justin|joey|kevin|rishi|ravi|prabhat|hemant|madhur|neerja-?male)\b/i;
+const VOICE_FEMALE=/\b(female|woman|zira|samantha|susan|hazel|libby|aria|jenny|karen|moira|tessa|veena|heera|kalpana|neerja|catherine|victoria|kate|fiona|serena|allison|ava|emma|joanna|kendra|kimberly|salli|ivy|amy|olivia|sonia|michelle|monica|nicky|swara)\b/i;
+function voicePick(){
+ const synth=voiceSynth();let voices=[];try{voices=synth?.getVoices?.()||[];}catch{voices=[];}
+ const english=voices.filter(v=>/^en/i.test(v.lang||'')),male=english.filter(v=>VOICE_MALE.test(v.name||'')&&!VOICE_FEMALE.test(String(v.name||'').replace(VOICE_MALE,'')));
+ const byLang=list=>list.find(v=>/^en[-_]US/i.test(v.lang||''))||list.find(v=>/^en[-_]GB/i.test(v.lang||''))||list.find(v=>/^en[-_]IN/i.test(v.lang||''))||list[0]||null;
+ return byLang(male)||byLang(english.filter(v=>!VOICE_FEMALE.test(v.name||'')))||byLang(english);
+}
+/** Deeper pitch when no named male voice is installed, so Popat still sounds like a man. */
+function voicePitch(voice){return voice&&VOICE_MALE.test(voice.name||'')?0.9:0.72;}
 function voicePlain(text){return String(text||'').replace(/[*_`#>|~]+/g,' ').replace(/\[([^\]]*)\]\([^)]*\)/g,'$1').replace(/https?:\/\/\S+/g,'a link').replace(/\s+/g,' ').trim().slice(0,1500);}
 /** Speaks text when audio is unlocked and not muted. Returns false when it stays silent. */
-function voiceSpeak(text){
+// Every spoken line comes out of Popat's mouth: he appears, his mouth moves word by word
+// while the voice plays, and stops when it ends. (fromPopat: he is already showing the words.)
+function voiceSpeak(text,{fromPopat=false}={}){
  const synth=voiceSynth(),clean=voicePlain(text);if(!clean||!voiceCanSpeak())return false;
- try{synth.cancel();const utterance=new window.SpeechSynthesisUtterance(clean),voice=voicePick();if(voice){utterance.voice=voice;utterance.lang=voice.lang;}else utterance.lang='en-US';utterance.rate=1;utterance.pitch=1;utterance.onend=utterance.onerror=()=>voiceRefreshControls();synth.speak(utterance);voiceRefreshControls(true);return true;}catch{return false;}
+ try{synth.cancel();const utterance=new window.SpeechSynthesisUtterance(clean),voice=voicePick();if(voice){utterance.voice=voice;utterance.lang=voice.lang;}else utterance.lang='en-US';utterance.rate=1;utterance.pitch=voicePitch(voice);
+  utterance.onboundary=event=>{if((!event||!event.name||event.name==='word')&&typeof motorBuddyWord==='function')motorBuddyWord();};
+  // A cancelled earlier line also fires onend; only the line still playing may close his mouth.
+  utterance.onend=utterance.onerror=()=>{voiceRefreshControls();if(VOICE.current!==utterance)return;VOICE.current=null;if(typeof motorBuddyQuiet==='function')motorBuddyQuiet();};
+  VOICE.current=utterance;synth.speak(utterance);voiceRefreshControls(true);if(!fromPopat&&typeof motorBuddyVoice==='function')motorBuddyVoice(clean);return true;}catch{return false;}
 }
 function voiceStop(){try{voiceSynth()?.cancel();}catch{}voiceRefreshControls(false);}
 function voiceSpeaking(){try{return !!voiceSynth()?.speaking;}catch{return false;}}
@@ -83,10 +100,10 @@ function voiceListen(){
  if(VOICE.listening){try{VOICE.recognition?.stop();}catch{}return false;}
  let recognition;try{recognition=new Ctor();}catch{toast('Voice input could not start.',true);return false;}
  recognition.lang='en-US';recognition.interimResults=false;recognition.maxAlternatives=1;recognition.continuous=false;
- recognition.onresult=event=>{const result=event?.results?.[0]?.[0];if(result&&typeof result.transcript==='string')voiceHeard(result.transcript);};
+ recognition.onresult=event=>{const result=event?.results?.[0]?.[0];if(result&&typeof result.transcript==='string'){if(typeof motorBuddyListening==='function')motorBuddyListening(false,result.transcript);voiceHeard(result.transcript);}};
  recognition.onerror=event=>{if(event?.error==='not-allowed'||event?.error==='service-not-allowed')toast('Allow microphone access in your browser to talk to your AI.',true);};
- recognition.onend=()=>{VOICE.listening=false;VOICE.recognition=null;voiceRefreshControls();};
- VOICE.recognition=recognition;VOICE.listening=true;voiceRefreshControls();
+ recognition.onend=()=>{VOICE.listening=false;VOICE.recognition=null;voiceRefreshControls();if(typeof motorBuddyListening==='function')motorBuddyListening(false);};
+ VOICE.recognition=recognition;VOICE.listening=true;voiceRefreshControls();if(typeof motorBuddyListening==='function')motorBuddyListening(true);
  try{recognition.start();}catch{VOICE.listening=false;VOICE.recognition=null;voiceRefreshControls();return false;}
  return true;
 }
@@ -100,7 +117,7 @@ function voiceHeard(transcript){
 }
 
 /* ------------------------------------------------------------------ commands */
-function voiceSay(text){if(!voiceSpeak(text))toast(text);return text;}
+function voiceSay(text){if(!voiceSpeak(text)&&!(typeof motorBuddySay==='function'&&motorBuddySay(text)))toast(text);return text;}
 function voiceRecord(){const state=typeof S!=='undefined'?S.drawer:null;return state&&state.type==='record'&&['leads','orders'].includes(state.module)?state:null;}
 function voiceRecordName(module,id){const short=/^[A-Za-z0-9-]{1,12}$/.test(String(id||''));return (module==='orders'?'order':'lead')+(short?' '+id:'');}
 function voiceRun(command){

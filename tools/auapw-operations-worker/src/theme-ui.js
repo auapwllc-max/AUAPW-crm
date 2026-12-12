@@ -262,7 +262,7 @@ function motorBuddyMarkup(figure){
  return `<div class="mb-walker"><button type="button" class="mb-figure" aria-label="${name}: hear it again">`+
   `<span class="mb-part mb-leg mb-leg-l">${img}</span><span class="mb-part mb-leg mb-leg-r">${img}</span>`+
   `<span class="mb-part mb-torso">${img}</span><span class="mb-part mb-head">${img}<i class="mb-mouth"></i></span></button>`+
-  `<div class="mb-bubble" role="status" aria-live="polite"><strong class="mb-name">${name}</strong><p class="mb-text"></p><span class="mb-actions"><button type="button" class="mb-ask" data-route="assistant/chat">Ask ${name}</button><button type="button" class="mb-rename">Rename</button><button type="button" class="mb-close" aria-label="Send ${name} on a break for this session">Not now</button></span></div></div>`;
+  `<div class="mb-bubble" role="status" aria-live="polite"><strong class="mb-name">${name}</strong><p class="mb-text"></p><span class="mb-actions"><button type="button" class="mb-ask" data-route="assistant/chat">Ask ${name}</button><button type="button" class="mb-talk" aria-label="Talk to ${name}">🎙 Talk</button><button type="button" class="mb-rename">Rename</button><button type="button" class="mb-close" aria-label="Send ${name} on a break for this session">Not now</button></span></div></div>`;
 }
 function motorEsc(value){return String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 /** After a rename: refresh the name on the walking mechanic and the chat launcher. */
@@ -299,7 +299,7 @@ function motorBuddyLater(ms,fn){motorBuddyTimers.push(setTimeout(fn,ms));}
 function motorBuddySpeak(el,text,aloud){
  el.querySelector('.mb-text').textContent=text;el.classList.add('is-talking');
  let spoke=false;
- if(aloud&&typeof voiceSpeak==='function')try{spoke=!!voiceSpeak(text);}catch{spoke=false;}
+ if(aloud&&typeof voiceSpeak==='function')try{spoke=!!voiceSpeak(text,{fromPopat:true});}catch{spoke=false;}
  const ms=Math.min(9000,Math.max(2200,text.length*62));
  const stop=()=>{if(spoke&&typeof voiceSpeaking==='function'&&voiceSpeaking())return motorBuddyLater(300,stop);el.classList.remove('is-talking');};
  motorBuddyLater(ms,stop);return ms;
@@ -312,21 +312,14 @@ function motorBuddyGo(force,custom){
  if(!signedIn||motorBuddyStore(MOTOR_BUDDY_OFF)==='1'){if(el&&!el.hidden)motorBuddyHide(el);return;}
  const line=custom||motorBuddyLine(location.hash);
  if(!force){
+  // While Popat is saying something or listening, a page change does not replace his words.
+  if(el&&!el.hidden&&(el.classList.contains('is-listening')||(el.classList.contains('is-talking')&&typeof voiceSpeaking==='function'&&voiceSpeaking())))return;
   if(line.key===motorBuddyRoute)return;motorBuddyRoute=line.key;
   if(motorRoute(location.hash)==='assistant/chat')return;
   const seen=(motorBuddyStore(MOTOR_BUDDY_SEEN)||'').split('|');if(seen.includes(line.key))return;
   motorBuddyStore(MOTOR_BUDDY_SEEN,seen.concat(line.key).slice(-30).join('|'));
  }
- if(!el){
-  document.body.insertAdjacentHTML('beforeend','<div id="motor-buddy" class="motor-buddy" hidden></div>');el=document.getElementById('motor-buddy');
-  el.addEventListener('click',event=>{
-   const t=event.target instanceof Element?event.target:null;if(!t)return;
-   if(t.closest('.mb-close')){motorBuddyStore(MOTOR_BUDDY_OFF,'1');motorBuddyHide(el);return;}
-   if(t.closest('.mb-ask')){motorBuddyHide(el);return;}
-   if(t.closest('.mb-rename')){if(typeof popatRename==='function')popatRename();return;}
-   if(t.closest('.mb-figure')){motorBuddyClear();el.classList.remove('is-leaving','is-walking');el.classList.add('is-in','is-said');const ms=motorBuddySpeak(el,el.dataset.line||'',true);motorBuddyLater(ms+6000,()=>motorBuddyLeave(el));}
-  });
- }
+ if(!el)el=motorBuddyEnsure();
  motorBuddyClear();
  const already=!el.hidden&&el.classList.contains('is-in')&&!el.classList.contains('is-leaving');
  el.className=`motor-buddy is-${line.figure}${line.reading?' is-reading':''}`;el.dataset.line=line.text;el.innerHTML=motorBuddyMarkup(line.figure);
@@ -341,6 +334,74 @@ function motorBuddyGo(force,custom){
   const ms=motorBuddySpeak(el,line.text,aloud);
   motorBuddyLater(ms+5500,()=>motorBuddyLeave(el));
  });
+}
+/** Create Popat's element once, with one click handler for his bubble buttons. */
+function motorBuddyEnsure(){
+ let el=document.getElementById('motor-buddy');if(el)return el;
+ document.body.insertAdjacentHTML('beforeend','<div id="motor-buddy" class="motor-buddy" hidden></div>');el=document.getElementById('motor-buddy');
+ el.addEventListener('click',event=>{
+  const t=event.target instanceof Element?event.target:null;if(!t)return;
+  if(t.closest('.mb-close')){if(typeof voiceStop==='function')try{voiceStop();}catch{}motorBuddyStore(MOTOR_BUDDY_OFF,'1');motorBuddyHide(el);return;}
+  if(t.closest('.mb-ask')){motorBuddyHide(el);return;}
+  if(t.closest('.mb-rename')){if(typeof popatRename==='function')popatRename();return;}
+  if(t.closest('.mb-talk')){motorBuddyTalkToMe();return;}
+  if(t.closest('.mb-figure')){motorBuddyClear();el.classList.remove('is-leaving','is-walking');el.classList.add('is-in','is-said');const ms=motorBuddySpeak(el,el.dataset.line||'',true);motorBuddyLater(ms+6000,()=>motorBuddyLeave(el));}
+ });
+ return el;
+}
+/** Popat stands still at his spot (no walk) on the current page's figure, ready to talk or listen. */
+function motorBuddyStand(text,extra){
+ if(typeof document==='undefined'||!document.body)return null;
+ const signedIn=document.querySelector('.sidebar [data-route]')&&!document.querySelector('#auth-view:not(.hidden)');
+ if(!signedIn)return null;
+ const el=motorBuddyEnsure();motorBuddyClear();
+ const line=motorBuddyLine(location.hash),showing=!el.hidden&&el.classList.contains('is-in')&&!el.classList.contains('is-leaving');
+ const figure=showing?(['stand','wrench','spanner'].find(f=>el.classList.contains('is-'+f))||line.figure):line.figure;
+ if(!showing||!el.querySelector('.mb-text')){el.innerHTML=motorBuddyMarkup(figure);}
+ el.className=`motor-buddy is-${figure} is-in is-said${extra?' '+extra:''}`;
+ const side=document.querySelector('.sidebar');const left=side&&getComputedStyle(side).display!=='none'?Math.round(side.getBoundingClientRect().right):0;
+ el.style.setProperty('--mb-left',`${left}px`);el.hidden=false;
+ if(text!=null){el.dataset.line=text;el.querySelector('.mb-text').textContent=text;}
+ return el;
+}
+/** Any AI voice reply comes out of Popat's mouth: he appears and his mouth moves until the voice stops. */
+function motorBuddyVoice(text){
+ const el=motorBuddyStand(String(text||'').slice(0,400),'is-talking');if(!el)return;
+ const done=()=>{if(typeof voiceSpeaking==='function'&&voiceSpeaking())return motorBuddyLater(350,done);motorBuddyQuiet();};
+ motorBuddyLater(600,done);
+}
+/** Each spoken word opens his mouth a little wider. */
+function motorBuddyWord(){
+ const el=typeof document!=='undefined'&&document.getElementById('motor-buddy');if(!el||el.hidden)return;
+ el.classList.add('is-word');clearTimeout(motorBuddyWord.t);motorBuddyWord.t=setTimeout(()=>el.classList.remove('is-word'),130);
+}
+/** The voice finished: close his mouth and let him walk off a bit later. */
+function motorBuddyQuiet(){
+ const el=typeof document!=='undefined'&&document.getElementById('motor-buddy');if(!el||el.hidden)return;
+ el.classList.remove('is-talking','is-word');motorBuddyClear();motorBuddyLater(6000,()=>motorBuddyLeave(el));
+}
+/** The microphone is on: Popat turns his ear to you, then shows what he heard. */
+function motorBuddyListening(on,heard){
+ const name=motorBuddyName();
+ if(on){motorBuddyStand(`${name} is listening… speak now.`,'is-listening');return;}
+ const el=typeof document!=='undefined'&&document.getElementById('motor-buddy');if(!el||el.hidden||!el.classList.contains('is-listening'))return;
+ el.classList.remove('is-listening');
+ const said=String(heard||'').trim();
+ if(said){el.querySelector('.mb-text').textContent=`You said: “${said.slice(0,200)}”`;el.dataset.line='';}
+ motorBuddyClear();motorBuddyLater(said?7000:2500,()=>motorBuddyLeave(el));
+}
+/** Popat says a line silently in his bubble (when the voice is muted or not unlocked). */
+function motorBuddySay(text){
+ const el=motorBuddyStand(String(text||'').slice(0,400));if(!el)return false;
+ motorBuddyLater(Math.min(12000,Math.max(4000,String(text).length*70)),()=>motorBuddyLeave(el));return true;
+}
+/** "Talk to me" in his bubble: open the microphone so you speak to Popat. */
+function motorBuddyTalkToMe(){
+ if(typeof voiceListen!=='function'||typeof voiceRecognitionCtor!=='function'||!voiceRecognitionCtor()){
+  motorBuddySay(`${motorBuddyName()} can't hear you in this browser. Use Chrome or Edge, or type in Chat.`);return;
+ }
+ if(typeof voiceUnlock==='function')try{voiceUnlock();}catch{}
+ voiceListen();
 }
 function motorBuddyLeave(el){
  if(el.matches(':hover,:focus-within'))return motorBuddyLater(2500,()=>motorBuddyLeave(el));

@@ -336,6 +336,13 @@ body:has(.inv-savebar) .toasts{bottom:150px}
 .is-talking .mb-mouth{opacity:.92;animation:mb-talk .26s ease-in-out infinite alternate}
 .is-talking .mb-head{animation:mb-nod 1.3s ease-in-out infinite}
 .is-talking .mb-torso{animation:mb-breathe 1.3s ease-in-out infinite}
+.is-talking.is-word .mb-mouth{animation:none;transform:scaleY(1.6)}
+.is-stand{--mb-head-x:51%}.is-wrench{--mb-head-x:47%}.is-spanner{--mb-head-x:55%}
+.is-listening .mb-head{transform:rotate(-5deg);transition:transform .3s}
+.is-listening .mb-figure:after{content:"";position:absolute;left:var(--mb-head-x,51%);top:8%;width:46%;aspect-ratio:1;border-radius:50%;border:2px solid var(--neon,#3d9bff);box-shadow:0 0 14px rgba(61,155,255,.55);transform:translate(-50%,-50%);pointer-events:none;animation:mb-listen 1.1s ease-out infinite}
+@keyframes mb-listen{0%{opacity:.9;transform:translate(-50%,-50%) scale(.55)}100%{opacity:0;transform:translate(-50%,-50%) scale(1.25)}}
+.mb-actions .mb-talk{border-color:var(--neon,#3d9bff)}
+.is-listening .mb-talk{background:rgba(61,155,255,.25)}
 @keyframes mb-talk{0%{transform:scaleY(.25)}45%{transform:scaleY(1.1)}70%{transform:scaleY(.55)}100%{transform:scaleY(1.35)}}
 @keyframes mb-nod{0%,100%{transform:rotate(0)}30%{transform:rotate(-3deg) translateY(.4%)}65%{transform:rotate(2.5deg)}}
 @keyframes mb-breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(-.6%)}}
