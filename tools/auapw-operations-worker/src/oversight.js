@@ -63,17 +63,18 @@ export async function oversightMeta(env,user){
 const LIST_LIMIT=25;
 export async function getMyWork(env,user){
  actor(user);const scope=await scopeFor(env,user),today=businessDayStart(),now=new Date().toISOString();
- const [records,recordList,handoffs,followups,activity,recent]=await Promise.all([
+ const [records,recordList,handoffs,followups,activity,recent,steps]=await Promise.all([
   rows(env.OPS,"SELECT module,COUNT(*) total,SUM(CASE WHEN status='unreviewed' THEN 1 ELSE 0 END) unreviewed,SUM(CASE WHEN status IN ('closed','confirmed','unable') THEN 0 ELSE 1 END) open FROM record_state WHERE assigned_to=? AND module IN ('leads','orders') GROUP BY module",[user.id]),
   rows(env.OPS,"SELECT module,record_id,status,updated_at FROM record_state WHERE assigned_to=? AND module IN ('leads','orders') AND status NOT IN ('closed','confirmed','unable') ORDER BY updated_at DESC LIMIT ?",[user.id,LIST_LIMIT]),
   optional(env.OPS,"SELECT id,module,record_id,department,status,updated_at FROM ops_deal_handoffs WHERE assigned_to=? AND status<>'completed' ORDER BY updated_at DESC LIMIT ?",[user.id,LIST_LIMIT]),
   optional(env.OPS,"SELECT id,module,record_id,kind,title,due_at,CASE WHEN julianday(due_at)<julianday(?) THEN 1 ELSE 0 END overdue FROM ops_crm_followups WHERE created_by=? AND status='open' ORDER BY due_at LIMIT ?",[now,user.id,LIST_LIMIT]),
   rows(env.OPS,'SELECT action,COUNT(*) count FROM events WHERE actor_id=? AND created_at>=? GROUP BY action ORDER BY count DESC LIMIT 30',[user.id,today]),
-  rows(env.OPS,'SELECT action,module,record_id,outcome,created_at FROM events WHERE actor_id=? AND created_at>=? ORDER BY created_at DESC LIMIT ?',[user.id,today,LIST_LIMIT])
+  rows(env.OPS,'SELECT action,module,record_id,outcome,created_at FROM events WHERE actor_id=? AND created_at>=? ORDER BY created_at DESC LIMIT ?',[user.id,today,LIST_LIMIT]),
+  optional(env.OPS,"SELECT id,module,record_id,team,status,assigned_at,updated_at FROM ops_handoff_steps WHERE assigned_to=? AND status='assigned' ORDER BY updated_at DESC LIMIT ?",[user.id,LIST_LIMIT])
  ]);
  const by=key=>records.find(row=>row.module===key)||{};
  const counts={leads:Number(by('leads').total)||0,leadsOpen:Number(by('leads').open)||0,leadsUnreviewed:Number(by('leads').unreviewed)||0,orders:Number(by('orders').total)||0,ordersOpen:Number(by('orders').open)||0,handoffs:handoffs?handoffs.length:null,followups:followups?followups.length:null,overdueFollowups:followups?followups.filter(row=>Number(row.overdue)===1).length:null,todayActions:activity.reduce((sum,row)=>sum+(Number(row.count)||0),0)};
- return {user:{id:user.id,name:user.name||'',role:user.role},teams:scope.memberTeams,managedTeams:scope.managed,teamFallback:scope.fallback,storageReady:scope.storageReady,dayStart:today,counts,records:recordList,handoffs:handoffs||[],followups:(followups||[]).map(row=>({...row,overdue:Number(row.overdue)===1})),activity:{byAction:activity.map(row=>({action:row.action,count:Number(row.count)||0})),recent},sources:{handoffs:!!handoffs,followups:!!followups}};
+ return {user:{id:user.id,name:user.name||'',role:user.role},teams:scope.memberTeams,managedTeams:scope.managed,teamFallback:scope.fallback,storageReady:scope.storageReady,dayStart:today,counts,records:recordList,handoffs:handoffs||[],followups:(followups||[]).map(row=>({...row,overdue:Number(row.overdue)===1})),activity:{byAction:activity.map(row=>({action:row.action,count:Number(row.count)||0})),recent},sources:{handoffs:!!handoffs,followups:!!followups},handoffSteps:steps||[],handoffStepsReady:!!steps};
 }
 
 export async function getTeamOverview(env,user){
@@ -180,18 +181,20 @@ export async function getAlerts(env,user,since){
  actor(user);const start=alertCursor(since);if(start.start)return {cursor:start.cursor,alerts:[],intervalSeconds:20};
  const scope=await scopeFor(env,user),cursor=start.cursor,teams=new Set(scope.teams);
  const wantLeads=scope.admin||teams.has('sales'),wantOrders=scope.admin||['sales','buying','shipping'].some(team=>teams.has(team)),allMessages=scope.admin||scope.isManager;
- const [leads,orders,handoffs,messages]=await Promise.all([
+ const [leads,orders,handoffs,messages,steps]=await Promise.all([
   wantLeads?optional(env.READ,'SELECT id,created_at FROM parts_requests WHERE datetime(created_at)>=datetime(?) ORDER BY datetime(created_at),id LIMIT ?',[cursor,ALERT_LIMIT]):null,
   wantOrders?optional(env.READ,'SELECT id,order_number,created_at FROM orders WHERE datetime(created_at)>=datetime(?) ORDER BY datetime(created_at),id LIMIT ?',[cursor,ALERT_LIMIT]):null,
   optional(env.OPS,"SELECT id,module,record_id,department,updated_at FROM ops_deal_handoffs WHERE assigned_to=? AND status<>'completed' AND datetime(updated_at)>=datetime(?) ORDER BY updated_at,id LIMIT ?",[user.id,cursor,ALERT_LIMIT]),
-  optional(env.OPS,`SELECT m.id,m.module,m.record_id,m.actor_name,m.created_at FROM ops_record_messages m WHERE datetime(m.created_at)>=datetime(?) AND m.actor_id<>? ${allMessages?'':'AND EXISTS(SELECT 1 FROM record_state s WHERE s.module=m.module AND s.record_id=m.record_id AND s.assigned_to=?)'} ORDER BY m.created_at,m.id LIMIT ?`,allMessages?[cursor,user.id,ALERT_LIMIT]:[cursor,user.id,user.id,ALERT_LIMIT])
+  optional(env.OPS,`SELECT m.id,m.module,m.record_id,m.actor_name,m.created_at FROM ops_record_messages m WHERE datetime(m.created_at)>=datetime(?) AND m.actor_id<>? ${allMessages?'':'AND EXISTS(SELECT 1 FROM record_state s WHERE s.module=m.module AND s.record_id=m.record_id AND s.assigned_to=?)'} ORDER BY m.created_at,m.id LIMIT ?`,allMessages?[cursor,user.id,ALERT_LIMIT]:[cursor,user.id,user.id,ALERT_LIMIT]),
+  optional(env.OPS,"SELECT id,module,record_id,team,updated_at FROM ops_handoff_steps WHERE assigned_to=? AND status='assigned' AND datetime(updated_at)>=datetime(?) ORDER BY updated_at,id LIMIT ?",[user.id,cursor,ALERT_LIMIT])
  ]);
  const sources=[
   {kind:'lead',items:(leads||[]).map(row=>({key:'lead:'+row.id,kind:'lead',module:'leads',recordId:String(row.id),title:'New lead #'+row.id,at:isoTime(row.created_at)}))},
   {kind:'order',items:(orders||[]).map(row=>({key:'order:'+row.id,kind:'order',module:'orders',recordId:String(row.id),title:'New order '+(row.order_number?String(row.order_number).slice(0,60):'#'+row.id),at:isoTime(row.created_at)}))},
   {kind:'handoff',items:(handoffs||[]).map(row=>({key:'handoff:'+row.id,kind:'handoff',module:row.module,recordId:String(row.record_id),title:(row.department==='buying'?'Buying':'Support')+' handoff assigned to you',at:isoTime(row.updated_at)}))},
+  {kind:'handoff',items:(steps||[]).map(row=>({key:'step:'+row.id+':'+row.updated_at,kind:'handoff',module:row.module,recordId:String(row.record_id),title:(TEAM_LABELS[row.team]||'Team')+' step assigned to you',at:isoTime(row.updated_at)}))},
   {kind:'message',items:(messages||[]).map(row=>({key:'message:'+row.id,kind:'message',module:row.module,recordId:String(row.record_id),title:'New message from '+(String(row.actor_name||'a team member').slice(0,80)),at:isoTime(row.created_at)}))}
  ].map(source=>({...source,items:source.items.filter(item=>item.at)}));
  const alerts=sources.flatMap(source=>source.items).sort((a,b)=>a.at.localeCompare(b.at)||a.key.localeCompare(b.key));
- return {cursor:nextAlertCursor(cursor,sources),alerts,intervalSeconds:20,unavailable:[[wantLeads,leads,'leads'],[wantOrders,orders,'orders'],[true,handoffs,'handoffs'],[true,messages,'messages']].filter(([want,value])=>want&&value===null).map(([, ,name])=>name)};
+ return {cursor:nextAlertCursor(cursor,sources),alerts,intervalSeconds:20,unavailable:[[wantLeads,leads,'leads'],[wantOrders,orders,'orders'],[true,handoffs===null&&steps===null?null:true,'handoffs'],[true,messages,'messages']].filter(([want,value])=>want&&value===null).map(([, ,name])=>name)};
 }

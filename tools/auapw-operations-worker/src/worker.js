@@ -14,6 +14,7 @@ import { getDashboardMetrics, getOrderCosts, saveOrderCosts, getCostRequest } fr
 import { workRoutingMeta, getWorkAvailability, getAvailabilityRequest, setWorkAvailability, heartbeatWorkAvailability, assignAvailableWork, getTeamPresence } from './work-routing.js';
 import { getCrmWorkspace, getCommunicationSettings, saveCommunicationSettings, mutateCrmFollowup, getCrmRequest } from './crm.js';
 import { oversightMeta, getMyWork, getTeamOverview, getTeamSettings, saveTeamSettings, listWorkRules, mutateWorkRule, getAlerts } from './oversight.js';
+import { pipelineMeta, getPipelineRecord, previewPrecheck, mutatePipeline, savePipelineTags, requestSuggestion, linkScheduledSuggestion, startPaidOrderChains, assignQueuedSteps } from './pipeline.js';
 import { assertCollaborationAccess, getRecordCollaboration, recordActivityInsights, mutateRecordCollaboration, getCollaborationReceipt, listHandoffs, getDepartmentSettings, saveDepartmentSettings, assignAvailableHandoffs } from './record-collaboration.js';
 
 export const BUILD = '2026.11.29-cloudflare.3';
@@ -148,6 +149,29 @@ async function handleApi(request,env,ctx,url){
   if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON work rule request.',415);
   return json(await mutateWorkRule(env,user,await body(request,8192),{verifySession:liveSessionVerifier(env,request)}),200,headers);
  }
+ if(path==='/api/pipeline/actions'){
+  if(request.method!=='POST')return json({error:'Use the record pipeline controls to change a stage.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON pipeline request.',415);
+  const result=await mutatePipeline(env,user,await body(request,4096),{verifySession:liveSessionVerifier(env,request)});return json(result,result.applied===false?409:200,headers);
+ }
+ if(path==='/api/pipeline/tags'){
+  if(request.method!=='POST')return json({error:'Use the record tags to save changes.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON tag request.',415);
+  return json(await savePipelineTags(env,user,await body(request,4096),{verifySession:liveSessionVerifier(env,request)}),200,headers);
+ }
+ if(path==='/api/pipeline/suggestions'){
+  if(request.method!=='POST')return json({error:'Open a lead or order to request a suggestion.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON suggestion request.',415);
+  const result=await requestSuggestion(env,user,await body(request,2048),{verifySession:liveSessionVerifier(env,request)});
+  if(result.job){if(result.job.requiresLiveSession){if(result.created&&typeof ctx?.waitUntil==='function')ctx.waitUntil(processJobs(env,{limit:1,jobId:result.job.id,verifySession:liveSessionVerifier(env,request),inferenceTimeoutMs:20000}).catch(()=>console.error(JSON.stringify({event:'pipeline_suggestion_processing_failed'}))));}else if(result.created)await dispatchJob(env,result.job.id);delete result.job;}
+  return json(result,200,headers);
+ }
+ const pipelineRecord=path.match(/^\/api\/pipeline\/records\/(leads|orders)\/([^/]+)(\/precheck)?$/);
+ if(pipelineRecord){
+  if(request.method!=='GET')return json({error:'Pipeline record reads use GET.'},405,headers);let id;try{id=decodeURIComponent(pipelineRecord[2]);}catch{fail('Choose a valid record reference.');}
+  if(pipelineRecord[3])return json(await previewPrecheck(env,user,pipelineRecord[1],id,{stage:url.searchParams.get('stage')||undefined,action:url.searchParams.get('action')||'set_stage'}),200,headers);
+  return json(await getPipelineRecord(env,user,pipelineRecord[1],id),200,headers);
+ }
  if(path==='/api/collaboration/departments'){
   requireRank(user,4);if(request.method==='GET')return json(await getDepartmentSettings(env,user),200,headers);
   if(request.method!=='POST')return json({error:'Use department settings to save membership.'},405,headers);
@@ -277,7 +301,7 @@ async function handleApi(request,env,ctx,url){
  }
 
  if(path==='/api/logout'&&request.method==='POST'){if(auth.session.authMode==='clerk')return json({error:'Sign out through the Clerk client to end this session.'},409,headers);const result=await logout(env,request);mergeHeaders(headers,result.headers);headers.append('set-cookie',`${CSRF_COOKIE}=; Max-Age=0; Secure; HttpOnly; Path=/; SameSite=Strict`);await event(env,user,'signed_out','','','completed','Signed out of this portal.');return json({ok:true},200,headers);}
- if(path==='/api/meta'&&request.method==='GET')return json({build:BUILD,modules:metaModules(user),knowledge:knowledgeMeta(user),reviews:reviewsMeta(user),userManagement:await userManagementMeta(env,user),chat:await chatMeta(env,user),crm:{canRead:true},collaboration:{canRead:true,canManageDepartments:rank(user)>=4},oversight:await oversightMeta(env,user),workRouting:await workRoutingMeta(env,user),timezone:'Asia/Kolkata',environment:'AUAPW staging',teams:TEAMS.filter(t=>rank(user)>=(typeof t.minRole==='number'?t.minRole:ROLE_RANK[t.minRole]||1)),capabilities:{liveData:true,source:'AUAPW staging',sourceMutations:false,manualLeadCreation:true,manualOrderCreation:true,manualUserCreation:true,personalChat:true,emailDrafting:true,businessDashboard:true,monthlyRecordFilters:true,staffCrm:true,presenceRouting:true,justCallDialer:true,emailWorkspace:true,recordAttribution:true,internalConversations:true,departmentHandoffs:true,teamPresence:true,recordActivityInsights:true,reviewConnections:true,workflowActions:true,aiConfigured:!!env.AI,assistantKnowledge:true,externalActions:false,activityReports:true},identityMode:user.email==='break-glass@local'?'shared admin key':'individual account',measurementStartedAt:(await one(env.OPS,"SELECT value FROM settings WHERE key='measurementStartedAt'"))?.value},200,headers);
+ if(path==='/api/meta'&&request.method==='GET')return json({build:BUILD,modules:metaModules(user),knowledge:knowledgeMeta(user),reviews:reviewsMeta(user),userManagement:await userManagementMeta(env,user),chat:await chatMeta(env,user),crm:{canRead:true},collaboration:{canRead:true,canManageDepartments:rank(user)>=4},oversight:await oversightMeta(env,user),pipeline:pipelineMeta(user),workRouting:await workRoutingMeta(env,user),timezone:'Asia/Kolkata',environment:'AUAPW staging',teams:TEAMS.filter(t=>rank(user)>=(typeof t.minRole==='number'?t.minRole:ROLE_RANK[t.minRole]||1)),capabilities:{liveData:true,source:'AUAPW staging',sourceMutations:false,manualLeadCreation:true,manualOrderCreation:true,manualUserCreation:true,personalChat:true,emailDrafting:true,businessDashboard:true,monthlyRecordFilters:true,staffCrm:true,presenceRouting:true,justCallDialer:true,emailWorkspace:true,recordAttribution:true,internalConversations:true,departmentHandoffs:true,teamPresence:true,recordActivityInsights:true,reviewConnections:true,workflowActions:true,aiConfigured:!!env.AI,assistantKnowledge:true,externalActions:false,activityReports:true},identityMode:user.email==='break-glass@local'?'shared admin key':'individual account',measurementStartedAt:(await one(env.OPS,"SELECT value FROM settings WHERE key='measurementStartedAt'"))?.value},200,headers);
  if(path==='/api/team'&&request.method==='GET')return json({rows:await staffList(env)},200,headers);
  if(path==='/api/overview'&&request.method==='GET'){
   const result=await overview(env,user);const allowed=MODULES.filter(m=>rank(user)>=m.min).map(m=>m.key);const counts=await rows(env.OPS,`SELECT status,count(*) AS n FROM ai_jobs WHERE module IN (${allowed.map(()=>'?').join(',')})${rank(user)<3?' AND owner_id=? AND '+MANUAL_JOB_SCOPE_SQL:''} GROUP BY status`,[...allowed,...(rank(user)<3?[user.id,user.id]:[])]);result.ai={queued:0,running:0,completed:0,failed:0,...Object.fromEntries(counts.map(x=>[x.status,Number(x.n)]))};result.teams=TEAMS;return json(result,200,headers);
@@ -341,6 +365,8 @@ export async function scheduledRun(env){
  if(typeof env.AI_QUEUE?.send==='function')await env.AI_QUEUE.send({kind:'work-routing'},{contentType:'json'});
  await dispatchDepartmentRouting(env);
  await pruneReviewCache(env);
+ // The handoff chain runs independently of the AI policy: start chains for newly paid orders and retry queued steps.
+ try{await startPaidOrderChains(env,{limit:5});await assignQueuedSteps(env,{limit:3});}catch{console.error(JSON.stringify({event:'pipeline_schedule_unavailable'}));}
  await verifyRuntime(env);
  const p=await policy(env);if(!p.enabled)return {paused:true};
  const system={id:'system',name:'Scheduled AI',role:'admin'};
@@ -355,7 +381,7 @@ export async function scheduledRun(env){
   for(const row of eligible){
    const record=await readRecord(env,system,m.key,row.id);if(team.key==='reputation'&&!['resolved','closed'].includes(record.status))continue;
    let owner=system;const assigned=record.workflow_assigned_to||record.assigned_to;if(assigned){const staff=await one(env.READ,"SELECT id,name,role,is_active FROM users WHERE id=?",[assigned]);if(staff?.is_active&&rank(staff)>=Math.max(m.min,team.minRole))owner=staff;}const snapshot=owner===system?record:await readRecord(env,owner,m.key,row.id);snapshot.related_records=await relatedRecords(env,owner,m.key,row.id);
-   const q=await enqueueJob(env,{team:team.key,module:m.key,recordId:row.id,user:owner,record:snapshot,activity:[],automatic:true});if(q.created)await dispatchJob(env,q.job.id);
+   const q=await enqueueJob(env,{team:team.key,module:m.key,recordId:row.id,user:owner,record:snapshot,activity:[],automatic:true});if(q.created)await dispatchJob(env,q.job.id);if(m.key==='leads')await linkScheduledSuggestion(env,m.key,row.id,q.job.id);
   }
   if(eligible.length)await run(env.OPS,'UPDATE scans SET cursor=? WHERE team=?',[JSON.stringify({time:eligible[eligible.length-1].changed_at,id:eligible[eligible.length-1].id}),team.key]);
  }
@@ -379,7 +405,7 @@ const worker = {
     const nonce=token(),headers=new Headers(SECURITY);headers.set('content-type','text/html; charset=utf-8');headers.set('content-security-policy',`default-src 'self'; script-src 'nonce-${nonce}'; style-src 'self' 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);return new Response(UI_HTML.replaceAll('__CSP_NONCE__',nonce),{headers});
    }
    return json({error:'Not found.'},404);
-  }catch(e){const status=Number(e.status)||500;const incident=crypto.randomUUID();console.error(JSON.stringify({event:'request_failed',incident,path:url.pathname.slice(0,150),status}));const safeKnowledge=e.knowledge===true&&['KNOWLEDGE_STORAGE_INVALID','KNOWLEDGE_STORAGE_UNAVAILABLE','KNOWLEDGE_UNAVAILABLE'].includes(e.code);const safeReviews=e.reviews===true&&['REVIEW_STORAGE_INVALID','REVIEW_STORAGE_UNAVAILABLE','REVIEW_STORAGE_ERROR'].includes(e.code);const safeManual=e.manualRecord===true&&['MANUAL_SAVE_UNCERTAIN','MANUAL_STORAGE_UNAVAILABLE','MANUAL_STORAGE_INVALID'].includes(e.code);const safeUser=e.userCreation===true&&['USER_SAVE_UNCERTAIN','USER_STORAGE_UNAVAILABLE','USER_STORAGE_INVALID'].includes(e.code);const safeChat=e.chat===true&&/^CHAT_[A-Z_]+$/.test(String(e.code||''));const safeDashboard=e.dashboard===true&&/^(?:COST_|SOURCE_ORDER_|DASHBOARD_)[A-Z_]+$/.test(String(e.code||''));const safeRouting=e.routing===true&&/^ROUTING_[A-Z_]+$/.test(String(e.code||''));const safeCrm=e.crm===true&&/^CRM_[A-Z_]+$/.test(String(e.code||''));const safeCollaboration=e.collaboration===true&&/^COLLABORATION_[A-Z_]+$/.test(String(e.code||''));const safeOversight=e.oversight===true&&/^OVERSIGHT_[A-Z_]+$/.test(String(e.code||''));return json({error:status<500||safeKnowledge||safeReviews||safeManual||safeUser||safeChat||safeDashboard||safeRouting||safeCrm||safeCollaboration||safeOversight?e.message:'The request could not be completed. Please try again.',...((e.knowledge===true||e.reviews===true||e.manualRecord===true||e.userCreation===true||e.chat===true||e.dashboard===true||e.routing===true||e.crm===true||e.collaboration===true||e.oversight===true)&&typeof e.code==='string'?{code:e.code}:{}),incident},status);}
+  }catch(e){const status=Number(e.status)||500;const incident=crypto.randomUUID();console.error(JSON.stringify({event:'request_failed',incident,path:url.pathname.slice(0,150),status}));const safeKnowledge=e.knowledge===true&&['KNOWLEDGE_STORAGE_INVALID','KNOWLEDGE_STORAGE_UNAVAILABLE','KNOWLEDGE_UNAVAILABLE'].includes(e.code);const safeReviews=e.reviews===true&&['REVIEW_STORAGE_INVALID','REVIEW_STORAGE_UNAVAILABLE','REVIEW_STORAGE_ERROR'].includes(e.code);const safeManual=e.manualRecord===true&&['MANUAL_SAVE_UNCERTAIN','MANUAL_STORAGE_UNAVAILABLE','MANUAL_STORAGE_INVALID'].includes(e.code);const safeUser=e.userCreation===true&&['USER_SAVE_UNCERTAIN','USER_STORAGE_UNAVAILABLE','USER_STORAGE_INVALID'].includes(e.code);const safeChat=e.chat===true&&/^CHAT_[A-Z_]+$/.test(String(e.code||''));const safeDashboard=e.dashboard===true&&/^(?:COST_|SOURCE_ORDER_|DASHBOARD_)[A-Z_]+$/.test(String(e.code||''));const safeRouting=e.routing===true&&/^ROUTING_[A-Z_]+$/.test(String(e.code||''));const safeCrm=e.crm===true&&/^CRM_[A-Z_]+$/.test(String(e.code||''));const safeCollaboration=e.collaboration===true&&/^COLLABORATION_[A-Z_]+$/.test(String(e.code||''));const safeOversight=e.oversight===true&&/^OVERSIGHT_[A-Z_]+$/.test(String(e.code||''));const safePipeline=e.pipeline===true&&/^PIPELINE_[A-Z_]+$/.test(String(e.code||''));return json({error:status<500||safeKnowledge||safeReviews||safeManual||safeUser||safeChat||safeDashboard||safeRouting||safeCrm||safeCollaboration||safeOversight||safePipeline?e.message:'The request could not be completed. Please try again.',...((e.knowledge===true||e.reviews===true||e.manualRecord===true||e.userCreation===true||e.chat===true||e.dashboard===true||e.routing===true||e.crm===true||e.collaboration===true||e.oversight===true||e.pipeline===true)&&typeof e.code==='string'?{code:e.code}:{}),incident},status);}
  },
  async scheduled(controller,env,ctx){await scheduledRun(env);},
  async queue(batch,env,ctx){

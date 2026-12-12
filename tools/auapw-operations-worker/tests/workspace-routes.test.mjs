@@ -24,7 +24,7 @@ function fixture(t,user=SALES){
  const source=new DatabaseSync(':memory:'),ops=new DatabaseSync(':memory:');t.after(()=>{source.close();ops.close();});
  for(const [table,columns] of Object.entries(SOURCE_COLUMNS))source.exec(`CREATE TABLE "${table}" (${columns.map(column=>'"'+column.key+'" '+(column.sqlType||'TEXT')).join(',')})`);
  source.exec('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT)');
- for(const file of ['schema.sql','ai-schema.sql','manual-records-schema.sql','knowledge-schema.sql','reviews-schema.sql','chat-schema.sql','dashboard-schema.sql','routing-schema.sql','crm-schema.sql','collaboration-schema.sql','oversight-schema.sql'])ops.exec(readFileSync(new URL('../'+file,import.meta.url),'utf8'));
+ for(const file of ['schema.sql','ai-schema.sql','manual-records-schema.sql','knowledge-schema.sql','reviews-schema.sql','chat-schema.sql','dashboard-schema.sql','routing-schema.sql','crm-schema.sql','collaboration-schema.sql','oversight-schema.sql','pipeline-schema.sql'])ops.exec(readFileSync(new URL('../'+file,import.meta.url),'utf8'));
  const queries=[],queued=[],state={afterRead:null,onAuth:null,authCalls:0,modelCalls:0},pending=[];
  const created=new Date((Date.parse(reportingPeriods().current.from)+Date.now())/2).toISOString();
  function insert(table,row){const fields=Object.keys(row);source.prepare(`INSERT INTO "${table}" (${fields.map(field=>'"'+field+'"').join(',')}) VALUES(${fields.map(()=>'?').join(',')})`).run(...Object.values(row));}
@@ -206,3 +206,42 @@ test('team oversight and alert routes require staff sessions, protect writes and
  const bad=await sales.call('/api/alerts?since=yesterday');assert.equal(bad.response.status,400);assert.equal(bad.data.code,'OVERSIGHT_INVALID_REQUEST');
  const rules=await sales.call('/api/oversight/rules');assert.equal(rules.response.status,200);assert.equal(rules.data.canManage,false);assert.ok(rules.data.rules.length>=4);
 });
+
+test('record pipeline routes require staff sessions, protect writes and change a stage over HTTP with revision locking',async t=>{
+ for(const blocked of [{user:null},{user:{...SALES,role:'customer'}},{user:SALES,mustEnrolTotp:true}]){
+  const f=fixture(t);f.setSession(blocked);
+  for(const path of ['/api/pipeline/records/leads/own-lead','/api/pipeline/records/orders/own-order/precheck?action=set_stage&stage=support_confirming'])assert.ok([401,403].includes((await f.call(path)).response.status),path);
+  for(const path of ['/api/pipeline/actions','/api/pipeline/tags','/api/pipeline/suggestions'])assert.ok([401,403].includes((await f.call(path,{method:'POST',body:{}})).response.status),path);
+  assert.equal(f.queries.length,0);
+ }
+ const f=fixture(t);
+ for(const path of ['/api/pipeline/actions','/api/pipeline/tags','/api/pipeline/suggestions']){
+  assert.equal((await f.call(path,{method:'POST',body:{},origin:'https://foreign.example'})).response.status,403);
+  assert.equal((await f.call(path,{method:'POST',body:{},csrf:false})).response.status,403);
+  assert.equal((await f.call(path,{method:'POST',body:{},contentType:'text/plain'})).response.status,415);
+ }
+ assert.equal(f.queries.length,0);
+ for(const path of ['/api/pipeline/records/leads/own-lead','/api/pipeline/records/leads/own-lead/precheck'])assert.equal((await f.call(path,{method:'POST',body:{}})).response.status,405,path);
+ assert.equal((await f.call('/api/pipeline/records/tickets/x')).response.status,404);
+ const meta=await f.call('/api/meta');assert.equal(meta.data.pipeline.notice,'AI suggestion — review before using');assert.deepEqual(meta.data.pipeline.modules,['leads','orders']);
+ const view=await f.call('/api/pipeline/records/leads/own-lead');
+ assert.equal(view.response.status,200);assert.equal(view.data.stage.key,'new');assert.equal(view.data.stage.revision,0);
+ const preview=await f.call('/api/pipeline/records/leads/own-lead/precheck?action=set_stage&stage=follow_up');
+ assert.equal(preview.response.status,200);assert.equal(preview.data.allowed,true);
+ const body={action:'set_stage',requestId:crypto.randomUUID(),module:'leads',recordId:'own-lead',expectedRevision:0,stage:'follow_up',acknowledgeWarnings:true};
+ const saved=await f.call('/api/pipeline/actions',{method:'POST',body});
+ assert.equal(saved.response.status,200);assert.equal(saved.data.view.stage.key,'follow_up');assert.equal(saved.data.view.stage.revision,1);
+ const stale=await f.call('/api/pipeline/actions',{method:'POST',body:{...body,requestId:crypto.randomUUID(),stage:'lost'}});
+ assert.equal(stale.response.status,409);assert.equal(stale.data.code,'PIPELINE_CONFLICT');
+ const foreign=await f.call('/api/pipeline/actions',{method:'POST',body:{...body,requestId:crypto.randomUUID(),recordId:'other-lead'}});
+ assert.equal(foreign.response.status,403);assert.equal(foreign.data.code,'PIPELINE_FORBIDDEN');
+ const actor=await f.call('/api/pipeline/tags',{method:'POST',body:{requestId:crypto.randomUUID(),module:'leads',recordId:'own-lead',expectedRevision:0,tags:[],actorId:OTHER.id}});
+ assert.equal(actor.response.status,400);
+ const tags=await f.call('/api/pipeline/tags',{method:'POST',body:{requestId:crypto.randomUUID(),module:'leads',recordId:'own-lead',expectedRevision:0,tags:['called_customer']}});
+ assert.equal(tags.response.status,200);assert.deepEqual(tags.data.tags.selected,['called_customer']);
+ const suggestion=await f.call('/api/pipeline/suggestions',{method:'POST',body:{requestId:crypto.randomUUID(),module:'leads',recordId:'own-lead'}});
+ assert.equal(suggestion.response.status,200);assert.equal(suggestion.data.suggestion.notice,'AI suggestion — review before using');assert.equal(suggestion.data.job,undefined);
+ assert.equal(f.source.prepare("SELECT status FROM parts_requests WHERE id='own-lead'").get().status,'new');
+ assert.ok(f.queries.filter(q=>q.readOnly).every(q=>/^SELECT\b/.test(q.query)));
+});
+
