@@ -64,6 +64,7 @@ __OVERSIGHT_UI_STYLES__
 __PIPELINE_UI_STYLES__
 __RECORD_PORTAL_UI_STYLES__
 __VOICE_UI_STYLES__
+__LOGISTICS_UI_STYLES__
 __THEME_UI_STYLES__
 </style>
 </head>
@@ -309,6 +310,7 @@ __OVERSIGHT_UI_CODE__
 __PIPELINE_UI_CODE__
 __RECORD_PORTAL_UI_CODE__
 __VOICE_UI_CODE__
+__LOGISTICS_UI_CODE__
 __THEME_UI_CODE__
 applyMotionPreference();if(typeof matchMedia==='function')matchMedia('(prefers-reduced-motion: reduce)').addEventListener?.('change',applyMotionPreference);
 $('#mobile-menu').innerHTML=icon('menu');$('#logout').innerHTML=icon('logout');$('#mobile-menu').onclick=()=>$('#app-shell').classList.toggle('menu-open');$('#mobile-shade').onclick=()=>$('#app-shell').classList.remove('menu-open');$('#logout').onclick=async()=>{try{await api('/api/logout',{method:'POST',body:{}});S.user=null;S.csrf='';showAuth();$('#login-password').value='';toast('You have signed out.')}catch(e){toast('Sign-out could not be completed. '+e.message,true)}};
