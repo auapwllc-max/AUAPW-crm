@@ -262,7 +262,7 @@ function motorBuddyMarkup(figure){
  return `<div class="mb-walker"><button type="button" class="mb-figure" aria-label="${name}: hear it again">`+
   `<span class="mb-part mb-leg mb-leg-l">${img}</span><span class="mb-part mb-leg mb-leg-r">${img}</span>`+
   `<span class="mb-part mb-torso">${img}</span><span class="mb-part mb-head">${img}<i class="mb-mouth"></i></span></button>`+
-  `<div class="mb-bubble" role="status" aria-live="polite"><strong class="mb-name">${name}</strong><p class="mb-text"></p><span class="mb-actions"><button type="button" class="mb-ask" data-route="assistant/chat">Ask ${name}</button><button type="button" class="mb-talk" aria-label="Talk to ${name}">🎙 Talk</button><button type="button" class="mb-rename">Rename</button><button type="button" class="mb-close" aria-label="Send ${name} on a break for this session">Not now</button></span></div></div>`;
+  `<div class="mb-bubble" role="status" aria-live="polite"><span class="mb-face" aria-hidden="true">${img}<i class="mb-face-mouth"></i></span><strong class="mb-name">${name}</strong><p class="mb-text"></p><span class="mb-actions"><button type="button" class="mb-ask" data-route="assistant/chat">Ask ${name}</button><button type="button" class="mb-talk" aria-label="Talk to ${name}">🎙 Talk</button><button type="button" class="mb-rename">Rename</button><button type="button" class="mb-close" aria-label="Send ${name} on a break for this session">Not now</button></span></div></div>`;
 }
 function motorEsc(value){return String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 /** After a rename: refresh the name on the walking mechanic and the chat launcher. */

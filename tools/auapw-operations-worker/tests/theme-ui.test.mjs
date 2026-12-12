@@ -194,3 +194,18 @@ test('Popat welcome: says hi as your assistant and reads the person\'s own work 
   assert.match(css, /\.motor-buddy\.is-welcome\{[^}]*z-index:110[^}]*pointer-events:auto/);
   assert.match(css, /\.is-welcome \.mb-figure\{height:min\(62vh,460px\)\}/);
 });
+
+test('Popat talks from his mouth: a face close-up in his bubble, and both mouths sit on his lips', () => {
+  const context = load();
+  for (const figure of ['stand', 'wrench', 'spanner']) {
+    const markup = context.motorBuddyMarkup(figure);
+    assert.match(markup, /<span class="mb-face" aria-hidden="true"><img src="data:image\/webp;base64,[^"]+" alt="" draggable="false"><i class="mb-face-mouth"><\/i><\/span><strong class="mb-name">/, figure);
+    assert.match(markup, /class="mb-part mb-head"><img[^>]+><i class="mb-mouth"><\/i>/, figure);
+    // Lips are about 11-12% down each picture (the beard and chin are lower).
+    const top = Number(css.match(new RegExp(`\\.is-${figure} \\.mb-mouth\\{[^}]*top:([\\d.]+)%`))[1]);
+    assert.ok(top >= 10.5 && top <= 12.5, `${figure} mouth at ${top}%`);
+    assert.match(css, new RegExp(`\\.is-${figure} \\.mb-face img\\{left:-[\\d.]+px;top:-[\\d.]+px\\}`));
+  }
+  assert.match(css, /\.is-talking \.mb-face-mouth\{opacity:\.95;animation:mb-face-talk/);
+  assert.match(css, /\.is-talking\.is-word \.mb-face-mouth\{animation:none;transform:scaleY/);
+});
