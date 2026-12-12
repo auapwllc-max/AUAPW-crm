@@ -42,14 +42,18 @@ export async function consumeRateLimit({ bucket, key, max, windowSeconds }: Rate
   return Number(result.rows[0]?.hits) <= max
 }
 
-/** Client address set by the hosting edge (Vercel or Netlify). Falls back to a
- * shared key so a missing header is still limited rather than unlimited. */
-export function clientIpFromHeaders(headers: Pick<Headers, 'get'>) {
-  const candidates = [
-    headers.get('x-nf-client-connection-ip'),
-    headers.get('x-real-ip'),
-    headers.get('x-forwarded-for')?.split(',')[0],
-  ]
+/** Client address set by the hosting edge. Only headers that the active host
+ * overwrites are trusted: a header the host passes through untouched (such as
+ * Netlify's header on Vercel) could be spoofed to get a fresh bucket on every
+ * request. Falls back to a shared key so a missing header is still limited. */
+export function clientIpFromHeaders(headers: Pick<Headers, 'get'>, env: Record<string, string | undefined> = process.env) {
+  const candidates = env.NETLIFY
+    ? [headers.get('x-nf-client-connection-ip')]
+    : [
+        headers.get('x-vercel-forwarded-for')?.split(',')[0],
+        headers.get('x-real-ip'),
+        headers.get('x-forwarded-for')?.split(',')[0],
+      ]
   for (const value of candidates) {
     const ip = value?.trim()
     if (ip && ip.length <= 64 && /^[0-9a-fA-F:.]+$/.test(ip)) return ip

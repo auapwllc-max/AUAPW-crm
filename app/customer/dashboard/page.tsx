@@ -7,7 +7,7 @@ import { authClient } from '@/lib/auth-client'
 import { OrderStatusTracker } from '@/components/customer/order-status-tracker'
 import { ShipmentTimeline } from '@/components/customer/shipment-timeline'
 import { MyVehicleCard } from '@/components/customer/my-vehicle'
-import type { CustomerVehicle } from '@/lib/customer-vehicle'
+import { REMEMBERED_VEHICLE_KEY, type CustomerVehicle } from '@/lib/customer-vehicle'
 import type { Shipment } from '@/lib/fulfillment-policy'
 import { prettyOrderStatus, type StatusHistoryEntry } from '@/lib/order-status'
 import {
@@ -116,6 +116,8 @@ export default function CustomerDashboard() {
   }, [loadDashboard])
 
   const handleLogout = async () => {
+    // Forget the remembered car so the next person on a shared device does not see it.
+    try { window.localStorage.removeItem(REMEMBERED_VEHICLE_KEY) } catch { /* storage unavailable */ }
     await authClient.signOut()
     router.replace('/sign-in')
     router.refresh()

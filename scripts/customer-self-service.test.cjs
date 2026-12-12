@@ -160,6 +160,13 @@ test('rate limiter stores only keyed hashes and blocks after the limit within on
   await assert.rejects(() => limiter.consumeRateLimit({ ...rule, bucket: 'bad bucket; drop' }))
   assert.equal(limiter.clientIpFromHeaders(new Headers({ 'x-forwarded-for': '203.0.113.9, 10.0.0.1' })), '203.0.113.9')
   assert.equal(limiter.clientIpFromHeaders(new Headers({ 'x-forwarded-for': '<script>' })), 'unknown')
+  // A Netlify-only header is ignored off Netlify, so it cannot be spoofed to dodge the per-IP limit.
+  assert.equal(limiter.clientIpFromHeaders(new Headers({ 'x-nf-client-connection-ip': '198.51.100.1', 'x-real-ip': '203.0.113.4' }), {}), '203.0.113.4')
+  assert.equal(limiter.clientIpFromHeaders(new Headers({ 'x-nf-client-connection-ip': '198.51.100.1' }), {}), 'unknown')
+  assert.equal(limiter.clientIpFromHeaders(new Headers({ 'x-vercel-forwarded-for': '203.0.113.5', 'x-forwarded-for': '198.51.100.9' }), {}), '203.0.113.5')
+  // On Netlify only Netlify's own header counts.
+  assert.equal(limiter.clientIpFromHeaders(new Headers({ 'x-nf-client-connection-ip': '203.0.113.6', 'x-forwarded-for': '198.51.100.9' }), { NETLIFY: 'true' }), '203.0.113.6')
+  assert.equal(limiter.clientIpFromHeaders(new Headers({ 'x-forwarded-for': '198.51.100.9' }), { NETLIFY: 'true' }), 'unknown')
 }))
 
 test('Better Auth reset is configured for 1 hour, revokes sessions and keeps the invite gate', async () => {
