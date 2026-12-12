@@ -2,14 +2,16 @@
    laid out like the website's product page. Edit mode makes every field and every tab editable. Saves are
    kept in the operations database as pending website changes: website sync stays off until the owner
    approves it, and nothing on this page can switch it on. */
-const INV={epoch:0,product:null,mode:'view',tab:'overview',draft:null,errors:{},message:'',saving:false,preview:false,historyField:'',gallery:0,requestId:'',refreshing:false,repaintTimer:0};
+const INV={epoch:0,product:null,mode:'view',tab:'overview',draft:null,base:null,baseRevision:null,conflicts:[],errors:{},message:'',saving:false,preview:false,historyField:'',gallery:0,requestId:'',refreshing:false,repaintTimer:0,pointerDown:false,refreshPending:false};
 const INV_STOCK=[['all','All stock'],['in_stock','In stock'],['low','Low stock (1–2)'],['out_of_stock','Out of stock']];
 const INV_SORTS=[['year_desc','Newest year first'],['year_asc','Oldest year first'],['price_asc','Price: low to high'],['price_desc','Price: high to low'],['name','Name']];
 const INV_LABELS={in_stock:'In stock',out_of_stock:'Out of stock',backorder:'Backorder',buy_now:'Buy now',quote:'Quote only',draft:'Draft',published:'Published',archived:'Archived',used:'Used',new:'New',refurbished:'Refurbished',remanufactured:'Remanufactured',USD:'USD'};
 const INV_SYNC_OFF='Website sync is off until the owner approves it.';
 function inventoryAllowed(){return !!S.user&&S.meta.inventory?.canRead===true;}
 function inventoryCanEdit(){return inventoryAllowed()&&S.meta.inventory?.canEdit===true&&INV.product?.canEdit!==false;}
-function pauseInventoryView(){INV.epoch++;INV.saving=false;clearTimeout(INV.repaintTimer);}
+function pauseInventoryView(){INV.epoch++;INV.saving=false;INV.refreshPending=false;clearTimeout(INV.repaintTimer);}
+/** Product paints and saves only touch the page while the product route is still the one shown. */
+function invOnProductRoute(){return typeof S==='object'&&typeof S.route==='string'&&S.route.startsWith('inventory/product');}
 function invMoney(cents){if(cents===null||cents===undefined||cents==='')return '—';const n=Number(cents);if(!Number.isFinite(n))return '—';return '$'+(n/100).toLocaleString('en-US',{minimumFractionDigits:n%100?2:0,maximumFractionDigits:2});}
 function invYears(from,to){if(!from&&!to)return 'Years not set';if(!to||from===to)return String(from||to);if(!from)return String(to);return `${from}–${to}`;}
 function invInitials(name){const words=String(name||'?').split(/[\s-]+/).filter(Boolean);return (words.length>1?words[0][0]+words[1][0]:String(name||'?').slice(0,3)).toUpperCase();}
@@ -98,13 +100,27 @@ function invSame(a,b){return JSON.stringify(a??null)===JSON.stringify(b??null);}
 function invChangedKeys(){if(!INV.draft)return [];return (INV.product.fields||[]).map(field=>field.key).filter(key=>!invSame(INV.draft[key],INV.product.values[key]));}
 async function invRenderProduct(params,current){
  const id=params.get('id')||'';if(!id){$('#page').innerHTML=pageHeader('Choose a part','Open a part from the catalog.')+invSections('makes');return;}
- if(INV.product?.id!==id){INV.mode='view';INV.draft=null;INV.errors={};INV.message='';INV.tab='overview';INV.preview=false;INV.historyField='';INV.gallery=0;}
+ if(INV.product?.id!==id){INV.mode='view';INV.draft=null;INV.base=null;INV.baseRevision=null;INV.conflicts=[];INV.errors={};INV.message='';INV.tab='overview';INV.preview=false;INV.historyField='';INV.gallery=0;}
  const view=await api('/api/inventory/products/'+encodeURIComponent(id));if(!current())return;
- INV.product=view;if(!view.canEdit&&INV.mode==='edit'){INV.mode='view';INV.draft=null;}
+ if(INV.mode==='edit'&&INV.draft&&INV.base&&view.revision!==INV.baseRevision)invRebaseDraft(view);
+ INV.product=view;if(!view.canEdit&&INV.mode==='edit'){INV.mode='view';INV.draft=null;INV.base=null;INV.conflicts=[];}
  invPaint();
 }
+/* A colleague saved while this draft was open. The new draft is the latest saved values plus only the fields this
+   user changed from the values they started with, so a save never sends a colleague's field back. A field both
+   people changed keeps this user's value and is flagged as a conflict to review before saving. */
+function invRebaseDraft(view){
+ const keys=(view.fields||INV.product?.fields||[]).map(field=>field.key);
+ const mine=keys.filter(key=>!invSame(INV.draft[key],INV.base[key]));
+ const theirs=new Set(keys.filter(key=>!invSame(view.values[key],INV.base[key])));
+ const draft=invClone(view.values);for(const key of mine)draft[key]=invClone(INV.draft[key]);
+ const conflicts=mine.filter(key=>theirs.has(key)&&!invSame(view.values[key],INV.draft[key]));
+ INV.draft=draft;INV.base=invClone(view.values);INV.baseRevision=view.revision;INV.conflicts=conflicts;INV.errors={};
+ const label=key=>(view.fields||[]).find(field=>field.key===key)?.label||key;
+ INV.message=theirs.size?(conflicts.length?`Someone else saved this product while you were editing. Their changes are loaded. You both changed ${conflicts.map(label).join(', ')}: your value is kept. Check it before saving.`:'Someone else saved this product while you were editing. Their changes are loaded and your unsaved edits are kept.'):'';
+}
 function invPaint(){
- const p=INV.product;if(!p)return;const values=invValues(),site=p.website||{};
+ const p=INV.product;if(!p||!invOnProductRoute())return;const values=invValues(),site=p.website||{};
  const makeSlug=String(p.values.make||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'')||'unassigned',modelSlug=String(p.values.model||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'')||'other';
  const crumbs=invCrumbs([['Inventory',invRoute('makes')],[p.values.make||'Unassigned',invRoute('make',{make:makeSlug})],[p.values.model||'Other',invRoute('model',{make:makeSlug,model:modelSlug})],[p.values.name||p.id,'']]);
  const editing=INV.mode==='edit',dirty=editing&&invChangedKeys().length;
@@ -128,15 +144,19 @@ function invPriceBlock(values){
  return `<div class="inv-priceblock"><div>${price}<span class="inv-sub"> ${esc(invLabel(values.sales_mode))}</span></div>${tiers.length?`<div class="inv-tiers">${tiers.map(([label,hint,cents])=>`<span class="inv-tier"><strong>${esc(label)}</strong><span>${esc(invMoney(cents))}</span><small>${esc(hint)}</small></span>`).join('')}</div>`:''}</div>`;
 }
 function invProductHTML(values,p,editing){
+ const edited=new Set(p.edited||[]),hero=invHeroHTML(values,p);
+ const tabs=`<div class="inv-tabs" role="tablist" aria-label="Product sections">${(p.tabs||[]).map(([key,label])=>{const count=key==='history'?(p.history||[]).length:(p.fields||[]).filter(f=>f.tab===key&&edited.has(f.key)).length;return `<button type="button" role="tab" id="inv-tab-${key}" aria-controls="inv-panel" aria-selected="${INV.tab===key?'true':'false'}" class="inv-tab${INV.tab===key?' is-active':''}" data-inv-action="tab" data-tab="${key}">${esc(label)}${count?`<span class="inv-count">${esc(count)}</span>`:''}</button>`;}).join('')}</div>`;
+ return hero+`<section class="card inv-panel">${tabs}<div class="inv-panel-body" id="inv-panel" role="tabpanel" aria-labelledby="inv-tab-${esc(INV.tab)}">${invTabHTML(values,p,editing)}</div></section>`;
+}
+/** The product summary at the top of the page. It holds no form controls, so it can be refreshed in place while editing. */
+function invHeroHTML(values,p){
  const stock=invStock(values.stock_qty,values.availability),edited=new Set(p.edited||[]);
- const hero=`<section class="inv-hero card">${invGallery(values,values.name)}<div class="inv-hero-info"><div class="inv-chips"><span class="badge blue">${esc(values.part_type||'Part')}</span><span class="badge ${values.status==='published'?'good':'warn'}">${esc(invLabel(values.status))}</span><span class="badge ${stock.cls}">${esc(stock.label)}</span>${edited.size?`<span class="badge">${esc(edited.size)} field${edited.size===1?'':'s'} edited in portal</span>`:''}</div>
+ return `<section class="inv-hero card">${invGallery(values,values.name)}<div class="inv-hero-info"><div class="inv-chips"><span class="badge blue">${esc(values.part_type||'Part')}</span><span class="badge ${values.status==='published'?'good':'warn'}">${esc(invLabel(values.status))}</span><span class="badge ${stock.cls}">${esc(stock.label)}</span>${edited.size?`<span class="badge">${esc(edited.size)} field${edited.size===1?'':'s'} edited in portal</span>`:''}</div>
   <h2 class="inv-title">${esc(values.name)}</h2><p class="inv-sub">SKU: ${esc(values.sku||p.id)} · Condition: ${esc(invLabel(values.condition))}${typeof values.stock_qty==='number'?' · Listed quantity: '+esc(values.stock_qty):''}</p>
   ${invPriceBlock(values)}
   <div class="inv-keyspecs">${[['Condition',invLabel(values.condition)],['Warranty',values.warranty||p.defaults?.warranty],['Shipping',values.shipping_label||p.defaults?.shipping_label],['Fits',invFits(values)]].map(([k,v])=>`<div><span>${esc(k)}</span><strong>${esc(v||'—')}</strong></div>`).join('')}</div>
   ${values.short_description?`<p class="inv-short">${esc(values.short_description)}</p>`:''}
   <p class="inv-sub">${p.lastEditedAt?`Last edited in portal by ${esc(p.lastEditedBy||'staff')} · ${esc(datetime(p.lastEditedAt))}`:'Not edited in the portal yet. Values come from the staging catalog.'}</p></div></section>`;
- const tabs=`<div class="inv-tabs" role="tablist" aria-label="Product sections">${(p.tabs||[]).map(([key,label])=>{const count=key==='history'?(p.history||[]).length:(p.fields||[]).filter(f=>f.tab===key&&edited.has(f.key)).length;return `<button type="button" role="tab" id="inv-tab-${key}" aria-controls="inv-panel" aria-selected="${INV.tab===key?'true':'false'}" class="inv-tab${INV.tab===key?' is-active':''}" data-inv-action="tab" data-tab="${key}">${esc(label)}${count?`<span class="inv-count">${esc(count)}</span>`:''}</button>`;}).join('')}</div>`;
- return hero+`<section class="card inv-panel">${tabs}<div class="inv-panel-body" id="inv-panel" role="tabpanel" aria-labelledby="inv-tab-${esc(INV.tab)}">${invTabHTML(values,p,editing)}</div></section>`;
 }
 function invOptionsFor(field,p){
  if(field.type==='select')return field.options.map(value=>[value,invLabel(value)]);
@@ -166,10 +186,14 @@ function invInput(field,value,p){
  return '';
 }
 function invHistoryCount(key){return (INV.product.history||[]).filter(row=>row.field===key).length;}
+function invRowMeta(field,values,p,editing){
+ const edited=(p.edited||[]).includes(field.key),changed=editing&&!invSame(values[field.key],p.values[field.key]),count=invHistoryCount(field.key);
+ const conflict=editing&&INV.conflicts.includes(field.key);
+ return `${edited?'<span class="badge blue" title="Differs from the staging catalog">Edited</span>':''}${changed?'<span class="badge warn">Unsaved</span>':''}${conflict?'<span class="badge bad" title="Someone else also changed this field">Also changed by someone else</span>':''}${count?`<button type="button" class="inv-hist" data-inv-action="field-history" data-field="${field.key}">History (${count})</button>`:''}`;
+}
 function invFieldRow(field,values,p,editing){
- const edited=(p.edited||[]).includes(field.key),changed=editing&&!invSame(values[field.key],p.values[field.key]),count=invHistoryCount(field.key),err=INV.errors[field.key];
- const meta=`${edited?'<span class="badge blue" title="Differs from the staging catalog">Edited</span>':''}${changed?'<span class="badge warn">Unsaved</span>':''}${count?`<button type="button" class="inv-hist" data-inv-action="field-history" data-field="${field.key}">History (${count})</button>`:''}`;
- return `<div class="inv-row${field.type==='textarea'?' is-wide':''}${err?' has-error':''}"><div class="inv-row-head">${editing?`<label for="inv-f-${field.key}">${esc(field.label)}</label>`:`<span>${esc(field.label)}</span>`}<span class="inv-row-meta">${meta}</span></div>${editing?invInput(field,values[field.key],p):`<div class="inv-value">${invDisplay(field,values[field.key],p)}</div>`}${err?`<p class="inv-err" id="inv-f-${field.key}-err">${esc(err)}</p>`:''}</div>`;
+ const err=INV.errors[field.key],meta=invRowMeta(field,values,p,editing);
+ return `<div class="inv-row${field.type==='textarea'?' is-wide':''}${err?' has-error':''}" data-inv-row="${esc(field.key)}"><div class="inv-row-head">${editing?`<label for="inv-f-${field.key}">${esc(field.label)}</label>`:`<span>${esc(field.label)}</span>`}<span class="inv-row-meta">${meta}</span></div>${editing?invInput(field,values[field.key],p):`<div class="inv-value">${invDisplay(field,values[field.key],p)}</div>`}${err?`<p class="inv-err" id="inv-f-${field.key}-err">${esc(err)}</p>`:''}</div>`;
 }
 function invTabHTML(values,p,editing){
  const tab=INV.tab;
@@ -189,13 +213,13 @@ function invSpecsHTML(values,p,editing){
  const head=`<div class="inv-row-head inv-block-head"><span>Specifications</span><span class="inv-row-meta">${(p.edited||[]).includes('specs')?'<span class="badge blue">Edited</span>':''}${count?`<button type="button" class="inv-hist" data-inv-action="field-history" data-field="specs">History (${count})</button>`:''}</span></div>`;
  if(!field)return '';
  if(!editing)return head+(rows.length?`<table class="inv-spec-table"><tbody>${rows.map(row=>`<tr><th scope="row">${esc(row.name)}</th><td>${esc(row.value)}</td></tr>`).join('')}</tbody></table>`:'<p class="inv-empty">No specifications yet.</p>');
- return head+`<div class="inv-spec-edit">${rows.map((row,i)=>`<div class="inv-spec-row"><input type="text" maxlength="80" aria-label="Specification ${i+1} name" placeholder="Name (e.g. Engine size)" data-inv-spec="${i}" data-part="name" value="${esc(row.name)}"><input type="text" maxlength="300" aria-label="Specification ${i+1} value" placeholder="Value (e.g. 2.2L)" data-inv-spec="${i}" data-part="value" value="${esc(row.value)}"><button type="button" class="btn small" data-inv-action="spec-remove" data-index="${i}" aria-label="Remove specification ${i+1}">${icon('close')}</button></div>`).join('')}<button type="button" class="btn small" data-inv-action="spec-add"${rows.length>=40?' disabled':''}>${icon('plus')}Add specification</button>${err?`<p class="inv-err">${esc(err)}</p>`:''}</div>`;
+ return head+`<div class="inv-spec-edit">${rows.map((row,i)=>`<div class="inv-spec-row"><input type="text" id="inv-spec-${i}-name" maxlength="80" aria-label="Specification ${i+1} name" placeholder="Name (e.g. Engine size)" data-inv-spec="${i}" data-part="name" value="${esc(row.name)}"><input type="text" id="inv-spec-${i}-value" maxlength="300" aria-label="Specification ${i+1} value" placeholder="Value (e.g. 2.2L)" data-inv-spec="${i}" data-part="value" value="${esc(row.value)}"><button type="button" class="btn small" data-inv-action="spec-remove" data-index="${i}" aria-label="Remove specification ${i+1}">${icon('close')}</button></div>`).join('')}<button type="button" class="btn small" data-inv-action="spec-add"${rows.length>=40?' disabled':''}>${icon('plus')}Add specification</button>${err?`<p class="inv-err">${esc(err)}</p>`:''}</div>`;
 }
 function invImagesHTML(values,p,editing){
  const list=values.images||[],err=INV.errors.images,count=invHistoryCount('images');
  const head=`<div class="inv-row-head inv-block-head"><span>Image gallery (first image is the main image)</span><span class="inv-row-meta">${(p.edited||[]).includes('images')?'<span class="badge blue">Edited</span>':''}${count?`<button type="button" class="inv-hist" data-inv-action="field-history" data-field="images">History (${count})</button>`:''}</span></div>`;
  if(!editing)return head+(list.length?`<div class="inv-image-grid">${list.map((url,i)=>`<figure>${invImage(url,`Image ${i+1}`,'inv-image-tile')}<figcaption>${i===0?'Main · ':''}${esc(url)}</figcaption></figure>`).join('')}</div>`:'<p class="inv-empty">No images yet.</p>');
- return head+`<div class="inv-image-edit">${list.map((url,i)=>`<div class="inv-image-row">${invImage(url,'','inv-image-mini')}<input type="url" maxlength="2048" inputmode="url" aria-label="Image ${i+1} URL" placeholder="https://…" data-inv-image="${i}" value="${esc(url)}"><span class="inv-image-tools"><button type="button" class="btn small" data-inv-action="image-up" data-index="${i}"${i===0?' disabled':''} aria-label="Move image ${i+1} up">↑</button><button type="button" class="btn small" data-inv-action="image-down" data-index="${i}"${i===list.length-1?' disabled':''} aria-label="Move image ${i+1} down">↓</button><button type="button" class="btn small" data-inv-action="image-remove" data-index="${i}" aria-label="Remove image ${i+1}">${icon('close')}</button></span></div>`).join('')}<button type="button" class="btn small" data-inv-action="image-add"${list.length>=8?' disabled':''}>${icon('plus')}Add image URL</button><p class="inv-sub">Use public https image URLs from the catalog or a site image path such as /images/engines/example.jpg. Up to 8 images.</p>${err?`<p class="inv-err">${esc(err)}</p>`:''}</div>`;
+ return head+`<div class="inv-image-edit">${list.map((url,i)=>`<div class="inv-image-row">${invImage(url,'','inv-image-mini')}<input type="url" id="inv-image-${i}" maxlength="2048" inputmode="url" aria-label="Image ${i+1} URL" placeholder="https://…" data-inv-image="${i}" value="${esc(url)}"><span class="inv-image-tools"><button type="button" class="btn small" data-inv-action="image-up" data-index="${i}"${i===0?' disabled':''} aria-label="Move image ${i+1} up">↑</button><button type="button" class="btn small" data-inv-action="image-down" data-index="${i}"${i===list.length-1?' disabled':''} aria-label="Move image ${i+1} down">↓</button><button type="button" class="btn small" data-inv-action="image-remove" data-index="${i}" aria-label="Remove image ${i+1}">${icon('close')}</button></span></div>`).join('')}<button type="button" class="btn small" data-inv-action="image-add"${list.length>=8?' disabled':''}>${icon('plus')}Add image URL</button><p class="inv-sub">Use public https image URLs from the catalog or a site image path such as /images/engines/example.jpg. Up to 8 images.</p>${err?`<p class="inv-err">${esc(err)}</p>`:''}</div>`;
 }
 function invHistoryValue(row){const field=invField(row.field)||{type:'text'};const fmt=v=>v===null||v===undefined||v===''?'empty':field.type==='money'?invMoney(v):field.type==='boolean'?(v?'yes':'no'):field.type==='images'?`${v.length} image${v.length===1?'':'s'}`:field.type==='specs'?`${v.length} specification row${v.length===1?'':'s'}`:field.type==='select'?invLabel(v):String(v);return {old:fmt(row.old),new:fmt(row.new)};}
 function invHistoryHTML(p){
@@ -266,18 +290,32 @@ function invCapture(el){
  const bar=$('.inv-savebar span');const dirty=invChangedKeys().length;if(bar)bar.textContent=dirty?`${dirty} unsaved change${dirty===1?'':'s'}`:'No changes yet';
  const count=$('[data-inv-dirty]');if(count)count.textContent=dirty?` (${dirty})`:'';
 }
-/* After a committed change (blur/select), repaint so the product preview and Unsaved badges follow the draft,
-   then return focus to whichever control the user moved to. */
-function invRepaintSoon(){
- clearTimeout(INV.repaintTimer);const epoch=INV.epoch;
- INV.repaintTimer=setTimeout(()=>{
-  if(epoch!==INV.epoch||INV.mode!=='edit'||INV.saving||!INV.product)return;
-  const active=document.activeElement,id=active?.id||'',start=active?.selectionStart,end=active?.selectionEnd,y=window.scrollY;
-  invPaint();window.scrollTo(0,y);
-  const next=id?document.getElementById(id):null;
-  if(next){next.focus({preventScroll:true});try{if(typeof start==='number')next.setSelectionRange(start,end);}catch{}}
- },0);
+/* After a committed change (blur/select) the summary, title, Unsaved badges and image previews follow the draft
+   in place. The form is never rebuilt, so focus, the caret and a button being pressed (Save, a tab) are kept.
+   While a pointer is down the update waits until it is released, after its click has run. */
+/** Full repaint that returns focus, the caret and the scroll position to where the user was. */
+function invRepaintKeepingFocus(){
+ const active=document.activeElement,id=active?.id||'',start=active?.selectionStart,end=active?.selectionEnd,y=window.scrollY;
+ invPaint();window.scrollTo(0,y);
+ const next=id?document.getElementById(id):null;
+ if(next){next.focus({preventScroll:true});try{if(typeof start==='number')next.setSelectionRange(start,end);}catch{}}
 }
+function invRefreshInPlace(){
+ const p=INV.product;if(INV.mode!=='edit'||!INV.draft||!p||!invOnProductRoute())return;
+ const values=INV.draft,hero=typeof document.querySelector==='function'?document.querySelector('#page .inv-hero'):null;
+ // No product hero on screen (for example the website preview is open): fall back to one full repaint.
+ if(!hero){invRepaintKeepingFocus();return;}
+ hero.outerHTML=invHeroHTML(values,p);
+ const title=document.querySelector('#page .inv-product-header h1');if(title)title.textContent=values.name||p.id;
+ document.querySelectorAll('#page [data-inv-row]').forEach(row=>{const field=invField(row.dataset.invRow),meta=row.querySelector('.inv-row-meta');if(field&&meta)meta.innerHTML=invRowMeta(field,values,p,true);});
+ document.querySelectorAll('#page [data-inv-image]').forEach(input=>{const preview=input.closest('.inv-image-row')?.querySelector('.inv-img');const url=values.images?.[Number(input.dataset.invImage)];if(preview)preview.outerHTML=invImage(url,'','inv-image-mini');});
+}
+function invRepaintSoon(){
+ if(INV.pointerDown){INV.refreshPending=true;return;}
+ clearTimeout(INV.repaintTimer);const epoch=INV.epoch;
+ INV.repaintTimer=setTimeout(()=>{if(epoch===INV.epoch&&!INV.saving)invRefreshInPlace();},0);
+}
+function invPointerReleased(){INV.pointerDown=false;if(INV.refreshPending){INV.refreshPending=false;invRepaintSoon();}}
 async function invSave(){
  const p=INV.product;if(!p||INV.saving||!INV.draft)return;
  const changed=invChangedKeys();if(!changed.length){toast('There are no changes to save.');return;}
@@ -285,17 +323,23 @@ async function invSave(){
  const errors=invValidate(draft,changed);
  if(Object.keys(errors).length){INV.errors=errors;INV.message='Fix the highlighted fields before saving.';const firstKey=Object.keys(errors)[0],f=invField(firstKey);if(f&&f.tab!==INV.tab)INV.tab=f.tab;invPaint();return;}
  const changes=Object.fromEntries(invChangedKeys().map(key=>[key,draft[key]]));
- INV.saving=true;INV.errors={};INV.message='';invPaint();const epoch=INV.epoch;
+ INV.saving=true;INV.errors={};INV.message='';INV.conflicts=[];invPaint();const epoch=INV.epoch;
+ const shown=()=>epoch===INV.epoch&&invOnProductRoute()&&INV.product?.id===p.id;
  try{
   const result=await api('/api/inventory/edits',{method:'POST',body:{requestId:INV.requestId,productId:p.id,expectedRevision:p.revision,changes}});
-  if(epoch!==INV.epoch)return;
-  INV.product=result.view;INV.mode='view';INV.draft=null;INV.saving=false;INV.requestId='';
   toast(result.unchanged?'Nothing changed.':`Saved ${result.changed.length} change${result.changed.length===1?'':'s'}. Pending website publish: ${INV_SYNC_OFF}`);
-  invPaint();
+  if(INV.product?.id!==p.id)return;
+  INV.product=result.view;INV.mode='view';INV.draft=null;INV.base=null;INV.baseRevision=null;INV.conflicts=[];INV.saving=false;INV.requestId='';
+  if(shown())invPaint();
  }catch(error){
-  if(epoch!==INV.epoch)return;INV.saving=false;
-  INV.message=error.status===409?'Someone else saved this product after you opened it. Your edits are still here: copy anything you need, then reload to see the latest values.':error.message||'The product could not be saved.';
-  if(error.status!==409)INV.requestId=crypto.randomUUID();
+  if(!shown())return;INV.saving=false;
+  if(error.status===409){
+   // Load the latest saved values and keep only this user's own edits on top of them.
+   let latest=null;try{latest=await api('/api/inventory/products/'+encodeURIComponent(p.id));}catch{latest=null;}
+   if(!shown())return;
+   if(latest&&INV.mode==='edit'&&INV.draft&&INV.base){invRebaseDraft(latest);INV.product=latest;INV.requestId=crypto.randomUUID();if(!INV.message)INV.message='This product changed while you were saving. The latest values are loaded with your edits kept. Check them, then save again.';}
+   else INV.message='Someone else saved this product after you opened it. Your edits are still here: copy anything you need, then reload to see the latest values.';
+  }else{INV.message=error.message||'The product could not be saved.';INV.requestId=crypto.randomUUID();}
   invPaint();
  }
 }
@@ -323,8 +367,8 @@ async function invAction(el){
  if(action==='gallery'){INV.gallery=Number(el.dataset.index)||0;invPaint();return;}
  if(action==='toggle-preview'){INV.preview=!INV.preview;invPaint();return;}
  if(action==='field-history'){INV.tab='history';INV.historyField=el.dataset.field||'';INV.preview=false;invPaint();return;}
- if(action==='edit'){if(!p.canEdit)return;INV.mode='edit';INV.draft=invClone(p.values);INV.errors={};INV.message='';INV.requestId=crypto.randomUUID();INV.preview=false;invPaint();return;}
- if(action==='cancel-edit'){const dirty=invChangedKeys().length;INV.mode='view';INV.draft=null;INV.errors={};INV.message='';INV.saving=false;invPaint();if(dirty)toast('Unsaved changes were discarded.');return;}
+ if(action==='edit'){if(!p.canEdit)return;INV.mode='edit';INV.draft=invClone(p.values);INV.base=invClone(p.values);INV.baseRevision=p.revision;INV.conflicts=[];INV.errors={};INV.message='';INV.requestId=crypto.randomUUID();INV.preview=false;invPaint();return;}
+ if(action==='cancel-edit'){const dirty=invChangedKeys().length;INV.mode='view';INV.draft=null;INV.base=null;INV.baseRevision=null;INV.conflicts=[];INV.errors={};INV.message='';INV.saving=false;invPaint();if(dirty)toast('Unsaved changes were discarded.');return;}
  if(action==='save')return invSave();
  if(!INV.draft)return;
  const index=Number(el.dataset.index);
@@ -335,6 +379,10 @@ async function invAction(el){
  if(action==='image-up'&&index>0)[INV.draft.images[index-1],INV.draft.images[index]]=[INV.draft.images[index],INV.draft.images[index-1]];
  if(action==='image-down'&&index<INV.draft.images.length-1)[INV.draft.images[index+1],INV.draft.images[index]]=[INV.draft.images[index],INV.draft.images[index+1]];
  invPaint();
+ // Keep the keyboard where the user was working: the new row, or the control that moved.
+ const focusId=action==='spec-add'?`inv-spec-${INV.draft.specs.length-1}-name`:action==='image-add'?`inv-image-${INV.draft.images.length-1}`:null;
+ const target=focusId?document.getElementById(focusId):action==='image-up'||action==='image-down'?document.querySelector(`[data-inv-action="${action}"][data-index="${action==='image-up'?index-1:index+1}"]:not([disabled])`)||document.getElementById(`inv-image-${action==='image-up'?index-1:index+1}`):null;
+ target?.focus?.();
 }
 function invSubmit(form){
  const data=new FormData(form),kind=form.dataset.invForm;
@@ -356,4 +404,6 @@ document.addEventListener('click',async e=>{const el=e.target.closest?.('[data-i
 document.addEventListener('submit',e=>{const form=e.target.closest?.('[data-inv-form]');if(!form)return;e.preventDefault();if(inventoryAllowed())invSubmit(form);});
 document.addEventListener('input',e=>{const el=e.target.closest?.('[data-inv-field],[data-inv-spec],[data-inv-image]');if(el)invCapture(el);});
 document.addEventListener('change',e=>{const filter=e.target.closest?.('[data-inv-history-filter]');if(filter){INV.historyField=filter.value;invPaint();return;}const el=e.target.closest?.('[data-inv-field],[data-inv-spec],[data-inv-image]');if(el){invCapture(el);invRepaintSoon();}});
+document.addEventListener('pointerdown',()=>{INV.pointerDown=true;},true);
+['pointerup','pointercancel'].forEach(type=>document.addEventListener(type,()=>{if(INV.pointerDown)setTimeout(invPointerReleased,0);},true));
 document.addEventListener('error',e=>{const img=e.target;if(img?.matches?.('img[data-inv-img]'))img.closest('.inv-img')?.classList.add('is-broken');},true);

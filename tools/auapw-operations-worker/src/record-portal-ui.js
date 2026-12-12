@@ -102,9 +102,11 @@ function rportFoot(state){
  const auto=rportAutoPref()==='on';
  return `<footer class="drawer-footer rport-foot"><span>${icon('shield')}${state.openRecorded?'This record view and the portals you open are recorded in the admin activity report.':'The server did not confirm that this record view was logged.'}</span><button type="button" class="link-button rport-auto" data-rport-action="auto" aria-pressed="${auto}">Auto-open new work: ${auto?'On':'Off'}</button></footer>`;
 }
+/** Escapes a value for a CSS selector; data values can contain quotes or backslashes. */
+function rportCss(value){const text=String(value??'');return typeof CSS!=='undefined'&&typeof CSS.escape==='function'?CSS.escape(text):text.replace(/[^A-Za-z0-9_-]/g,c=>'\\'+c);}
 function rportFocusKey(element){
- for(const name of ['rportTab','rportAction','pipelineAction'])if(element.dataset?.[name]){const attr=name.replace(/[A-Z]/g,c=>'-'+c.toLowerCase());const extra=element.dataset.stage?`[data-stage="${element.dataset.stage}"]`:element.dataset.tag?`[data-tag="${element.dataset.tag}"]`:element.dataset.tab?`[data-tab="${element.dataset.tab}"]`:'';return `[data-${attr}="${element.dataset[name]}"]${extra}`;}
- return element.id?'#'+element.id:null;
+ for(const name of ['rportTab','rportAction','pipelineAction'])if(element.dataset?.[name]){const attr=name.replace(/[A-Z]/g,c=>'-'+c.toLowerCase());const extra=element.dataset.stage?`[data-stage="${rportCss(element.dataset.stage)}"]`:element.dataset.tag?`[data-tag="${rportCss(element.dataset.tag)}"]`:element.dataset.tab?`[data-tab="${rportCss(element.dataset.tab)}"]`:'';return `[data-${attr}="${rportCss(element.dataset[name])}"]${extra}`;}
+ return element.id?'#'+rportCss(element.id):null;
 }
 function rportDraw(state,html){
  const host=document.querySelector('#drawer-host');if(!host)return;
@@ -176,3 +178,10 @@ function recordPortalAlerts(items){
  if(recordPortalAutoOpenAllowed()){RPORT.lastAuto=Date.now();RPORT.autoKey=item.module+':'+item.recordId;openRecord(item.module,item.recordId);return item.key;}
  rportOfferToast(item);return item.key;
 }
+/* The classic record drawer (the "full" portal view) is drawn by the shell, outside .record-portal,
+ * so its "Back to the 4 portals" button needs a document-level handler. */
+if(typeof document!=='undefined'&&typeof document.addEventListener==='function')document.addEventListener('click',event=>{
+ const target=typeof event?.target?.closest==='function'?event.target.closest('[data-rport-action]'):null;
+ if(!target||target.closest('.record-portal'))return;
+ event.preventDefault();recordPortalAction(target);
+});

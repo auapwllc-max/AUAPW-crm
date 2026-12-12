@@ -62,7 +62,8 @@ function sandbox({ responses, inventory = { canRead: true, canEdit: true, canRef
   };
   vm.createContext(context);
   vm.runInContext(source, context);
-  const render = (view, params = {}) => context.renderInventoryWorkspace({ view, params: new URLSearchParams(params), requestId: 1 });
+  // Like the shell's router: the route is set before the workspace renders, and the product page only paints on its own route.
+  const render = (view, params = {}) => { const query = new URLSearchParams(params).toString(); context.S.route = 'inventory/' + view + (query ? '?' + query : ''); return context.renderInventoryWorkspace({ view, params: new URLSearchParams(params), requestId: 1 }); };
   const action = (name, dataset = {}) => context.invAction({ dataset: { invAction: name, ...dataset }, closest: () => null });
   return { context, page, requests, toasts, routes, listeners, timers, focused, render, action, INV: () => vm.runInContext('INV', context) };
 }

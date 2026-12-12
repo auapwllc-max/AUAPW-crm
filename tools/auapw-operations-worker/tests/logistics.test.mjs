@@ -274,3 +274,36 @@ test('HTTP handler routes, enforces methods and content type, and returns storag
   assert.equal((await call('/api/logistics/orders/%E0%A4%A')).status, 400);
   assert.equal((await call('/api/logistics/unknown')).status, 404);
 });
+
+test('shipments of manual orders follow the manual order assignment for every role below manager', async t => {
+  const f = fixture(t); await teams(f);
+  const id = 'manual-order:' + crypto.randomUUID(), now = new Date().toISOString();
+  f.ops.prepare("INSERT INTO ops_manual_records(id,module,request_id,actor_id,actor_name,actor_role,payload_hash,record_json,items_json,receipt_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+    .run(id, 'orders', rid(), SALES_A.id, 'A', 'sales', 'a'.repeat(64), JSON.stringify({ id, origin: 'manual', status: 'new', payment_status: 'unpaid', order_number: 'M-1', email: EMAIL }), '[]', '{}', now, now);
+  f.ops.prepare("INSERT INTO record_state(module,record_id,assigned_to) VALUES('orders',?,?)").run(id, SALES_A.id);
+  const created = await ship(f, ADMIN, { action: 'create', orderId: id, changes: { destination: '12 Example Home St', notes: NOTE, tracking: TRACKING } });
+  const source = await ship(f, ADMIN, { action: 'create', orderId: 'order-2' });
+  // Agents who cannot read the manual order do not see its shipment at all, in any scope.
+  for (const user of [SHIP_A, BUY_A, SUPPORT_A]) {
+    await rejects(getOrderShipment(f.env, user, id), 404);
+    for (const scope of ['all', 'mine']) {
+      const view = await getLogisticsOverview(f.env, user, { scope });
+      assert.ok(!view.shipments.some(item => item.orderId === id), user.id + ' ' + scope);
+      assert.doesNotMatch(JSON.stringify(view), /Example Home St|Gate code|TRK-FIXTURE/);
+    }
+    assert.ok((await getLogisticsOverview(f.env, user)).shipments.some(item => item.orderId === 'order-2'), 'source orders stay listed');
+  }
+  // Edits and task ticks re-check that the order is readable.
+  await rejects(ship(f, SHIP_A, { action: 'update', shipmentId: created.shipment.id, expectedRevision: 1, changes: { destination: 'changed by agent' } }), 404);
+  await rejects(ship(f, BUY_A, { action: 'set_task', shipmentId: created.shipment.id, expectedRevision: 1, task: 'quality_checked', done: true }), 404);
+  assert.equal(f.ops.prepare('SELECT destination,revision FROM ops_shipments WHERE id=?').get(created.shipment.id).destination, '12 Example Home St');
+  assert.equal(f.ops.prepare("SELECT status FROM ops_shipment_tasks WHERE shipment_id=? AND task_key='quality_checked'").get(created.shipment.id).status, 'pending');
+  // The assignee, managers-by-role and administrators keep access; reassignment moves it.
+  assert.ok((await getLogisticsOverview(f.env, ADMIN)).shipments.some(item => item.orderId === id));
+  f.ops.prepare("UPDATE record_state SET assigned_to=? WHERE module='orders' AND record_id=?").run(SHIP_A.id, id);
+  assert.ok((await getLogisticsOverview(f.env, SHIP_A)).shipments.some(item => item.orderId === id));
+  const ticked = await ship(f, SHIP_A, { action: 'set_task', shipmentId: created.shipment.id, expectedRevision: 1, task: 'quality_checked', done: true });
+  assert.equal(ticked.ok, true);
+  assert.ok(!(await getLogisticsOverview(f.env, BUY_A)).shipments.some(item => item.orderId === id));
+  assert.equal((await ship(f, BUY_A, { action: 'update', shipmentId: source.shipment.id, expectedRevision: 1, changes: { carrier: 'Example carrier' } })).ok, true);
+});

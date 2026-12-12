@@ -190,3 +190,41 @@ test('styles use the steel theme with fallbacks, stay mobile friendly and respec
   assert.match(css, /@media \(prefers-reduced-motion:reduce\)/);
   assert.doesNotMatch(css, /<\/style/i);
 });
+
+test('a second write while one is saving is refused out loud, and a conflict only redraws while logistics is on screen', async () => {
+  const box = sandbox(), send = vm.runInContext('lgcSend', box.context);
+  box.ui.LGC.busy = true;
+  assert.equal(await send('/api/logistics/shipments', { action: 'update' }), null);
+  assert.equal(box.calls.length, 0, 'nothing is sent while another change is saving');
+  assert.deepEqual(box.toasts.at(-1), ['Another logistics change is still saving. Try again in a moment.', true]);
+  box.ui.LGC.busy = false;
+  box.context.api = async path => { box.calls.push([path]); if (path === '/api/logistics/shipments') throw new Error('This shipment changed. Reload and try again.'); return overview(); };
+  box.context.S.route = 'records/orders';
+  box.$('#page').innerHTML = 'ORDERS PAGE';
+  assert.equal(await send('/api/logistics/shipments', { action: 'update' }), null);
+  assert.deepEqual(box.calls.map(([path]) => path), ['/api/logistics/shipments'], 'no reload once the user has left logistics');
+  assert.equal(box.$('#page').innerHTML, 'ORDERS PAGE', 'the other page is not painted over');
+  box.context.S.route = 'logistics/shipments';
+  await send('/api/logistics/shipments', { action: 'update' });
+  assert.ok(box.calls.some(([path]) => path.startsWith('/api/logistics/overview')), 'on the logistics page the latest shipments are reloaded');
+  assert.notEqual(box.$('#page').innerHTML, 'ORDERS PAGE');
+  assert.equal(box.ui.LGC.busy, false);
+});
+
+test('ticking a task keeps the unsaved edits in the open shipment form', async () => {
+  const box = sandbox(), toggle = vm.runInContext('lgcToggleTask', box.context);
+  await box.ui.renderLogisticsWorkspace({ view: 'shipments', params: new URLSearchParams(), requestId: 0 });
+  const item = box.ui.LGC.data.shipments[0];
+  box.context.S.drawer = { type: 'logistics', id: item.id };
+  const fields = { notes: { name: 'notes', value: 'UNSAVED NOTE' }, carrier: { name: 'carrier', value: item.carrier || '' } };
+  const form = { dataset: { id: item.id }, closest: () => ({ contains: () => false }), elements: { namedItem: name => fields[name] || null } };
+  const restored = [];
+  box.context.document.querySelector = selector => selector === '.drawer form[data-lgc-form="shipment"]' ? form : null;
+  box.context.FormData = class { constructor() { this.map = new Map(Object.values(fields).map(f => [f.name, f.value])); } has(k) { return this.map.has(k); } get(k) { return this.map.get(k); } };
+  box.context.lgcRefreshEditor = () => { fields.notes.value = item.notes || ''; restored.push('redrawn'); };
+  vm.runInContext('lgcRefreshEditor=globalThis.lgcRefreshEditor', box.context);
+  box.context.api = async path => path.startsWith('/api/logistics/overview') ? overview() : { shipment: { ...item, revision: item.revision + 1 } };
+  await toggle({ dataset: { id: item.id, task: 'pickup_scheduled', done: '1' }, disabled: false });
+  assert.deepEqual(restored, ['redrawn'], 'the editor was redrawn with the new task list');
+  assert.equal(fields.notes.value, 'UNSAVED NOTE', 'the typed note survives the redraw');
+});

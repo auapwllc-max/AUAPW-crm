@@ -7,7 +7,7 @@ const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8'
 const source = read('src/voice-ui.js'), css = read('src/voice-ui.css'), chatSource = read('src/chat-ui.js'), template = read('src/ui.html');
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-function sandbox({ synth = true, recognition = true, muted = false, drawer = null, chat = false } = {}) {
+function sandbox({ synth = true, recognition = true, muted = false, drawer = null, chat = false, extra = {} } = {}) {
   const spoken = [], toasts = [], navigations = [], pipeline = [], listeners = {}, docListeners = {}, elements = new Map(), store = new Map(), recognizers = [];
   class Utterance { constructor(text) { this.text = text; this.volume = 1; } }
   const speechSynthesis = { speaking: false, cancel() { this.cancelled = (this.cancelled || 0) + 1; }, speak(u) { spoken.push(u); }, getVoices: () => [{ name: 'Fixture GB', lang: 'en-GB' }, { name: 'Fixture US', lang: 'en-US' }, { name: 'Fixture FR', lang: 'fr-FR' }] };
@@ -25,6 +25,7 @@ function sandbox({ synth = true, recognition = true, muted = false, drawer = nul
     oversightMuted: () => muted, handlePipelineAction: async element => { pipeline.push({ ...element.dataset }); },
     Event: class { constructor(type) { this.type = type; } },
     setTimeout: () => 1, clearTimeout: () => {}, Object, Array, String, Number, JSON, Map, Set, Promise, RegExp,
+    ...extra
   };
   vm.createContext(context);
   vm.runInContext(source, context);
@@ -176,4 +177,29 @@ test('voice assets are packaged after the record portal and before the theme, wi
   for (const name of ["'src/voice-ui.js'", "'src/voice-ui.css'", "'assistant-scope.js'"]) assert.ok(pack.includes(name), name);
   assert.match(css, /prefers-reduced-motion:reduce/); assert.match(css, /var\(--steel-dark/); assert.match(css, /var\(--brushed\)/);
   assert.doesNotMatch(source, /fetch\(|XMLHttpRequest|MediaRecorder|getUserMedia/, 'no audio is recorded or uploaded');
+});
+
+test('the voice confirm step takes keyboard focus, Escape cancels it first, and closing the drawer drops it', async () => {
+  let drawerClosed = 0;
+  const h = sandbox({ drawer: leadDrawer(), extra: { closeDrawer() { drawerClosed++; } } }); h.unlock();
+  const confirmButton = { focused: 0, focus() { this.focused++; } };
+  const realCreate = h.context.document.createElement;
+  h.context.document.createElement = () => Object.assign(realCreate(), { querySelector: selector => selector === '[data-voice-action="confirm"]' ? confirmButton : null, querySelectorAll: () => [confirmButton] });
+  h.context.voiceHeard('Move this lead to quote sent');
+  const box = h.elements.get('voice-confirm');
+  assert.equal(box.attributes['aria-modal'], 'true');
+  assert.equal(confirmButton.focused, 1, 'Confirm is focused when the step opens');
+  let stopped = false, prevented = false;
+  h.docListeners.keydown({ key: 'Escape', preventDefault() { prevented = true; }, stopImmediatePropagation() { stopped = true; } });
+  assert.ok(prevented && stopped, 'Escape is consumed so the drawer stays open');
+  assert.equal(h.elements.has('voice-confirm'), false); assert.equal(vm.runInContext('VOICE.confirm', h.context), null);
+  await new Promise(r => setImmediate(r)); assert.equal(h.pipeline.length, 0, 'Escape changes nothing');
+  assert.match(words(h.spoken.at(-1)), /Cancelled\. Nothing was changed/);
+  // Without a confirm open, Escape is left to the drawer.
+  let untouched = true; h.docListeners.keydown({ key: 'Escape', preventDefault() { untouched = false; }, stopImmediatePropagation() { untouched = false; } }); assert.ok(untouched);
+  // Closing the record drawer drops a pending confirm, so it can never apply to a later record.
+  h.context.voiceHeard('Move this lead to quote sent'); assert.equal(h.elements.has('voice-confirm'), true);
+  h.context.closeDrawer(); assert.equal(drawerClosed, 1, 'the shell close still runs');
+  assert.equal(h.elements.has('voice-confirm'), false);
+  h.click({ voiceAction: 'confirm' }); await new Promise(r => setImmediate(r)); assert.equal(h.pipeline.length, 0);
 });

@@ -65,29 +65,57 @@ export function assistantSystemPrompt(id,base){return `${BRAND_LOCK} ${TEAM_SCOP
 /* --------------------------------------------------------------- brand filter */
 // Outside companies the assistants must never name. Extend with AI_BLOCKED_BRANDS
 // (comma-separated, non-secret Worker variable) without a code change.
-export const BLOCKED_BRANDS = Object.freeze(['eBay','Amazon','Craigslist','Facebook Marketplace','OfferUp','LKQ','Keystone Automotive','car-part.com','Car-Part','RockAuto','AutoZone',"O'Reilly",'Advance Auto Parts','NAPA','PartsGeek','CarParts.com','Pull-A-Part','Pick-n-Pull','Pick n Pull','U-Pull-It','LKQ Pick Your Part','Copart','IAA','IAAI','Insurance Auto Auctions','Jasper Engines','Walmart','1A Auto','Summit Racing','JEGS','PartsTrader','Row52','Junkyard Search','GoEngines','Used Engines Inc']);
+export const BLOCKED_BRANDS = Object.freeze(['eBay','Amazon','Craigslist','Facebook Marketplace','OfferUp','LKQ','Keystone Automotive','car-part.com','Car-Part','RockAuto','AutoZone',"O'Reilly",'Advance Auto Parts','NAPA Auto Parts','NAPA','PartsGeek','CarParts.com','Pull-A-Part','Pick-n-Pull','Pick n Pull','U-Pull-It','LKQ Pick Your Part','Copart','IAA','IAAI','Insurance Auto Auctions','Jasper Engines','Walmart','1A Auto','Summit Racing','JEGS','PartsTrader','Row52','Junkyard Search','GoEngines','Used Engines Inc']);
 const REMOVED = '[outside company removed]';
-function escape(value){return value.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/['’]/g,"['’]?").replace(/[\s-]+/g,'[\\s-]*');}
+// Look-alike letters from other scripts that NFKC does not fold (Cyrillic and Greek homoglyphs).
+const CONFUSABLE = Object.freeze({a:'aа',b:'bЬв',c:'cсϲ',d:'dԁ',e:'eеё',h:'hһ',i:'iіїι',j:'jј',k:'kκк',m:'mм',n:'nп',o:'oоοσ',p:'pрρ',s:'sѕ',t:'tт',u:'uυ',x:'xхχ',y:'yуγ'});
+const SEPARATOR = '[\\s._-]*';
+function letter(char){const lower=char.toLowerCase(),set=CONFUSABLE[lower];return set?'['+set+set.toUpperCase()+']':char.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');}
+/** Every name may be written with spaces, dots, dashes or underscores between words. A one-word name may also be
+ * spelled out with those separators between two of its letters (e bay, E-Bay, Rock.Auto); digits stay attached (Row52). */
+function escape(value){
+ const words=value.split(/[\s-]+/).filter(Boolean);
+ const isLetter=char=>/\p{L}/u.test(char);
+ const word=part=>{const chars=[...part];return chars.map((char,index)=>{const body=/['’]/.test(char)?"['’]?":char==='.'?'\\.?':letter(char);return index&&words.length===1&&isLetter(char)&&isLetter(chars[index-1])?SEPARATOR+body:body;}).join('');};
+ return words.map(word).join(SEPARATOR);
+}
 export function brandList(env){
  const extra=typeof env?.AI_BLOCKED_BRANDS==='string'?env.AI_BLOCKED_BRANDS.split(',').map(item=>item.trim()).filter(item=>item.length>=2&&item.length<=60&&!/[\u0000-\u001f]/.test(item)).slice(0,100):[];
  return [...new Set([...BLOCKED_BRANDS,...extra])];
 }
-// Short all-capital acronyms (NAPA, IAA, LKQ) match only in capitals so ordinary words
-// such as the Napa valley stay intact; every other name matches in any letter case.
+// Short all-capital acronyms (NAPA, IAA, LKQ) match standalone in any letter case. Acronyms that are also an
+// ordinary capitalized word (the Napa valley) keep only their capitalized-word spelling intact.
+const ACRONYM_WORDS = Object.freeze(['NAPA']);
+const keepWord = match => ACRONYM_WORDS.some(name => match === name[0] + name.slice(1).toLowerCase());
 function brandPatterns(env){
  const names=brandList(env).sort((a,b)=>b.length-a.length),acronym=name=>/^[A-Z0-9]{2,5}$/.test(name);
- const build=(list,flags)=>list.length?new RegExp(`(?<![A-Za-z0-9])(?:${list.map(escape).join('|')})(?![A-Za-z0-9])`,flags):null;
- return [build(names.filter(name=>!acronym(name)),'gi'),build(names.filter(acronym),'g')].filter(Boolean);
+ const edge=(body,flags)=>new RegExp(`(?<![\\p{L}\\p{N}])(?:${body})(?:\\.(?:com|net))?(?![\\p{L}\\p{N}])`,flags);
+ const patterns=[];
+ const words=names.filter(name=>!acronym(name));if(words.length)patterns.push(edge(words.map(escape).join('|'),'giu'));
+ const acronyms=names.filter(acronym);
+ if(acronyms.length)patterns.push(edge(acronyms.map(escape).join('|'),'giu'));
+ return patterns;
+}
+/** Text as matched: NFKC-folded (full-width and compatibility letters) with invisible format characters removed. */
+function normalized(value){return value.normalize('NFKC').replace(/\p{Cf}/gu,'');}
+function cleanText(patterns,value,count){
+ if(typeof value!=='string'||!value)return value;
+ const folded=normalized(value);let removed=0;
+ const output=patterns.reduce((text,pattern)=>text.replace(pattern,match=>{if(keepWord(match))return match;removed++;return REMOVED;}),folded);
+ if(!removed)return value; // unchanged text keeps its original characters
+ count(removed);return output;
 }
 /** Removes outside company names from a validated reply. Returns the filtered result and
  * how many names were removed; callers log a policy event when the count is nonzero. */
 export function brandFilter(env,result){
  const patterns=brandPatterns(env);let removed=0;
- const clean=value=>typeof value==='string'?patterns.reduce((text,pattern)=>text.replace(pattern,()=>{removed++;return REMOVED;}),value):value;
+ const clean=value=>cleanText(patterns,value,n=>{removed+=n;});
  const output={...result,reply:clean(result.reply)};
  if(result.emailDraft)output.emailDraft={subject:clean(result.emailDraft.subject),body:clean(result.emailDraft.body)};
  return {result:output,removed};
 }
+/** The same filter for one string of model output (pipeline suggestion cards). */
+export function brandClean(env,value){return cleanText(brandPatterns(env),value,()=>{});}
 export async function logBrandFilter(env,user,threadId,removed){
  if(!removed||typeof env?.OPS?.prepare!=='function')return false;
  try{await env.OPS.prepare("INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,outcome,detail,created_at) VALUES(?,?,?,?,'ai_brand_filter','assistant',?,'filtered',?,?)").bind(crypto.randomUUID(),user.id,String(user.name||'').slice(0,120),user.role,threadId,JSON.stringify({removed:Math.min(removed,1000)}),new Date().toISOString()).run();return true;}catch{return false;}

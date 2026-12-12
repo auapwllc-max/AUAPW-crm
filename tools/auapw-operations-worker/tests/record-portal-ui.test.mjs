@@ -37,7 +37,8 @@ function sandbox({ record, drawer = true, active = null, hidden = false, modal =
   modalHost.children.length = modal;
   const row = record || { id: 'order-1', customer_name: 'Sample <Customer>', email: 'sample@example.invalid', order_number: 'AU-100', total_cents: 285000, subtotal_cents: 280000, currency: 'USD', payment_status: 'paid', status: 'paid', tracking_number: 'TRACK-SECRET-1', tracking_carrier: 'UPS', ship_city: 'Sampletown' };
   const state = { type: 'record', module: 'orders', id: 'order-1', tab: 'overview', viewId: 'view-1', openRecorded: true, data: { record: row, activity: [], related: [] } };
-  const document = { hidden, activeElement: active, body: { style: {} },
+  const docListeners = {};
+  const document = { hidden, activeElement: active, body: { style: {} }, addEventListener: (type, fn) => { (docListeners[type] ||= []).push(fn); },
     querySelector: selector => ({ '#drawer-host': host, '#modal-host': modalHost, '#toasts': toastHost })[selector] || null, createElement: tag => element(tag) };
   const context = {
     S: { user: { id: 'agent-1', role: 'sales' }, drawer: drawer ? state : null }, document, renders: 0,
@@ -54,7 +55,7 @@ function sandbox({ record, drawer = true, active = null, hidden = false, modal =
   vm.createContext(context);
   vm.runInContext(pipeline, context);
   vm.runInContext(source, context);
-  return { context, state, host, requests, toasts, opened, store, toastHost };
+  return { context, state, host, requests, toasts, opened, store, toastHost, docListeners };
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -176,4 +177,20 @@ test('styles follow the steel theme, stop motion when paused or reduced, and bec
   assert.match(css, /@media\(prefers-reduced-motion:reduce\)\{\.drawer\.record-portal,\.rport-art-gear/);
   assert.match(css, /@media\(max-width:700px\)\{[^@]*\.drawer\.record-portal\{width:100%;height:100%;border-radius:0/);
   assert.match(css, /\.drawer\.record-portal\{[^}]*border-image:none/, 'rounded steel case is not overridden by the drawer frame');
+});
+
+test('"Back to the 4 portals" in the classic drawer works, and focus keys are escaped selectors', () => {
+  const box = sandbox();
+  box.state.pipeline = { view: view(), loading: false };
+  box.state.portal = 'full'; box.state.portalLast = 'buying'; box.state.portalChosen = true; box.state.portalTeamApplied = true;
+  assert.match(box.context.recordPortalBackButton(box.state), /data-rport-action="portals"/);
+  const click = button => { let prevented = false; for (const fn of box.docListeners.click || []) fn({ target: { closest: selector => selector === '[data-rport-action]' ? button : null }, preventDefault() { prevented = true; } }); return prevented; };
+  const back = { dataset: { rportAction: 'portals' }, closest: () => null };
+  assert.equal(click(back), true, 'the classic drawer button is handled at the document level');
+  assert.equal(box.state.portal, 'buying', 'the user returns to the portal they came from');
+  // Inside the portal dialog its own listener handles the button; the document handler stays out of it.
+  const renders = box.context.renders, inside = { dataset: { rportAction: 'auto' }, closest: selector => selector === '.record-portal' ? {} : null };
+  assert.equal(click(inside), false); assert.equal(box.context.renders, renders);
+  assert.equal(box.context.rportFocusKey({ dataset: { pipelineAction: 'tag', tag: 'a"b] x' } }), '[data-pipeline-action="tag"][data-tag="a\\"b\\]\\ x"]');
+  assert.equal(box.context.rportFocusKey({ dataset: {}, id: 'rport-tab-sales' }), '#rport-tab-sales');
 });

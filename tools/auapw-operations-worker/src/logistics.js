@@ -117,12 +117,18 @@ async function coordinatorOptions(env){
  return (staff||[]).filter(person=>Number(person.is_active)===1&&(ids.has(person.id)||person.role==='admin')).map(person=>({id:person.id,name:String(person.name||'Team member').slice(0,200)}));
 }
 
+const MANUAL_SHIPMENT_SCOPE_SQL="(order_id NOT LIKE 'manual-order:%' OR EXISTS(SELECT 1 FROM record_state manual_scope WHERE manual_scope.module='orders' AND manual_scope.record_id=ops_shipments.order_id AND manual_scope.assigned_to=?))";
 /** The whole control center for the signed-in user. Missing tables give a clear "not set up" state. */
 export async function getLogisticsOverview(env,user,{scope='all'}={}){
  actor(user);const access=await accessFor(env,user),meta=logisticsMeta(user,access);
  if(!['all','mine'].includes(scope))scope='all';
  try{
-  const where=scope==='mine'&&access.canEdit?' WHERE coordinator_id=?':'',params=where?[user.id]:[];
+  // Below manager level a shipment for a manual order is listed only while that manual order is assigned to the
+  // viewer, the same rule readRecord applies to the order itself. Source orders are readable to every staff role.
+  const mine=scope==='mine'&&access.canEdit,conditions=[],params=[];
+  if(mine){conditions.push('coordinator_id=?');params.push(user.id);}
+  if(rank(user)<3){conditions.push(MANUAL_SHIPMENT_SCOPE_SQL);params.push(user.id);}
+  const where=conditions.length?' WHERE '+conditions.join(' AND '):'';
   const [rows,supplierRows,names]=await Promise.all([
    all(env,`SELECT * FROM ops_shipments${where} ORDER BY CASE status WHEN 'exception' THEN 0 WHEN 'delivered' THEN 2 ELSE 1 END,updated_at DESC LIMIT ${LIMIT}`,params),
    access.canSeeSuppliers?all(env,'SELECT * FROM ops_suppliers ORDER BY status,name LIMIT 500',[]):[],
@@ -136,7 +142,7 @@ export async function getLogisticsOverview(env,user,{scope='all'}={}){
    const map=new Map();for(const item of shipments){if(item.status==='delivered')continue;const key=item.coordinatorId||'';const entry=map.get(key)||{coordinatorId:key,coordinatorName:item.coordinatorName||'Unassigned',open:0,exceptions:0,openTasks:0};entry.open++;if(item.status==='exception')entry.exceptions++;entry.openTasks+=item.openTasks||0;map.set(key,entry);}
    workload=[...map.values()].sort((a,b)=>b.open-a.open);
   }
-  return {ready:true,scope:where?'mine':'all',meta,metrics,shipments,suppliers:supplierRows.map(row=>supplierView(row,access)),workload,coordinators:access.canEdit?await coordinatorOptions(env):[]};
+  return {ready:true,scope:mine?'mine':'all',meta,metrics,shipments,suppliers:supplierRows.map(row=>supplierView(row,access)),workload,coordinators:access.canEdit?await coordinatorOptions(env):[]};
  }catch(error){if(error?.code==='LOGISTICS_STORAGE_UNAVAILABLE')return {ready:false,message:STORAGE_MESSAGE,meta,metrics:null,shipments:[],suppliers:[],workload:null,coordinators:[]};throw error;}
 }
 /** The shipment for one order (for the record pop-up), or null with whether one can be created. */
@@ -244,6 +250,8 @@ export async function mutateShipment(env,user,input,{verifySession}={}){
 
  const id=reference(input.shipmentId,'shipment'),expected=revisionValue(input.expectedRevision);
  const current=await first(env,'SELECT * FROM ops_shipments WHERE id=?',[id]);if(!current)issue('Shipment not found.',404,'LOGISTICS_NOT_FOUND');
+ // The order must still be readable to this account (a manual order only while it is assigned to them).
+ await readRecord(env,user,'orders',current.order_id);
  if(current.last_request_id===requestId&&Number(current.revision)===expected+1)return {ok:true,replayed:true,shipment:(await viewById(env,user,access,id)).view};
  if(Number(current.revision)!==expected)issue('This shipment changed since you opened it. Reload and try again.',409,'LOGISTICS_CONFLICT');
  const next=expected+1,guard='EXISTS(SELECT 1 FROM ops_shipments WHERE id=? AND revision=? AND last_request_id=?)',gp=[id,next,requestId];
