@@ -18,6 +18,7 @@ import { inventoryMeta, getInventoryMakes, getInventoryModels, listInventoryPart
 import { pipelineMeta, getPipelineRecord, previewPrecheck, mutatePipeline, savePipelineTags, requestSuggestion, linkScheduledSuggestion, startPaidOrderChains, assignQueuedSteps } from './pipeline.js';
 import { assertCollaborationAccess, getRecordCollaboration, recordActivityInsights, mutateRecordCollaboration, getCollaborationReceipt, listHandoffs, getDepartmentSettings, saveDepartmentSettings, assignAvailableHandoffs } from './record-collaboration.js';
 import { handleLogisticsApi } from './logistics.js';
+import { handleOwnerAlertsApi, ownerAlertsMeta, runOwnerAlertCron, onPrecheckRecorded, recordShiftReport } from './owner-alerts.js';
 
 export const BUILD = '2026.11.29-cloudflare.3';
 const SECURITY = {
@@ -153,6 +154,7 @@ async function handleApi(request,env,ctx,url){
   return json(await mutateWorkRule(env,user,await body(request,8192),{verifySession:liveSessionVerifier(env,request)}),200,headers);
  }
  if(path.startsWith('/api/logistics/')){const handled=await handleLogisticsApi(request,env,user,url,{json,body,headers,verifySession:liveSessionVerifier(env,request)});if(handled)return handled;}
+ if(path.startsWith('/api/owner/')){const handled=await handleOwnerAlertsApi(request,env,user,url,{json,body,headers,verifySession:liveSessionVerifier(env,request)});if(handled)return handled;}
  if(path.startsWith('/api/inventory/')){
   const readOnly=message=>json({error:message},405,headers);
   const jsonOnly=label=>{if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail(`Send a JSON ${label}.`,415);};
@@ -170,7 +172,10 @@ async function handleApi(request,env,ctx,url){
  if(path==='/api/pipeline/actions'){
   if(request.method!=='POST')return json({error:'Use the record pipeline controls to change a stage.'},405,headers);
   if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON pipeline request.',415);
-  const result=await mutatePipeline(env,user,await body(request,4096),{verifySession:liveSessionVerifier(env,request)});return json(result,result.applied===false?409:200,headers);
+  const result=await mutatePipeline(env,user,await body(request,4096),{verifySession:liveSessionVerifier(env,request)});
+  // A warned or blocked move may complete a 3-warning escalation; it never delays or fails the response.
+  if(['warning','block'].includes(result?.precheck?.outcome)){const task=onPrecheckRecorded(env,user).catch(()=>console.error(JSON.stringify({event:'owner_escalation_check_failed'})));if(typeof ctx?.waitUntil==='function')ctx.waitUntil(task);else await task;}
+  return json(result,result.applied===false?409:200,headers);
  }
  if(path==='/api/pipeline/tags'){
   if(request.method!=='POST')return json({error:'Use the record tags to save changes.'},405,headers);
@@ -318,8 +323,8 @@ async function handleApi(request,env,ctx,url){
   return json({error:'Unsupported knowledge action.'},405,headers);
  }
 
- if(path==='/api/logout'&&request.method==='POST'){if(auth.session.authMode==='clerk')return json({error:'Sign out through the Clerk client to end this session.'},409,headers);const result=await logout(env,request);mergeHeaders(headers,result.headers);headers.append('set-cookie',`${CSRF_COOKIE}=; Max-Age=0; Secure; HttpOnly; Path=/; SameSite=Strict`);await event(env,user,'signed_out','','','completed','Signed out of this portal.');return json({ok:true},200,headers);}
- if(path==='/api/meta'&&request.method==='GET')return json({build:BUILD,modules:metaModules(user),knowledge:knowledgeMeta(user),reviews:reviewsMeta(user),userManagement:await userManagementMeta(env,user),chat:await chatMeta(env,user),crm:{canRead:true},collaboration:{canRead:true,canManageDepartments:rank(user)>=4},oversight:await oversightMeta(env,user),pipeline:pipelineMeta(user),inventory:await inventoryMeta(env,user),workRouting:await workRoutingMeta(env,user),timezone:'Asia/Kolkata',environment:'AUAPW staging',teams:TEAMS.filter(t=>rank(user)>=(typeof t.minRole==='number'?t.minRole:ROLE_RANK[t.minRole]||1)),capabilities:{liveData:true,source:'AUAPW staging',sourceMutations:false,manualLeadCreation:true,manualOrderCreation:true,manualUserCreation:true,personalChat:true,emailDrafting:true,businessDashboard:true,monthlyRecordFilters:true,staffCrm:true,presenceRouting:true,justCallDialer:true,emailWorkspace:true,recordAttribution:true,internalConversations:true,departmentHandoffs:true,teamPresence:true,recordActivityInsights:true,reviewConnections:true,workflowActions:true,aiConfigured:!!env.AI,assistantKnowledge:true,externalActions:false,activityReports:true},identityMode:user.email==='break-glass@local'?'shared admin key':'individual account',measurementStartedAt:(await one(env.OPS,"SELECT value FROM settings WHERE key='measurementStartedAt'"))?.value},200,headers);
+ if(path==='/api/logout'&&request.method==='POST'){if(auth.session.authMode==='clerk')return json({error:'Sign out through the Clerk client to end this session.'},409,headers);const result=await logout(env,request);mergeHeaders(headers,result.headers);headers.append('set-cookie',`${CSRF_COOKIE}=; Max-Age=0; Secure; HttpOnly; Path=/; SameSite=Strict`);await event(env,user,'signed_out','','','completed','Signed out of this portal.');try{await recordShiftReport(env,user,{source:'sign_out'});}catch{console.error(JSON.stringify({event:'shift_report_unavailable'}));}return json({ok:true},200,headers);}
+ if(path==='/api/meta'&&request.method==='GET')return json({build:BUILD,modules:metaModules(user),knowledge:knowledgeMeta(user),reviews:reviewsMeta(user),userManagement:await userManagementMeta(env,user),chat:await chatMeta(env,user),crm:{canRead:true},collaboration:{canRead:true,canManageDepartments:rank(user)>=4},oversight:await oversightMeta(env,user),pipeline:pipelineMeta(user),inventory:await inventoryMeta(env,user),ownerAlerts:await ownerAlertsMeta(env,user),workRouting:await workRoutingMeta(env,user),timezone:'Asia/Kolkata',environment:'AUAPW staging',teams:TEAMS.filter(t=>rank(user)>=(typeof t.minRole==='number'?t.minRole:ROLE_RANK[t.minRole]||1)),capabilities:{liveData:true,source:'AUAPW staging',sourceMutations:false,manualLeadCreation:true,manualOrderCreation:true,manualUserCreation:true,personalChat:true,emailDrafting:true,businessDashboard:true,monthlyRecordFilters:true,staffCrm:true,presenceRouting:true,justCallDialer:true,emailWorkspace:true,recordAttribution:true,internalConversations:true,departmentHandoffs:true,teamPresence:true,recordActivityInsights:true,reviewConnections:true,workflowActions:true,aiConfigured:!!env.AI,assistantKnowledge:true,externalActions:false,activityReports:true},identityMode:user.email==='break-glass@local'?'shared admin key':'individual account',measurementStartedAt:(await one(env.OPS,"SELECT value FROM settings WHERE key='measurementStartedAt'"))?.value},200,headers);
  if(path==='/api/team'&&request.method==='GET')return json({rows:await staffList(env)},200,headers);
  if(path==='/api/overview'&&request.method==='GET'){
   const result=await overview(env,user);const allowed=MODULES.filter(m=>rank(user)>=m.min).map(m=>m.key);const counts=await rows(env.OPS,`SELECT status,count(*) AS n FROM ai_jobs WHERE module IN (${allowed.map(()=>'?').join(',')})${rank(user)<3?' AND owner_id=? AND '+MANUAL_JOB_SCOPE_SQL:''} GROUP BY status`,[...allowed,...(rank(user)<3?[user.id,user.id]:[])]);result.ai={queued:0,running:0,completed:0,failed:0,...Object.fromEntries(counts.map(x=>[x.status,Number(x.n)]))};result.teams=TEAMS;return json(result,200,headers);
@@ -435,7 +440,11 @@ const worker = {
    return json({error:'Not found.'},404);
   }catch(e){const status=Number(e.status)||500;const incident=crypto.randomUUID();console.error(JSON.stringify({event:'request_failed',incident,path:url.pathname.slice(0,150),status}));const safeKnowledge=e.knowledge===true&&['KNOWLEDGE_STORAGE_INVALID','KNOWLEDGE_STORAGE_UNAVAILABLE','KNOWLEDGE_UNAVAILABLE'].includes(e.code);const safeReviews=e.reviews===true&&['REVIEW_STORAGE_INVALID','REVIEW_STORAGE_UNAVAILABLE','REVIEW_STORAGE_ERROR'].includes(e.code);const safeManual=e.manualRecord===true&&['MANUAL_SAVE_UNCERTAIN','MANUAL_STORAGE_UNAVAILABLE','MANUAL_STORAGE_INVALID'].includes(e.code);const safeUser=e.userCreation===true&&['USER_SAVE_UNCERTAIN','USER_STORAGE_UNAVAILABLE','USER_STORAGE_INVALID'].includes(e.code);const safeChat=e.chat===true&&/^CHAT_[A-Z_]+$/.test(String(e.code||''));const safeDashboard=e.dashboard===true&&/^(?:COST_|SOURCE_ORDER_|DASHBOARD_)[A-Z_]+$/.test(String(e.code||''));const safeRouting=e.routing===true&&/^ROUTING_[A-Z_]+$/.test(String(e.code||''));const safeCrm=e.crm===true&&/^CRM_[A-Z_]+$/.test(String(e.code||''));const safeCollaboration=e.collaboration===true&&/^COLLABORATION_[A-Z_]+$/.test(String(e.code||''));const safeOversight=e.oversight===true&&/^OVERSIGHT_[A-Z_]+$/.test(String(e.code||''));const safePipeline=e.pipeline===true&&/^PIPELINE_[A-Z_]+$/.test(String(e.code||''));const safeInventory=e.inventory===true&&/^INVENTORY_[A-Z_]+$/.test(String(e.code||''));return json({error:status<500||safeKnowledge||safeReviews||safeManual||safeUser||safeChat||safeDashboard||safeRouting||safeCrm||safeCollaboration||safeOversight||safePipeline||safeInventory?e.message:'The request could not be completed. Please try again.',...((e.knowledge===true||e.reviews===true||e.manualRecord===true||e.userCreation===true||e.chat===true||e.dashboard===true||e.routing===true||e.crm===true||e.collaboration===true||e.oversight===true||e.pipeline===true||e.inventory===true)&&typeof e.code==='string'?{code:e.code}:{}),incident},status);}
  },
- async scheduled(controller,env,ctx){await scheduledRun(env);},
+ async scheduled(controller,env,ctx){
+  // Owner alerts run first and on their own: an assistant scheduling failure never stops an away report or escalation.
+  try{await runOwnerAlertCron(env);}catch{console.error(JSON.stringify({event:'owner_alert_cron_failed'}));}
+  await scheduledRun(env);
+ },
  async queue(batch,env,ctx){
   let aiEnabled;
   for(const [index,message] of batch.messages.entries()){

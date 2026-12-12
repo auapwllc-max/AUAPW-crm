@@ -192,13 +192,16 @@ export async function getAlerts(env,user,since){
  actor(user);const start=alertCursor(since);if(start.start)return {cursor:start.cursor,alerts:[],intervalSeconds:20};
  const scope=await scopeFor(env,user),cursor=start.cursor,teams=new Set(scope.teams);
  const wantLeads=scope.admin||teams.has('sales'),wantOrders=scope.admin||['sales','buying','shipping'].some(team=>teams.has(team)),allMessages=scope.admin||scope.isManager;
- const [leads,orders,handoffs,messages,steps,coaching]=await Promise.all([
+ const wantEscalations=scope.admin||scope.isManager;
+ const [leads,orders,handoffs,messages,steps,coaching,escalations]=await Promise.all([
   wantLeads?optional(env.READ,'SELECT id,created_at FROM parts_requests WHERE datetime(created_at)>=datetime(?) ORDER BY datetime(created_at),id LIMIT ?',[cursor,ALERT_LIMIT]):null,
   wantOrders?optional(env.READ,'SELECT id,order_number,created_at FROM orders WHERE datetime(created_at)>=datetime(?) ORDER BY datetime(created_at),id LIMIT ?',[cursor,ALERT_LIMIT]):null,
   optional(env.OPS,"SELECT id,module,record_id,department,updated_at FROM ops_deal_handoffs WHERE assigned_to=? AND status<>'completed' AND datetime(updated_at)>=datetime(?) ORDER BY updated_at,id LIMIT ?",[user.id,cursor,ALERT_LIMIT]),
   optional(env.OPS,`SELECT m.id,m.module,m.record_id,m.actor_name,m.created_at FROM ops_record_messages m WHERE datetime(m.created_at)>=datetime(?) AND m.actor_id<>? ${allMessages?'':'AND EXISTS(SELECT 1 FROM record_state s WHERE s.module=m.module AND s.record_id=m.record_id AND s.assigned_to=?)'} ORDER BY m.created_at,m.id LIMIT ?`,allMessages?[cursor,user.id,ALERT_LIMIT]:[cursor,user.id,user.id,ALERT_LIMIT]),
   optional(env.OPS,"SELECT id,module,record_id,team,updated_at FROM ops_handoff_steps WHERE assigned_to=? AND status='assigned' AND datetime(updated_at)>=datetime(?) ORDER BY updated_at,id LIMIT ?",[user.id,cursor,ALERT_LIMIT]),
-  optional(env.OPS,"SELECT id,module,record_id,to_stage,outcome,findings_json,created_at FROM ops_stage_prechecks WHERE actor_id=? AND outcome IN ('warning','block') AND datetime(created_at)>=datetime(?) ORDER BY created_at,id LIMIT ?",[user.id,cursor,ALERT_LIMIT])
+  optional(env.OPS,"SELECT id,module,record_id,to_stage,outcome,findings_json,created_at FROM ops_stage_prechecks WHERE actor_id=? AND outcome IN ('warning','block') AND datetime(created_at)>=datetime(?) ORDER BY created_at,id LIMIT ?",[user.id,cursor,ALERT_LIMIT]),
+  // 3-warning escalations (owner-alerts-schema.sql) for the agent's team managers and administrators.
+  wantEscalations?optional(env.OPS,`SELECT id,agent_name,team,event_count,created_at FROM ops_owner_escalations WHERE datetime(created_at)>=datetime(?) AND agent_id<>? ${scope.admin?'':'AND team IN (SELECT value FROM json_each(?))'} ORDER BY created_at,id LIMIT ?`,scope.admin?[cursor,user.id,ALERT_LIMIT]:[cursor,user.id,JSON.stringify(scope.managed),ALERT_LIMIT]):null
  ]);
  const sources=[
   {kind:'lead',items:(leads||[]).map(row=>({key:'lead:'+row.id,kind:'lead',module:'leads',recordId:String(row.id),title:'New lead #'+row.id,at:isoTime(row.created_at)}))},
@@ -207,6 +210,7 @@ export async function getAlerts(env,user,since){
   {kind:'handoff',items:(steps||[]).map(row=>({key:'step:'+row.id+':'+row.updated_at,kind:'handoff',module:row.module,recordId:String(row.record_id),title:(TEAM_LABELS[row.team]||'Team')+' step assigned to you',at:isoTime(row.updated_at)}))},
   // Rows without a coaching code still move the cursor but are never shown.
   {kind:'coaching',items:(coaching||[]).map(row=>coachingAlert(row)||{key:'coaching:'+row.id,skip:true,at:isoTime(row.created_at)})},
+  {kind:'escalation',items:(escalations||[]).map(row=>({key:'escalation:'+row.id,kind:'escalation',module:'',recordId:'',team:OVERSIGHT_TEAMS.includes(row.team)?row.team:'',title:`Escalation: ${String(row.agent_name||'A team member').split(/\s+/)[0].replace(/[^\p{L}'-]/gu,'').slice(0,40)||'A team member'}${TEAM_LABELS[row.team]?' ('+TEAM_LABELS[row.team]+')':''} had ${Number(row.event_count)||3} stage warnings or blocks in 24 hours`,at:isoTime(row.created_at)}))},
   {kind:'message',items:(messages||[]).map(row=>({key:'message:'+row.id,kind:'message',module:row.module,recordId:String(row.record_id),title:'New message from '+(String(row.actor_name||'a team member').slice(0,80)),at:isoTime(row.created_at)}))}
  ].map(source=>({...source,items:source.items.filter(item=>item.at)}));
  const alerts=sources.flatMap(source=>source.items).filter(item=>!item.skip).sort((a,b)=>a.at.localeCompare(b.at)||a.key.localeCompare(b.key));
