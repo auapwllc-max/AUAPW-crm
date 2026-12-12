@@ -6,6 +6,8 @@ import { chatProviders, chatProvider, chatDefaultProvider, runChatProvider } fro
 import { readCollaborativeRecord, collaborationAccessGuard, assertCollaborationAccess } from './record-collaboration.js';
 import { listRecords } from './data.js';
 import { ASSISTANT_IDS, ASSISTANTS, allowedAssistants, assistantLabel, assistantKnowledgeTeam, assistantClaim, claimAssistant, forbiddenAssistantMessage, assistantSystemPrompt, brandFilter, logBrandFilter, businessSummary, myWorkSummary } from './assistant-scope.js';
+// A 17-character vehicle identification number (no I, O or Q) holding at least one digit and one letter.
+const VIN_PATTERN=/\b(?=[A-HJ-NPR-Z0-9]{0,16}\d)(?=[A-HJ-NPR-Z0-9]{0,16}[A-HJ-NPR-Z])[A-HJ-NPR-Z0-9]{17}\b/gi;
 
 const ROLES = Object.freeze(['sales','staff','manager','admin']);
 const MODES = Object.freeze(['chat','email','rewrite','follow_up']);
@@ -61,6 +63,7 @@ function safeText(value,max){
   .replace(/\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}\b/g,'[credential redacted]')
   .replace(/\b(?:password|passwd|api[_ -]?key|access[_ -]?token|client[_ -]?secret|totp[_ -]?secret)\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)/gi,'[credential redacted]')
   .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,'[email redacted]')
+  .replace(VIN_PATTERN,'[VIN redacted]')
   .replace(/\b(?:\+?\d[\s().-]*){10,16}\b/g,'[number redacted]')
   .replace(/https?:\/\/[^\s<>"']+/gi,match=>{try{const url=new URL(match);url.search='';url.hash='';url.username='';url.password='';return url.toString();}catch{return '[URL redacted]';}})
   .slice(0,max);

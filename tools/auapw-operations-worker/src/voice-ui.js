@@ -3,7 +3,7 @@
    text you choose to send reaches the assistant. Nothing plays before your first click or key.
    Commands that would change a record always stop at a confirm step. */
 const VOICE_READ_KEY='auapw.voice.readAloud';
-const VOICE={unlocked:false,recognition:null,listening:false,recent:[],confirm:null,coachTimer:null};
+const VOICE={unlocked:false,recognition:null,listening:false,recent:[],confirm:null,coachTimer:null,returnFocus:null};
 const VOICE_STAGE_LABELS={new:'New',contacted:'Contacted',quote_sent:'Quote sent',follow_up:'Follow-up',won:'Won',lost:'Lost',paid:'Paid',support_confirming:'Support confirming',buying:'Buying',ready_to_ship:'Ready to ship',shipped:'Shipped',delivered:'Delivered'};
 const VOICE_COACH_MISSING={vin_missing:'a VIN',zip_missing:'a delivery ZIP code',tracking_missing:'a tracking number',payment_not_confirmed:'payment confirmation'};
 const VOICE_COACH_FIX={
@@ -139,9 +139,32 @@ function voiceConfirmWrite(command){
 function voiceRenderConfirm(){
  if(typeof document==='undefined'||typeof document.createElement!=='function')return;
  let box=document.getElementById?.('voice-confirm');
- if(!VOICE.confirm){if(box)box.remove();return;}
- if(!box){box=document.createElement('div');box.id='voice-confirm';box.className='voice-confirm';box.setAttribute('role','alertdialog');box.setAttribute('aria-modal','false');box.setAttribute('aria-labelledby','voice-confirm-text');document.body?.appendChild(box);}
+ if(!VOICE.confirm){
+  if(box){
+   const inside=!!(document.activeElement&&box.contains?.(document.activeElement)),back=VOICE.returnFocus;box.remove();VOICE.returnFocus=null;
+   // Give focus back to where the user was before the confirm step, if that control is still on the page.
+   if(inside&&back?.isConnected&&typeof back.focus==='function')back.focus();
+  }
+  return;
+ }
+ if(!box){box=document.createElement('div');box.id='voice-confirm';box.className='voice-confirm';box.setAttribute('role','alertdialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-labelledby','voice-confirm-text');document.body?.appendChild(box);VOICE.returnFocus=document.activeElement||null;}
  box.innerHTML=`<p id="voice-confirm-text">${esc(VOICE.confirm.text)}</p><div class="voice-confirm-actions"><button type="button" class="btn" data-voice-action="cancel">Cancel</button><button type="button" class="btn primary" data-voice-action="confirm">Confirm</button></div>`;
+ // Keyboard users land on Confirm; Escape cancels and Tab stays inside the confirm step (see voiceConfirmKeydown).
+ box.querySelector?.('[data-voice-action="confirm"]')?.focus?.();
+}
+function voiceCancelConfirm(){VOICE.confirm=null;voiceRenderConfirm();voiceSay('Cancelled. Nothing was changed.');}
+/** While the voice confirm step is open it is the active dialog: Escape cancels it (before the drawer
+ * or modal handlers see the key) and Tab cycles between its two buttons. */
+function voiceConfirmKeydown(event){
+ if(!VOICE.confirm||!event)return;
+ const box=typeof document!=='undefined'?document.getElementById?.('voice-confirm'):null;if(!box)return;
+ if(event.key==='Escape'){event.preventDefault?.();event.stopImmediatePropagation?.();voiceCancelConfirm();return;}
+ if(event.key==='Tab'){
+  const buttons=[...(box.querySelectorAll?.('button:not([disabled])')||[])];if(!buttons.length)return;
+  event.preventDefault?.();event.stopImmediatePropagation?.();
+  const at=buttons.indexOf(document.activeElement),next=at<0?(event.shiftKey?buttons.length-1:0):(at+(event.shiftKey?buttons.length-1:1))%buttons.length;
+  buttons[next].focus?.();
+ }
 }
 async function voiceConfirmed(){
  const pending=VOICE.confirm;VOICE.confirm=null;voiceRenderConfirm();if(!pending)return false;
@@ -187,9 +210,11 @@ function voiceHandleClick(event){
  else if(action==='stop')voiceStop();
  else if(action==='mic')voiceListen();
  else if(action==='confirm')void voiceConfirmed();
- else if(action==='cancel'){VOICE.confirm=null;voiceRenderConfirm();voiceSay('Cancelled. Nothing was changed.');}
+ else if(action==='cancel')voiceCancelConfirm();
  else if(action==='dismiss-coach'){const box=document.getElementById?.('voice-coach');if(box)box.hidden=true;}
 }
 function stopVoice(){const top=typeof $==='function'?$('#voice-topbar-mic'):null;if(top&&typeof top.remove==='function')top.remove();voiceStop();try{VOICE.recognition?.abort?.();}catch{}VOICE.listening=false;VOICE.recognition=null;VOICE.confirm=null;VOICE.recent=[];voiceRenderConfirm();const box=typeof document!=='undefined'?document.getElementById?.('voice-coach'):null;if(box)box.hidden=true;}
 if(typeof window!=='undefined'&&typeof window.addEventListener==='function'){['pointerdown','keydown'].forEach(type=>window.addEventListener(type,voiceUnlock,{capture:true,passive:true}));}
-if(typeof document!=='undefined'&&typeof document.addEventListener==='function'){document.addEventListener('click',voiceHandleClick);document.addEventListener('change',event=>{if(event?.target?.dataset?.voiceAction==='read-aloud')setVoiceReadAloud(!!event.target.checked);});}
+if(typeof document!=='undefined'&&typeof document.addEventListener==='function'){document.addEventListener('keydown',voiceConfirmKeydown,true);document.addEventListener('click',voiceHandleClick);document.addEventListener('change',event=>{if(event?.target?.dataset?.voiceAction==='read-aloud')setVoiceReadAloud(!!event.target.checked);});}
+// A pending voice confirm belongs to the record drawer it was spoken in: closing the drawer drops it.
+if(typeof closeDrawer==='function'){const voiceBaseCloseDrawer=closeDrawer;closeDrawer=function(){if(VOICE.confirm){VOICE.confirm=null;voiceRenderConfirm();}return voiceBaseCloseDrawer.apply(this,arguments);};}

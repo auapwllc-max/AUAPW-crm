@@ -234,3 +234,25 @@ test('alerts and my work degrade when the oversight migration has not been appli
   await rejects(listWorkRules(env, SALES_A), 503, 'OVERSIGHT_STORAGE_UNAVAILABLE');
   await rejects(getTeamSettings(env, ADMIN), 503, 'OVERSIGHT_STORAGE_UNAVAILABLE');
 });
+
+test('alert polling compares raw timestamps so every query is an index range scan', async t => {
+  const f = fixture(t); await standardTeams(f);
+  const base = Date.now() - 60000, iso = ms => new Date(ms).toISOString(), sql = ms => iso(ms).slice(0, 19).replace('T', ' ');
+  f.source.exec('CREATE INDEX parts_requests_by_created ON parts_requests(created_at); CREATE INDEX orders_by_created ON orders(created_at);');
+  // Source rows normally use "YYYY-MM-DD HH:MM:SS"; a row stored in ISO form is still compared by its real time.
+  f.source.prepare('INSERT INTO parts_requests VALUES(?,?),(?,?),(?,?)').run('old-lead', sql(base - 600000), 'new-lead', sql(base + 10000), 'iso-old-lead', iso(base - 5000));
+  f.source.prepare('INSERT INTO orders VALUES(?,?,?)').run('new-order', 'AU-1001', sql(base + 20000));
+  f.ops.prepare("INSERT INTO ops_record_messages(id,module,record_id,actor_id,actor_name,actor_role,body,request_id,created_at) VALUES('m1','leads','new-lead',?,'Fixture Sales Manager','manager','Please call','00000000-0000-4000-8000-000000000001',?),('m0','leads','new-lead',?,'Fixture Sales Manager','manager','Old','00000000-0000-4000-8000-000000000003',?)").run(SALES_MGR.id, iso(base + 40000), SALES_MGR.id, iso(base - 1000));
+  f.calls.length = 0;
+  const alerts = await getAlerts(f.env, ADMIN, iso(base));
+  assert.deepEqual(alerts.alerts.map(a => a.key), ['lead:new-lead', 'order:new-order', 'message:m1']);
+  const polled = f.calls.filter(c => /^SELECT/.test(c.query));
+  assert.ok(polled.length >= 3);
+  for (const call of polled) assert.doesNotMatch(call.query, /datetime\(|julianday\(/, call.query);
+  // Query plans: the message poll uses the time index, and the source polls use a created_at index when one exists.
+  const plan = (db, query) => db.prepare('EXPLAIN QUERY PLAN ' + query).all().map(row => row.detail).join(' | ');
+  const messageQuery = polled.find(c => c.name === 'OPS' && /ops_record_messages/.test(c.query)).query;
+  assert.match(plan(f.ops, messageQuery), /USING (?:COVERING )?INDEX ops_record_messages_by_created/);
+  for (const call of polled.filter(c => c.name === 'READ')) assert.match(plan(f.source, call.query), /SEARCH .* USING (?:COVERING )?INDEX (?:parts_requests|orders)_by_created/, call.query);
+  assert.doesNotMatch(plan(f.ops, messageQuery), /SCAN m\b/);
+});

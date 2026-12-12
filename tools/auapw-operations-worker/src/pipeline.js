@@ -5,6 +5,7 @@
  */
 import { rank, readRecord, policy, staffList } from './data.js';
 import { TEAMS as AI_TEAMS, enqueueJob, getJob } from './ai.js';
+import { brandClean } from './assistant-scope.js';
 import { teamScope, isoTime, TEAM_LABELS } from './oversight.js';
 import { isManualRecordId } from './manual-records.js';
 
@@ -67,7 +68,9 @@ export function mentionedDiscount(texts){
  return max;
 }
 /** Runs enabled work rules that apply to the moving team plus built-in data checks. Findings never contain matched text. */
-export function runPrechecks({module,fromStage,toStage,ownerTeam,targetTeam,facts={},rules=[],texts=[],now=Date.now()}){
+/** `canOverridePayment` is true only for a manager of the owning team or an administrator. For everyone else an
+ * unpaid source order is a hard block: an agent must not move an unpaid order into the paid workflow. */
+export function runPrechecks({module,fromStage,toStage,ownerTeam,targetTeam,facts={},rules=[],texts=[],now=Date.now(),canOverridePayment=false}){
  const findings=[],teams=new Set([ownerTeam,targetTeam].filter(Boolean));
  for(const rule of rules){
   if(Number(rule.enabled)!==1||!(rule.team==='all'||teams.has(rule.team)))continue;
@@ -80,7 +83,7 @@ export function runPrechecks({module,fromStage,toStage,ownerTeam,targetTeam,fact
   if(!facts.hasZip)findings.push({code:'zip_missing',severity:'warning',ruleId:null,message:'No delivery ZIP code is on the lead. Shipping cost cannot be confirmed.'});
  }
  if(module==='orders'&&['shipped','delivered'].includes(toStage)&&!facts.hasTracking)findings.push({code:'tracking_missing',severity:'warning',ruleId:null,message:'No tracking number is recorded on the order.'});
- if(module==='orders'&&toStage&&!facts.paid)findings.push({code:'payment_not_confirmed',severity:'warning',ruleId:null,message:'The source order is not marked as paid.'});
+ if(module==='orders'&&toStage&&!facts.paid)findings.push(canOverridePayment?{code:'payment_not_confirmed',severity:'warning',ruleId:null,message:'The source order is not marked as paid.'}:{code:'payment_not_confirmed',severity:'block',ruleId:null,message:'The source order is not marked as paid. Only a team manager or an administrator can move an unpaid order.'});
  return {outcome:findings.some(item=>item.severity==='block')?'block':findings.length?'warning':'pass',findings};
 }
 export function missingDetails(module,facts={},stage=null){
@@ -173,7 +176,7 @@ export function permissions(ctx,user){
  const manager=scope.admin||scope.managed.includes(ownerTeam),member=scope.teams.includes(ownerTeam),mine=!ownerId||ownerId===user.id;
  const canAct=manager||(member&&mine),next=CHAIN[CHAIN.indexOf(ownerTeam)+1]||null;
  const stages=stagesFor(module).map(item=>({...item,allowed:item.key!==stage&&(manager||(canAct&&(item.team===ownerTeam||item.team===next)))}));
- return {manager,member,canAct,stages,canAdvance:!!active&&canAct,canReassign:!!active&&manager,canTag:true};
+ return {manager,member,canAct,stages,canAdvance:!!active&&canAct,canReassign:!!active&&manager,canTag:true,canOverridePayment:manager||rank(user)>=3};
 }
 async function precheckSources(env,module,id){
  const [rules,notes,messages,followups]=await Promise.all([
@@ -197,6 +200,24 @@ async function priceHint(env,module,facts){
  return {available:true,count:cents.length,lowCents:cents[0],medianCents:cents.length%2?cents[middle]:Math.round((cents[middle-1]+cents[middle])/2),highCents:cents[cents.length-1],currency:'USD',basis:`${cents.length} past paid order item${cents.length===1?'':'s'} matching “${basis}”`};
 }
 function firstLine(value){return String(value||'').split(/\r?\n/).map(line=>line.trim()).find(Boolean)?.slice(0,400)||'';}
+/** AI teams a suggestion card may use for this record and account: the owning team's assistant, then the module fallback. */
+function pipelineAiTeams(module,team,user){
+ const preferred={sales:'sales',support:'support',buying:'buying',shipping:'orders'}[team],fallback=module==='leads'?'sales':'orders';
+ return [...new Set([preferred,fallback])].filter(key=>{const item=AI_TEAMS.find(entry=>entry.key===key);return !!item&&item.modules.includes(module)&&rank(user)>=item.minRole;});
+}
+/** The same rule as the assistant job routes: managers and administrators see every analysis; everyone else sees
+ * their own requests and automatic analyses only. A card's own pipeline analysis (queued by requestSuggestion from the
+ * fixed instruction and presence-flag snapshot, never free text) is shared with everyone who can open the record.
+ * Jobs must belong to this record and one of the pipeline's AI teams, and a manual record's analysis is shown below
+ * manager level only while the record is assigned to the viewer. */
+async function suggestionJobVisible(env,user,ctx,job,{pipelineOwned=false}={}){
+ if(!job||job.module!==ctx.module||String(job.record_id??job.recordId)!==String(ctx.id))return false;
+ if(!pipelineAiTeams(ctx.module,ctx.ownerTeam,user).includes(job.team))return false;
+ if(rank(user)>=3)return true;
+ if(!pipelineOwned&&String(job.owner_id??job.ownerId)!==user.id&&!Number(job.automatic))return false;
+ if(isManualRecordId(ctx.id)){const state=await optionalOne(env.OPS,'SELECT assigned_to FROM record_state WHERE module=? AND record_id=?',[ctx.module,ctx.id]);if(state?.assigned_to!==user.id)return false;}
+ return true;
+}
 async function suggestionView(env,user,ctx){
  const missing=missingDetails(ctx.module,ctx.facts,ctx.stage),stageKey=ctx.stage||'none';
  const view={notice:SUGGESTION_NOTICE,stage:stageKey,stageRevision:ctx.revision,team:ctx.ownerTeam,missing,nextAction:{text:nextActionFor(ctx.module,ctx.stage,missing),source:'rules'},draft:{text:draftFor(ctx.module,ctx.stage),source:'template'},priceHint:await priceHint(env,ctx.module,ctx.facts),ai:{status:'not_requested',jobId:null}};
@@ -205,8 +226,11 @@ async function suggestionView(env,user,ctx){
  view.ai={status:row.status==='linked'?'queued':row.status,jobId:row.job_id||null};
  if(row.job_id){
   let job=null;try{job=await getJob(env,row.job_id,user);}catch{job=null;}
+  // A card linked by someone else (or before an assignment change) never reveals an analysis this account cannot open.
+  if(job&&!await suggestionJobVisible(env,user,ctx,job,{pipelineOwned:row.status!=='linked'})){job=null;view.ai.jobId=null;}
   if(job){view.ai.status=job.status;
-   if(job.status==='completed'&&job.result){const result=job.result;view.ai.summary=String(result.summary||'').slice(0,1000);view.ai.suggestions=(result.suggestions||[]).slice(0,3).map(item=>String(item).slice(0,400));if(view.ai.suggestions[0])view.nextAction={text:view.ai.suggestions[0],source:'ai'};const line=firstLine(result.draft);if(line)view.draft={text:line,source:'ai'};}
+   // Model output is brand-filtered here as in the assistants: outside company names never reach the card.
+   if(job.status==='completed'&&job.result){const result=job.result,clean=value=>brandClean(env,value);view.ai.summary=clean(String(result.summary||'').slice(0,1000));view.ai.suggestions=(Array.isArray(result.suggestions)?result.suggestions:[]).slice(0,3).map(item=>clean(String(item).slice(0,400)));if(view.ai.suggestions[0])view.nextAction={text:view.ai.suggestions[0],source:'ai'};const line=clean(firstLine(result.draft));if(line)view.draft={text:line,source:'ai'};}
    else if(job.status==='completed')view.ai.status='unavailable';
    if(job.status==='failed')view.ai.error='The AI could not produce a suggestion. The rule-based suggestion is shown.';
    if(job.error_code==='AI_DAILY_LIMIT')view.ai.status='budget';
@@ -323,7 +347,7 @@ export async function previewPrecheck(env,user,module,id,{stage,action='set_stag
  const record=await readRecord(env,user,module,id),ctx=await loadContext(env,user,module,id,record),perms=permissions(ctx,user);
  let change;try{change=resolveChange(ctx,perms,{action,stage});}catch(error){if(error?.pipeline&&[403,409].includes(error.status))return {allowed:false,reason:error.message,outcome:null,findings:[]};throw error;}
  const sources=await precheckSources(env,module,id);
- return {allowed:true,...change&&{toStage:change.toStage,targetTeam:change.targetTeam},...runPrechecks({module,fromStage:ctx.stage,toStage:change.toStage,ownerTeam:ctx.ownerTeam,targetTeam:change.targetTeam,facts:ctx.facts,...sources})};
+ return {allowed:true,...change&&{toStage:change.toStage,targetTeam:change.targetTeam},...runPrechecks({module,fromStage:ctx.stage,toStage:change.toStage,ownerTeam:ctx.ownerTeam,targetTeam:change.targetTeam,facts:ctx.facts,...sources,canOverridePayment:perms.canOverridePayment})};
 }
 export async function mutatePipeline(env,user,input,{verifySession}={}){
  actor(user);fields(input,['action','requestId','module','recordId','expectedRevision','stage','acknowledgeWarnings','userId']);
@@ -344,7 +368,7 @@ export async function mutatePipeline(env,user,input,{verifySession}={}){
   reassignTo={id:person.id,name:String(person.name||'Team member').slice(0,200)};
  }else{
   const sources=await precheckSources(env,module,id);
-  precheck=runPrechecks({module,fromStage:ctx.stage,toStage:change.toStage,ownerTeam:ctx.ownerTeam,targetTeam:change.targetTeam,facts:ctx.facts,...sources});
+  precheck=runPrechecks({module,fromStage:ctx.stage,toStage:change.toStage,ownerTeam:ctx.ownerTeam,targetTeam:change.targetTeam,facts:ctx.facts,...sources,canOverridePayment:perms.canOverridePayment});
   if(precheck.outcome==='block'||(precheck.outcome==='warning'&&!acknowledged)){await recordRefusedPrecheck(env,user,ctx,change,precheck,requestId,acknowledged);return {ok:false,applied:false,reason:precheck.outcome==='block'?'blocked':'needs_acknowledgement',precheck,detail:changeDetail(ctx,change)};}
   const activated=(change.plan||[]).find(step=>step.status==='queued'&&!(step.current&&['queued','assigned'].includes(step.current.status)));
   if(activated){const pick=await pickCandidate(env,activated.team,time,staff);if(pick)candidate={...pick,team:activated.team};}
@@ -380,11 +404,7 @@ export async function savePipelineTags(env,user,input,{verifySession}={}){
 }
 
 /* ---------- AI suggestion cards ---------- */
-function aiTeamFor(module,team,user){
- const preferred={sales:'sales',support:'support',buying:'buying',shipping:'orders'}[team],fallback=module==='leads'?'sales':'orders';
- for(const key of [preferred,fallback]){const item=AI_TEAMS.find(entry=>entry.key===key);if(item&&item.modules.includes(module)&&rank(user)>=item.minRole)return key;}
- return null;
-}
+function aiTeamFor(module,team,user){return pipelineAiTeams(module,team,user)[0]||null;}
 function limit(value,fallback,min,max){const n=Number(value);return Number.isFinite(n)?Math.min(max,Math.max(min,Math.floor(n))):fallback;}
 async function budgetReached(env,p){
  const cap=limit(env.AI_DAILY_BUDGET,200,1,200),max=Math.min(cap,limit(p.maxPerDay,cap,1,cap));
@@ -414,7 +434,10 @@ export async function requestSuggestion(env,user,input,{verifySession}={}){
  ]).catch(storage);};
  // Reuse an analysis already queued or saved for this record at this stage (for example from the on-open or scheduled scan).
  const since=ctx.stageRow?.updated_at||new Date(Date.now()-86400000).toISOString();
- const reuse=await optionalOne(env.OPS,"SELECT id,team FROM ai_jobs WHERE module=? AND record_id=? AND created_at>=? AND status IN ('queued','running','completed') ORDER BY created_at DESC LIMIT 1",[module,id,since]);
+ // Only an analysis this account may open is reused: its own request or an automatic analysis (managers: any), from one of the pipeline's AI teams.
+ const teams=pipelineAiTeams(module,ctx.ownerTeam,user),manager=rank(user)>=3?1:0;
+ const candidate=teams.length?await optionalOne(env.OPS,`SELECT id,team,module,record_id,owner_id,automatic FROM ai_jobs WHERE module=? AND record_id=? AND created_at>=? AND status IN ('queued','running','completed') AND team IN (${teams.map(()=>'?').join(',')}) AND (?=1 OR owner_id=? OR automatic=1) ORDER BY created_at DESC LIMIT 1`,[module,id,since,...teams,manager,user.id]):null;
+ const reuse=candidate&&await suggestionJobVisible(env,user,ctx,candidate)?candidate:null;
  if(reuse){await save('linked',reuse.id,reuse.team,'Linked the current assistant analysis to the suggestion card.');return finish({created:false,linked:true});}
  const p=await policy(env);
  if(!p.enabled){await save('paused','','','Assistant automation is paused; rule-based suggestion shown.');return finish({created:false,paused:true});}

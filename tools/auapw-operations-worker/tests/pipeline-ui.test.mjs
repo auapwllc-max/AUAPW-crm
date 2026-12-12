@@ -27,7 +27,7 @@ function view(overrides = {}) {
   };
 }
 
-function sandbox(responses = {}) {
+function sandbox(responses = {}, extra = {}) {
   const requests = [], toasts = [], timers = [];
   const state = { type: 'record', module: 'leads', id: 'lead-1', tab: 'overview', data: { record: { id: 'lead-1', part_description: 'Engine', make: 'Toyota', year: '2015' }, activity: [] } };
   const select = { value: 'mgr-1' };
@@ -39,7 +39,8 @@ function sandbox(responses = {}) {
     renderRecordDrawer() { context.renders++; },
     api: async (path, options = {}) => { requests.push({ path, ...options }); const handler = responses[path.split('?')[0]]; if (!handler) throw new Error('unexpected ' + path); return handler(path, options); },
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: () => {},
-    crypto: { randomUUID: () => '11111111-1111-4111-8111-111111111111' }, Intl, JSON, Date, Math, Number, String, Set, Map, Promise, Array, Object, URLSearchParams, encodeURIComponent
+    crypto: { randomUUID: () => '11111111-1111-4111-8111-111111111111' }, Intl, JSON, Date, Math, Number, String, Set, Map, Promise, Array, Object, URLSearchParams, encodeURIComponent,
+    ...extra
   };
   vm.createContext(context);
   vm.runInContext(source, context);
@@ -157,4 +158,25 @@ test('opening a record loads the pipeline, requests a suggestion once and polls 
   await box.timers[0].fn(); await tick();
   assert.equal(box.requests.length, 2, 'signing out stops polling');
   box.state.module = 'tickets'; await box.context.loadPipelineRecord(box.state); assert.equal(box.requests.length, 2);
+});
+
+test('the reassign picker keeps the chosen person across re-renders until the reassignment is saved', async () => {
+  const listeners = {};
+  const document = { addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); } };
+  const members = [{ id: 'agent-1', name: 'Fixture Agent', online: true, isManager: false }, { id: 'agent-2', name: 'Fixture Second', online: false, isManager: false }, { id: 'mgr-1', name: 'Fixture Manager', online: false, isManager: true }];
+  const reassignable = () => view({ assignment: { teamLabel: 'Sales', presenceReady: true, owner: members[0], members }, permissions: { canAct: true, canAdvance: false, canReassign: true, isManager: true } });
+  const box = sandbox({ '/api/pipeline/actions': () => ({ view: reassignable() }) }, { document });
+  const selected = html => html.match(/<option value="([^"]+)" selected>/)?.[1];
+  box.state.pipeline = { view: reassignable(), loading: false };
+  assert.equal(selected(box.context.pipelineRecordHTML(box.state)), 'agent-1', 'the current owner is preselected');
+  for (const fn of listeners.change || []) fn({ target: { id: 'pipe-reassign', value: 'agent-2' } });
+  assert.equal(selected(box.context.pipelineRecordHTML(box.state)), 'agent-2', 'a re-render (presence, refresh) keeps the pick');
+  for (const fn of listeners.change || []) fn({ target: { id: 'something-else', value: 'mgr-1' } });
+  assert.equal(selected(box.context.pipelineRecordHTML(box.state)), 'agent-2', 'other selects do not change the pick');
+  box.state.pipeReassign = 'someone-who-left';
+  assert.equal(selected(box.context.pipelineRecordHTML(box.state)), 'agent-1', 'a pick that is no longer a member falls back to the owner');
+  box.state.pipeReassign = 'mgr-1';
+  await box.context.handlePipelineAction({ dataset: { pipelineAction: 'reassign' }, disabled: false }); await tick();
+  assert.equal(box.requests.at(-1)?.body?.userId, 'mgr-1');
+  assert.equal(box.state.pipeReassign, null, 'a saved reassignment clears the remembered pick');
 });

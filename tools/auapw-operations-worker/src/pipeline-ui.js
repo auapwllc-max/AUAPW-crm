@@ -54,7 +54,10 @@ function pipePresence(person){if(!person)return '';const state=person.online===n
 function pipeAssignCard(view,state){
  const card=view.assignment||{},owner=card.owner,members=card.members||[];
  const reassign=view.permissions.canReassign||(!view.chain.active&&view.permissions.isManager);
- const options=members.filter(member=>!member.isManager||view.permissions.canReassign).map(member=>`<option value="${esc(member.id)}" ${owner?.id===member.id?'selected':''}>${esc(member.name)}${member.online?' · online':''}</option>`).join('');
+ const choices=members.filter(member=>!member.isManager||view.permissions.canReassign);
+ // Keep the person the user picked across re-renders (presence, refreshes); default to the current owner.
+ const picked=choices.some(member=>member.id===state?.pipeReassign)?state.pipeReassign:owner?.id;
+ const options=choices.map(member=>`<option value="${esc(member.id)}" ${picked===member.id?'selected':''}>${esc(member.name)}${member.online?' · online':''}</option>`).join('');
  return `<section class="pipe-card" aria-label="Assigned to"><h3>Assigned to</h3><p class="pipe-owner">${owner?`${pipePresence(owner)}<strong>${esc(owner.name)}</strong>`:`<span class="pipe-muted">${view.chain.active?'Queued for the '+esc(card.teamLabel)+' team':'Not assigned'}</span>`}</p><p class="pipe-muted">${esc(card.teamLabel||'')} team${card.presenceReady===false?' · presence unavailable':''}</p>${members.length?`<ul class="pipe-members">${members.map(member=>`<li>${pipePresence(member)}${esc(member.name)}${member.isManager?' <small>manager</small>':''}</li>`).join('')}</ul>`:'<p class="pipe-muted">No members are assigned to this team yet.</p>'}${reassign&&options?`<div class="pipe-reassign"><label class="sr-only" for="pipe-reassign">Reassign to</label><select id="pipe-reassign">${options}</select><button type="button" class="btn small" data-pipeline-action="${view.chain.active?'reassign':'assign-record'}">Reassign</button></div>`:''}</section>`;
 }
 function pipeChainHTML(view){
@@ -139,7 +142,7 @@ async function pipeReassign(state,mode){
   try{
    if(mode==='reassign'){const result=await api('/api/pipeline/actions',{method:'POST',body:{action:'reassign_step',requestId:crypto.randomUUID(),module:state.module,recordId:state.id,expectedRevision:view.stage.revision,userId},quiet:true});if(epoch!==PIPE.epoch||!pipeCurrent(state))return;state.pipeline={view:result.view,loading:false,error:null,precheck:null};}
    else{const result=await api(`/api/records/${encodeURIComponent(state.module)}/${encodeURIComponent(state.id)}/action`,{method:'POST',body:{action:'assign',assignedTo:userId},quiet:true});if(epoch!==PIPE.epoch||!pipeCurrent(state))return;if(result.record&&state.data)state.data.record=result.record;await loadPipelineRecord(state,{suggest:false});}
-   toast('Assignment saved.');pipeRender(state);
+   state.pipeReassign=null;toast('Assignment saved.');pipeRender(state);
   }catch(error){toast(error.message||'The assignment could not be saved.',true);}
  });
 }
@@ -155,3 +158,6 @@ async function handlePipelineAction(element){
  if(action==='tag')return pipeToggleTag(state,element.dataset.tag);
  if(action==='reassign'||action==='assign-record')return pipeReassign(state,action);
 }
+if(typeof document!=='undefined'&&typeof document.addEventListener==='function')document.addEventListener('change',event=>{
+ const target=event.target;if(target?.id!=='pipe-reassign'||S.drawer?.type!=='record')return;S.drawer.pipeReassign=target.value;
+});

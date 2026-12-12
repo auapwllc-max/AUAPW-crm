@@ -175,11 +175,34 @@ function lgcFormChanges(form,item){
  }
  return changes;
 }
+function lgcShown(epoch){return epoch===LGC.epoch&&typeof S==='object'&&typeof S.route==='string'&&S.route.startsWith('logistics/');}
 async function lgcSend(path,body){
- if(LGC.busy)return null;LGC.busy=true;
+ // One logistics write at a time. A second one is refused out loud, never dropped silently.
+ if(LGC.busy){toast('Another logistics change is still saving. Try again in a moment.',true);return null;}
+ LGC.busy=true;const epoch=LGC.epoch;
  try{return await api(path,{method:'POST',body});}
- catch(error){toast(error.message||'The change could not be saved.',true);if(/changed|Reload/i.test(error.message||'')){await lgcLoad().catch(()=>null);lgcDraw();}return null;}
+ catch(error){
+  toast(error.message||'The change could not be saved.',true);
+  // Reload the latest shipments only while the Control Center is still the page on screen.
+  if(/changed|Reload/i.test(error.message||'')&&lgcShown(epoch)){const edits=lgcCaptureEdits();await lgcLoad().catch(()=>null);if(lgcShown(epoch)){lgcDraw();lgcRestoreEditor(edits);}}
+  return null;
+ }
  finally{LGC.busy=false;}
+}
+/** Unsaved values in an open shipment editor: only the fields the user changed from the shipment as loaded. */
+function lgcCaptureEdits(){
+ if(S.drawer?.type!=='logistics')return null;const id=S.drawer.id,form=document.querySelector('.drawer form[data-lgc-form="shipment"]'),item=lgcFindShipment(id);
+ if(!form||!item||form.dataset.id!==id)return null;
+ const active=document.activeElement,focus=active&&form.closest('.drawer')?.contains(active)?(active.name?`[name="${active.name}"]`:active.dataset?.task?`[data-lgc="task"][data-task="${active.dataset.task}"]`:null):null;
+ return {id,changes:lgcFormChanges(form,item),focus};
+}
+/** Redraws the open editor from the latest shipment and puts the user's unsaved field values back. */
+function lgcRestoreEditor(edits,notice=''){
+ if(!edits||S.drawer?.type!=='logistics'||S.drawer.id!==edits.id)return;
+ lgcRefreshEditor(edits.id,notice);
+ const form=document.querySelector('.drawer form[data-lgc-form="shipment"]');if(!form)return;
+ for(const [name,value] of Object.entries(edits.changes||{})){const field=form.elements?.namedItem?.(name);if(field&&'value' in field)field.value=value;}
+ if(edits.focus)document.querySelector('.drawer '+edits.focus)?.focus?.();
 }
 async function lgcSaveShipment(form){
  const id=form.dataset.id,item=lgcFindShipment(id);if(!item)return;
@@ -190,19 +213,19 @@ async function lgcSaveShipment(form){
  await lgcAfterWrite(result,id);
  toast('Shipment '+item.reference+' saved.');
 }
-async function lgcAfterWrite(result,id){
- const epoch=LGC.epoch;
+async function lgcAfterWrite(result,id,{keepEdits=false}={}){
+ const epoch=LGC.epoch,edits=keepEdits?lgcCaptureEdits():null;
  try{await lgcLoad();}catch{}
- if(epoch!==LGC.epoch)return;
- lgcDraw();
  if(result?.shipment?.orderId)LGC.portal.delete(result.shipment.orderId);
- if(id&&S.drawer?.type==='logistics'&&S.drawer.id===id)lgcRefreshEditor(id,lgcPipelineNotice(result));
+ if(!lgcShown(epoch))return;
+ lgcDraw();
+ if(id&&S.drawer?.type==='logistics'&&S.drawer.id===id){if(edits&&edits.id===id)lgcRestoreEditor(edits,lgcPipelineNotice(result));else lgcRefreshEditor(id,lgcPipelineNotice(result));}
 }
 async function lgcToggleTask(button){
  const id=button.dataset.id,item=lgcFindShipment(id);if(!item)return;
  button.disabled=true;
  const result=await lgcSend('/api/logistics/shipments',{action:'set_task',requestId:lgcRequestId(),shipmentId:id,expectedRevision:item.revision,task:button.dataset.task,done:button.dataset.done==='1'});
- button.disabled=false;if(result)await lgcAfterWrite(result,id);
+ button.disabled=false;if(result)await lgcAfterWrite(result,id,{keepEdits:true});
 }
 async function lgcCreateShipment(orderId,extra={}){
  const result=await lgcSend('/api/logistics/shipments',{action:'create',requestId:lgcRequestId(),orderId,...(Object.keys(extra).length?{changes:extra}:{})});
@@ -298,7 +321,9 @@ renderRoute=async function(options={}){
  const {path,query}=splitRoute(S.route),[type,key]=path.split('/');
  if(type!=='logistics'){pauseLogisticsView();return lgcBaseRenderRoute.call(this,options);}
  const request=++S.request;
- if(typeof pauseChatWorkspaceView==='function')pauseChatWorkspaceView();if(typeof pauseCrmView==='function')pauseCrmView();if(typeof pauseCollaborationView==='function')pauseCollaborationView();if(typeof clearTeamPresenceView==='function')clearTeamPresenceView();if(typeof pauseReviewsWorkspaceView==='function')pauseReviewsWorkspaceView();
+
+ // The same pause hooks the shell's router runs for every workspace that is not shown.
+ if(typeof pauseChatWorkspaceView==='function')pauseChatWorkspaceView();if(typeof pauseCrmView==='function')pauseCrmView();if(typeof pauseCollaborationView==='function')pauseCollaborationView();if(typeof clearTeamPresenceView==='function')clearTeamPresenceView();if(typeof pauseReviewsWorkspaceView==='function')pauseReviewsWorkspaceView();if(typeof pauseInventoryView==='function')pauseInventoryView();
  if(!options?.silent)$('#page').innerHTML='<div class="loading"><span class="spinner"></span>Loading workspace…</div>';
  try{await renderLogisticsWorkspace({view:key,params:new URLSearchParams(query),requestId:request});}
  catch(error){if(request===S.request&&S.user)$('#page').innerHTML=pageHeader('Workspace unavailable','The logistics view did not load.')+errorPanel(companyText(error.message));}

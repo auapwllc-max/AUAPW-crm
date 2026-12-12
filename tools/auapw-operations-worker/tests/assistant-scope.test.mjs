@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { chatMeta, sendChatMessage, getChatThread, listChatThreads } from '../src/chat.js';
-import { allowedAssistants, brandFilter, businessSummary, claimAssistant, assistantSystemPrompt, BRAND_LOCK } from '../src/assistant-scope.js';
+import { allowedAssistants, brandFilter, brandClean, businessSummary, claimAssistant, assistantSystemPrompt, BRAND_LOCK } from '../src/assistant-scope.js';
 import { getAlerts, coachingAlert } from '../src/oversight.js';
 import { runChatProvider } from '../src/chat-providers.js';
 
@@ -133,4 +133,25 @@ test('coaching alerts carry only the user\'s own pre-check codes, record id and 
  assert.ok(!JSON.stringify(coaching).includes(PII[0]),'finding messages are never forwarded');
  assert.equal((await getAlerts(f.env,STAFF,since)).alerts.filter(alert=>alert.kind==='coaching').length,1,'each user is coached only on their own moves');
  assert.equal(coachingAlert({id:'x',module:'leads',record_id:'1',to_stage:'won',outcome:'warning',findings_json:'not json',created_at:now}),null);
+});
+
+test('the brand filter sees through invisible characters, compatibility letters, look-alike letters and spelled-out names', async t => {
+ const clean=text=>brandFilter({},{reply:text}).result.reply,R='[outside company removed]';
+ const cases={'Try e​Bay':`Try ${R}`,'Try E-Bay':`Try ${R}`,'Try e bay':`Try ${R}`,'Try e.bay now':`Try ${R} now`,'Try ｅＢａｙ':`Try ${R}`,
+  'Try Rock Auto':`Try ${R}`,'Try R­ock⁠Auto':`Try ${R}`,'Try Amazоn':`Try ${R}`,'Try lkq or l.k.q':`Try ${R} or ${R}`,'iaa and IAAI':`${R} and ${R}`,
+  'try copart.com':`try ${R}`,'Wal-Mart or w a l m a r t':`${R} or ${R}`,'Napa Auto Parts':R,'please napa':`please ${R}`};
+ for(const [input,expected] of Object.entries(cases))assert.equal(clean(input),expected,JSON.stringify(input));
+ // Ordinary words, our own brand and a warehouse row number stay intact, and unchanged text keeps its original characters.
+ for(const text of ['Napa valley shop','The bay is calm; an amazing part','All Used Auto Parts Warehouse ships nationwide.','The part is on row 52.','Family 👨‍👩‍👧 photo','ﬁtment check'])assert.equal(clean(text),text);
+ assert.equal(brandFilter({},{reply:'Try e​Bay and LKQ'}).removed,2);
+ assert.equal(brandClean({},'Check Rock Auto first.'),`Check ${R} first.`);assert.equal(brandClean({},'Call the customer.'),'Call the customer.');
+ assert.equal(brandClean({AI_BLOCKED_BRANDS:'Example Yard'},'Ask example.yard'),`Ask ${R}`);
+ // Pathological input stays fast (no catastrophic backtracking).
+ const started=Date.now();clean('e . - _ '.repeat(800)+'x'.repeat(4000));assert.ok(Date.now()-started<500);
+});
+
+test('assistant replies redact vehicle identification numbers like other personal identifiers', async t => {
+ const f=fixture(t);f.state.reply='The VIN 1HGCM82633A004352 (lower: 1hgcm82633a004352) fits. Part number ABCDEFGHJKLMNPRST and order 12345678901234567 are kept.';
+ const result=await f.send(input(),SALES);assert.equal(result.status,'completed');
+ assert.equal(result.message.content,'The VIN [VIN redacted] (lower: [VIN redacted]) fits. Part number ABCDEFGHJKLMNPRST and order 12345678901234567 are kept.');
 });

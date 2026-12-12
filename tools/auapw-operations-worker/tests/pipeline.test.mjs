@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { SOURCE_COLUMNS } from '../src/schema.js';
 import { saveTeamSettings, getTeamSettings, getAlerts, getMyWork } from '../src/oversight.js';
-import { processJobs } from '../src/ai.js';
+import { processJobs, enqueueJob } from '../src/ai.js';
 import {
   LEAD_STAGES, ORDER_STAGES, RECORD_TAGS, SUGGESTION_NOTICE, chainPlan, containsCardNumber, mentionedDiscount, runPrechecks,
   getPipelineRecord, previewPrecheck, mutatePipeline, savePipelineTags, requestSuggestion, linkScheduledSuggestion,
@@ -317,4 +317,87 @@ test('suggestion snapshots carry only presence flags and part facts, and schedul
 test('pipeline storage failures surface a coded 503 instead of a partial view', async t => {
   const f = fixture(t); f.ops.exec('DROP TABLE ops_record_stages');
   await rejects(getPipelineRecord(f.env, ADMIN, 'leads', 'lead-1'), 503, 'PIPELINE_STORAGE_UNAVAILABLE');
+});
+
+const completeJob = (f, id, result) => f.ops.prepare("UPDATE ai_jobs SET status='completed',result_json=? WHERE id=?").run(JSON.stringify({ risks: [], missing: [], citations: [], ...result }), id);
+
+test('suggestion cards never reuse or reveal another account\'s private AI analysis', async t => {
+  const f = fixture(t); await teams(f);
+  // A manager's own analysis with a custom instruction (not automatic, not from the pipeline).
+  const mine = await enqueueJob(f.env, { team: 'sales', module: 'leads', recordId: 'lead-1', user: SALES_MGR, record: { id: 'lead-1', status: 'new' }, instruction: 'Manager-only coaching note', automatic: false });
+  completeJob(f, mine.job.id, { summary: 'MANAGER PRIVATE SUMMARY', suggestions: ['MANAGER PRIVATE NEXT STEP'], draft: 'MANAGER DRAFT' });
+  // An agent's request does not link the manager's job; it queues the pipeline's own analysis instead.
+  const agent = await requestSuggestion(f.env, SALES_B, { requestId: rid(), module: 'leads', recordId: 'lead-1' }, { verifySession: live(SALES_B) });
+  assert.notEqual(agent.linked, true);
+  assert.notEqual(agent.suggestion.ai.jobId, mine.job.id);
+  assert.doesNotMatch(JSON.stringify(agent), /MANAGER PRIVATE|MANAGER DRAFT/);
+  // A manager may reuse their own analysis; the linked card then stays private to accounts that may open it.
+  const f2 = fixture(t); await teams(f2);
+  const own = await enqueueJob(f2.env, { team: 'sales', module: 'leads', recordId: 'lead-1', user: SALES_MGR, record: { id: 'lead-1', status: 'new' }, instruction: 'Manager-only coaching note', automatic: false });
+  completeJob(f2, own.job.id, { summary: 'MANAGER PRIVATE SUMMARY', suggestions: ['MANAGER PRIVATE NEXT STEP'], draft: 'MANAGER DRAFT' });
+  const linked = await requestSuggestion(f2.env, SALES_MGR, { requestId: rid(), module: 'leads', recordId: 'lead-1' }, { verifySession: live(SALES_MGR) });
+  assert.equal(linked.linked, true); assert.equal(linked.suggestion.ai.jobId, own.job.id);
+  assert.equal(linked.suggestion.nextAction.text, 'MANAGER PRIVATE NEXT STEP');
+  for (const viewer of [SALES_A, SALES_B]) {
+    const view = await getPipelineRecord(f2.env, viewer, 'leads', 'lead-1');
+    assert.equal(view.suggestion.ai.jobId, null, viewer.id);
+    assert.equal(view.suggestion.ai.status, 'unavailable');
+    assert.equal(view.suggestion.nextAction.source, 'rules');
+    assert.doesNotMatch(JSON.stringify(view), /MANAGER PRIVATE|MANAGER DRAFT/);
+  }
+  assert.equal((await getPipelineRecord(f2.env, ADMIN, 'leads', 'lead-1')).suggestion.ai.jobId, own.job.id, 'administrators see every analysis');
+  // Jobs from an assistant team outside the pipeline's teams are never reused, even for an administrator.
+  const f3 = fixture(t); await teams(f3);
+  const other = await enqueueJob(f3.env, { team: 'buying', module: 'leads', recordId: 'lead-1', user: ADMIN, record: { id: 'lead-1' }, automatic: false });
+  const adminCard = await requestSuggestion(f3.env, ADMIN, { requestId: rid(), module: 'leads', recordId: 'lead-1' }, { verifySession: live(ADMIN) });
+  assert.notEqual(adminCard.suggestion.ai.jobId, other.job.id);
+});
+
+test('suggestion cards hide a manual record analysis from a former assignee and brand-filter model output', async t => {
+  const f = fixture(t); await teams(f);
+  // Automatic scheduled analyses are shared with everyone who can open the record, but outside company names are removed.
+  f.ops.prepare("INSERT INTO ai_jobs(id,team,module,record_id,owner_id,owner_name,owner_role,status,dedup_key,input_json,model,automatic,created_at,updated_at) VALUES('job-auto','sales','leads','lead-2','system','Scheduled','admin','queued','d','{}','m',1,?,?)").run(new Date().toISOString(), new Date().toISOString());
+  completeJob(f, 'job-auto', { summary: 'Compare with e​Bay listings.', suggestions: ['Check Rock Auto, then quote.', 'Call the customer.'], draft: 'Cheaper than ｅＢａｙ, we promise.\nThanks' });
+  assert.equal(await linkScheduledSuggestion(f.env, 'leads', 'lead-2', 'job-auto'), true);
+  const view = await getPipelineRecord(f.env, SALES_A, 'leads', 'lead-2');
+  assert.equal(view.suggestion.ai.jobId, 'job-auto');
+  assert.equal(view.suggestion.ai.summary, 'Compare with [outside company removed] listings.');
+  assert.deepEqual(view.suggestion.ai.suggestions, ['Check [outside company removed], then quote.', 'Call the customer.']);
+  assert.deepEqual(view.suggestion.nextAction, { text: 'Check [outside company removed], then quote.', source: 'ai' });
+  assert.deepEqual(view.suggestion.draft, { text: 'Cheaper than [outside company removed], we promise.', source: 'ai' });
+  assert.doesNotMatch(JSON.stringify(view.suggestion), /bay|Rock ?Auto/i);
+  // A manual lead's linked analysis disappears for an agent once the lead is reassigned away from them.
+  const id = 'manual-lead:' + crypto.randomUUID(), now = new Date().toISOString();
+  f.ops.prepare("INSERT INTO ops_manual_records(id,module,request_id,actor_id,actor_name,actor_role,payload_hash,record_json,items_json,receipt_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+    .run(id, 'leads', rid(), SALES_A.id, 'A', 'sales', 'a'.repeat(64), JSON.stringify({ id, origin: 'manual', status: 'new', make: 'Toyota', model: 'Camry', year: '2015' }), '[]', '{}', now, now);
+  assignRecord(f, 'leads', id, SALES_A.id);
+  const card = await requestSuggestion(f.env, SALES_A, { requestId: rid(), module: 'leads', recordId: id }, { verifySession: live(SALES_A) });
+  completeJob(f, card.job.id, { summary: 'Manual lead summary', suggestions: ['Manual next step'], draft: 'Manual draft' });
+  assert.equal((await getPipelineRecord(f.env, SALES_A, 'leads', id)).suggestion.nextAction.text, 'Manual next step');
+  assignRecord(f, 'leads', id, SALES_B.id);
+  const reassigned = await getPipelineRecord(f.env, SALES_B, 'leads', id);
+  assert.equal(reassigned.suggestion.nextAction.text, 'Manual next step', 'the pipeline analysis follows the record to its current assignee');
+  await rejects(getPipelineRecord(f.env, SALES_A, 'leads', id), 404);
+});
+
+test('an unpaid order is a hard block for agents; only a team manager or administrator can acknowledge it', async t => {
+  const f = fixture(t); await teams(f); available(f, SUPPORT_A);
+  f.insert('orders', { id: 'order-unpaid', order_number: 'U-1', status: 'pending', payment_status: 'unpaid', created_at: sourceTime(), ship_postal: '30301' });
+  assert.equal(runPrechecks({ module: 'orders', fromStage: null, toStage: 'paid', ownerTeam: 'sales', targetTeam: 'support', facts: { paid: false } }).outcome, 'block');
+  assert.equal(runPrechecks({ module: 'orders', fromStage: null, toStage: 'paid', ownerTeam: 'sales', targetTeam: 'support', facts: { paid: false }, canOverridePayment: true }).outcome, 'warning');
+  const preview = await previewPrecheck(f.env, SALES_A, 'orders', 'order-unpaid', { stage: 'paid' });
+  assert.equal(preview.outcome, 'block');
+  for (const acknowledgeWarnings of [false, true]) {
+    const refused = await change(f, SALES_A, { action: 'set_stage', module: 'orders', recordId: 'order-unpaid', expectedRevision: 0, stage: 'paid', acknowledgeWarnings });
+    assert.deepEqual({ applied: refused.applied, reason: refused.reason }, { applied: false, reason: 'blocked' });
+    assert.deepEqual(refused.precheck.findings.map(x => x.code + ':' + x.severity), ['payment_not_confirmed:block']);
+  }
+  assert.deepEqual(steps(f, 'orders', 'order-unpaid'), {}, 'no handoff chain starts');
+  assert.equal(f.ops.prepare("SELECT COUNT(*) n FROM ops_record_stages WHERE record_id='order-unpaid'").get().n, 0);
+  assert.equal(f.ops.prepare("SELECT COUNT(*) n FROM ops_stage_prechecks WHERE record_id='order-unpaid' AND outcome='block' AND applied=0").get().n, 2);
+  // A sales manager may confirm it after acknowledging the warning.
+  const warned = await change(f, SALES_MGR, { action: 'set_stage', module: 'orders', recordId: 'order-unpaid', expectedRevision: 0, stage: 'paid' });
+  assert.equal(warned.reason, 'needs_acknowledgement');
+  const confirmed = await change(f, SALES_MGR, { action: 'set_stage', module: 'orders', recordId: 'order-unpaid', expectedRevision: 0, stage: 'paid', acknowledgeWarnings: true });
+  assert.equal(confirmed.applied, true);
 });

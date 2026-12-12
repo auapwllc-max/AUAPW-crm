@@ -188,18 +188,26 @@ export function nextAlertCursor(cursor,sources){
  for(const source of sources){if(!source?.items?.length)continue;const newest=Math.max(...source.items.map(item=>Date.parse(item.at)).filter(Number.isFinite));if(!Number.isFinite(newest))continue;max=Math.max(max,newest);if(source.items.length>=ALERT_LIMIT)cap=Math.min(cap,newest);}
  return new Date(Math.max(Date.parse(cursor),Math.min(max,cap))).toISOString();
 }
+/** An ISO-8601 UTC time in the source commerce tables' "YYYY-MM-DD HH:MM:SS" text format (rounded down to the second). */
+export function sourceTimeText(iso){return String(iso).replace('T',' ').slice(0,19);}
 export async function getAlerts(env,user,since){
  actor(user);const start=alertCursor(since);if(start.start)return {cursor:start.cursor,alerts:[],intervalSeconds:20};
  const scope=await scopeFor(env,user),cursor=start.cursor,teams=new Set(scope.teams);
  const wantLeads=scope.admin||teams.has('sales'),wantOrders=scope.admin||['sales','buying','shipping'].some(team=>teams.has(team)),allMessages=scope.admin||scope.isManager;
- const [leads,orders,handoffs,messages,steps,coaching]=await Promise.all([
-  wantLeads?optional(env.READ,'SELECT id,created_at FROM parts_requests WHERE datetime(created_at)>=datetime(?) ORDER BY datetime(created_at),id LIMIT ?',[cursor,ALERT_LIMIT]):null,
-  wantOrders?optional(env.READ,'SELECT id,order_number,created_at FROM orders WHERE datetime(created_at)>=datetime(?) ORDER BY datetime(created_at),id LIMIT ?',[cursor,ALERT_LIMIT]):null,
-  optional(env.OPS,"SELECT id,module,record_id,department,updated_at FROM ops_deal_handoffs WHERE assigned_to=? AND status<>'completed' AND datetime(updated_at)>=datetime(?) ORDER BY updated_at,id LIMIT ?",[user.id,cursor,ALERT_LIMIT]),
-  optional(env.OPS,`SELECT m.id,m.module,m.record_id,m.actor_name,m.created_at FROM ops_record_messages m WHERE datetime(m.created_at)>=datetime(?) AND m.actor_id<>? ${allMessages?'':'AND EXISTS(SELECT 1 FROM record_state s WHERE s.module=m.module AND s.record_id=m.record_id AND s.assigned_to=?)'} ORDER BY m.created_at,m.id LIMIT ?`,allMessages?[cursor,user.id,ALERT_LIMIT]:[cursor,user.id,user.id,ALERT_LIMIT]),
-  optional(env.OPS,"SELECT id,module,record_id,team,updated_at FROM ops_handoff_steps WHERE assigned_to=? AND status='assigned' AND datetime(updated_at)>=datetime(?) ORDER BY updated_at,id LIMIT ?",[user.id,cursor,ALERT_LIMIT]),
-  optional(env.OPS,"SELECT id,module,record_id,to_stage,outcome,findings_json,created_at FROM ops_stage_prechecks WHERE actor_id=? AND outcome IN ('warning','block') AND datetime(created_at)>=datetime(?) ORDER BY created_at,id LIMIT ?",[user.id,cursor,ALERT_LIMIT])
+ // Raw column comparisons so each poll is an index range scan, never a datetime() full scan. Operations rows store
+ // ISO-8601 UTC (the cursor's own format); source commerce rows store "YYYY-MM-DD HH:MM:SS" UTC, so the cursor is
+ // given to them in that format. Source rows are re-checked below in case any were stored in another format.
+ const sourceCursor=sourceTimeText(cursor);
+ const [leadRows,orderRows,handoffs,messages,steps,coaching]=await Promise.all([
+  wantLeads?optional(env.READ,'SELECT id,created_at FROM parts_requests WHERE created_at>=? ORDER BY created_at,id LIMIT ?',[sourceCursor,ALERT_LIMIT]):null,
+  wantOrders?optional(env.READ,'SELECT id,order_number,created_at FROM orders WHERE created_at>=? ORDER BY created_at,id LIMIT ?',[sourceCursor,ALERT_LIMIT]):null,
+  optional(env.OPS,"SELECT id,module,record_id,department,updated_at FROM ops_deal_handoffs WHERE assigned_to=? AND status<>'completed' AND updated_at>=? ORDER BY updated_at,id LIMIT ?",[user.id,cursor,ALERT_LIMIT]),
+  optional(env.OPS,`SELECT m.id,m.module,m.record_id,m.actor_name,m.created_at FROM ops_record_messages m WHERE m.created_at>=? AND m.actor_id<>? ${allMessages?'':'AND EXISTS(SELECT 1 FROM record_state s WHERE s.module=m.module AND s.record_id=m.record_id AND s.assigned_to=?)'} ORDER BY m.created_at,m.id LIMIT ?`,allMessages?[cursor,user.id,ALERT_LIMIT]:[cursor,user.id,user.id,ALERT_LIMIT]),
+  optional(env.OPS,"SELECT id,module,record_id,team,updated_at FROM ops_handoff_steps WHERE assigned_to=? AND status='assigned' AND updated_at>=? ORDER BY updated_at,id LIMIT ?",[user.id,cursor,ALERT_LIMIT]),
+  optional(env.OPS,"SELECT id,module,record_id,to_stage,outcome,findings_json,created_at FROM ops_stage_prechecks WHERE actor_id=? AND outcome IN ('warning','block') AND created_at>=? ORDER BY created_at,id LIMIT ?",[user.id,cursor,ALERT_LIMIT])
  ]);
+ const floor=cursor.slice(0,19)+'.000Z',newSince=row=>{const at=isoTime(String(row.created_at||''));return !!at&&at>=floor;};
+ const leads=leadRows&&leadRows.filter(newSince),orders=orderRows&&orderRows.filter(newSince);
  const sources=[
   {kind:'lead',items:(leads||[]).map(row=>({key:'lead:'+row.id,kind:'lead',module:'leads',recordId:String(row.id),title:'New lead #'+row.id,at:isoTime(row.created_at)}))},
   {kind:'order',items:(orders||[]).map(row=>({key:'order:'+row.id,kind:'order',module:'orders',recordId:String(row.id),title:'New order '+(row.order_number?String(row.order_number).slice(0,60):'#'+row.id),at:isoTime(row.created_at)}))},

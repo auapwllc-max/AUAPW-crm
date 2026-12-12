@@ -2,6 +2,8 @@
  * payment, purchasing, publishing, or source-database mutation capability. */
 import { rank, MODULES } from './data.js';
 import { retrieveAssistantKnowledge, assistantKnowledgeCurrent, preloadAssistantKnowledge } from './knowledge.js';
+// A 17-character vehicle identification number (no I, O or Q) holding at least one digit and one letter.
+const VIN_PATTERN=/\b(?=[A-HJ-NPR-Z0-9]{0,16}\d)(?=[A-HJ-NPR-Z0-9]{0,16}[A-HJ-NPR-Z])[A-HJ-NPR-Z0-9]{17}\b/gi;
 export const AI_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 export const TEAMS = Object.freeze([
   {key:'sales',label:'Sales AI',module:'leads',modules:['leads','orders','customers','users','crm'],minRole:1,description:'Lead qualification, fitment questions, agent guidance, and follow-up drafts.'},
@@ -44,6 +46,7 @@ function text(value, max=1600) {
     .replace(/\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]+\b/g,'[credential redacted]')
     .replace(/\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}\b/g,'[credential redacted]')
     .replace(/\b\d{1,6}\s+(?:[A-Za-z0-9.'-]+\s+){1,6}(?:Street|St|Avenue|Ave|Road|Rd|Drive|Dr|Lane|Ln|Boulevard|Blvd|Court|Ct|Way|Parkway|Pkwy)\b(?:\s+(?:Apt|Suite|Unit)\s*[A-Za-z0-9-]+)?/gi,'[address redacted]')
+    .replace(VIN_PATTERN,'[VIN redacted]')
     .replace(/\b(?:\+?\d[\s().-]*){10,16}\b/g,'[number redacted]')
     .replace(/https?:\/\/[^\s<>"']+/gi,match=>{try{const url=new URL(match);url.search='';url.hash='';url.username='';url.password='';return url.toString();}catch{return '[URL redacted]';}})
     .slice(0,max);
