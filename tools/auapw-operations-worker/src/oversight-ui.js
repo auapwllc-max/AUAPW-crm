@@ -21,6 +21,8 @@ async function renderOversightWorkspace({view,requestId}){
  if(view==='rules')return renderOversightRules(current);
  return renderOversightMe(current);
 }
+/** Popat's sign-in work update: the person's own work, read through the same scoped endpoint as My work. */
+async function oversightWorkForPopat(){if(!oversightAllowed())return null;try{return await api('/api/oversight/me',{quiet:true});}catch{return null;}}
 async function renderOversightMe(current){
  const d=await api('/api/oversight/me');if(!current())return;const c=d.counts||{};
  const records=(d.records||[]).map(row=>`<li><button type="button" class="ovs-link" data-route="${esc(ovsRecordRoute(row.module,row.record_id))}">${esc(row.module==='orders'?'Order':'Lead')} #${esc(row.record_id)}</button><span class="badge ${row.status==='unreviewed'?'warn':''}">${esc(human(row.status))}</span><small>${esc(ovsTime(row.updated_at))}</small></li>`).join('');

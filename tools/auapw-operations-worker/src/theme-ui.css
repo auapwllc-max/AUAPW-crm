@@ -364,6 +364,19 @@ body:has(.inv-savebar) .toasts{bottom:150px}
 .mb-actions .mb-ask{border-color:var(--neon,#3d9bff);box-shadow:0 0 10px rgba(61,155,255,.3)}
 .mb-actions button:focus-visible{outline:2px solid var(--neon,#3d9bff);outline-offset:2px}
 @media(max-width:700px){.motor-buddy{left:8px;bottom:70px}.mb-figure{height:120px}.mb-bubble{max-width:200px;font-size:12.5px}}
+/* Sign-in welcome: Popat big in the middle of the screen with the work update. */
+.motor-buddy.is-welcome{left:0;right:0;top:0;bottom:0;z-index:110;display:flex;align-items:center;justify-content:center;padding:24px;background:radial-gradient(circle at 50% 45%,rgba(20,32,48,.72),rgba(4,6,9,.86));pointer-events:auto;transform:none;opacity:1;transition:opacity .45s ease}
+.motor-buddy.is-welcome.is-leaving{opacity:0;transform:none}
+.is-welcome .mb-walker{align-items:center;gap:22px;animation:mb-pop .55s cubic-bezier(.2,1.4,.4,1) both}
+.is-welcome .mb-figure{height:min(62vh,460px)}
+.is-welcome .mb-bubble{align-self:center;max-width:min(440px,52vw);padding:18px 20px 14px;font-size:17px;border-color:var(--neon,#3d9bff);box-shadow:0 0 0 4px rgba(61,155,255,.18),0 18px 48px rgba(0,0,0,.55)}
+.is-welcome .mb-bubble:before{top:50%;bottom:auto;margin-top:-7px}
+.is-welcome .mb-name{font-size:13px}
+.is-welcome .mb-actions button{font-size:14px;padding:7px 14px}
+.mb-actions .mb-open-work,.mb-actions .mb-done{border-color:var(--neon,#3d9bff);box-shadow:0 0 10px rgba(61,155,255,.3)}
+.mb-hint{display:block;margin-top:6px;color:#9fb0c2;font-size:12px}
+@keyframes mb-pop{0%{opacity:0;transform:scale(.55) translateY(40px)}100%{opacity:1;transform:none}}
+@media(max-width:700px){.is-welcome .mb-walker{flex-direction:column;gap:10px}.is-welcome .mb-figure{height:min(38vh,260px)}.is-welcome .mb-bubble{max-width:92vw;font-size:15px}.is-welcome .mb-bubble:before{display:none}}
 [data-motion="paused"] .motor-buddy *{animation:none!important}[data-motion="paused"] .motor-buddy{transition:opacity .3s}
 @media(prefers-reduced-motion:reduce){.motor-buddy *{animation:none!important}.motor-buddy{transition:opacity .3s}}
 

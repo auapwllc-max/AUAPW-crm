@@ -250,8 +250,8 @@ const MOTOR_BUDDY_LINES=[
  ['oversight','stand','Here’s your work for today. Start with the oldest items.'],
  ['records/users','stand','Give each teammate only the access their job needs.']
 ];
-const MOTOR_BUDDY_OFF='auapw-buddy-off',MOTOR_BUDDY_SEEN='auapw-buddy-seen';
-let motorBuddyTimers=[],motorBuddyRoute=null;
+const MOTOR_BUDDY_OFF='auapw-buddy-off',MOTOR_BUDDY_SEEN='auapw-buddy-seen',MOTOR_BUDDY_WELCOME='auapw-popat-welcome';
+let motorBuddyTimers=[],motorBuddyRoute=null,motorBuddyWasIn=false,motorBuddyQuietUntil=0;
 function motorBuddyLine(hash){
  const route=motorRoute(hash),hit=MOTOR_BUDDY_LINES.find(([prefix])=>route===prefix||route.startsWith(prefix+'/'));
  return hit?{key:hit[0],figure:hit[1],text:hit[2]}:{key:route.split('/')[0]||'overview',figure:'stand',text:'Need help? Click me, or ask me anything about your AUAPW work.'};
@@ -291,6 +291,7 @@ function motorRowSummary(row){
 function motorBuddyReadRow(row){
  const summary=motorRowSummary(row);if(!summary)return;
  const text=`Reading this row: ${summary}.`;
+ const shown=typeof document!=='undefined'&&document.getElementById('motor-buddy');if(shown&&!shown.hidden&&shown.classList.contains('is-welcome'))return;
  motorBuddyGo(true,{figure:'wrench',key:'row',text,reading:true});
 }
 function motorBuddyStore(kind,value){try{if(typeof sessionStorage==='undefined')return null;if(value===undefined)return sessionStorage.getItem(kind);sessionStorage.setItem(kind,value);}catch{}return null;}
@@ -309,11 +310,16 @@ function motorBuddyGo(force,custom){
  if(typeof document==='undefined'||!document.body)return;
  const signedIn=document.querySelector('.sidebar [data-route]')&&!document.querySelector('#auth-view:not(.hidden)');
  let el=document.getElementById('motor-buddy');
- if(!signedIn||motorBuddyStore(MOTOR_BUDDY_OFF)==='1'){if(el&&!el.hidden)motorBuddyHide(el);return;}
+ // Signing out (not a page reload, which also starts on the sign-in screen) means the next sign-in gets the welcome again.
+ if(!signedIn){if(motorBuddyWasIn){motorBuddyWasIn=false;motorBuddyStore(MOTOR_BUDDY_WELCOME,'');}if(el&&!el.hidden)motorBuddyHide(el);return;}
+ motorBuddyWasIn=true;
+ if(!force&&!motorBuddyStore(MOTOR_BUDDY_WELCOME)){motorBuddyStore(MOTOR_BUDDY_WELCOME,'1');motorBuddyWelcome();return;}
+ if(!force&&Date.now()<motorBuddyQuietUntil)return;
+ if(motorBuddyStore(MOTOR_BUDDY_OFF)==='1'){if(el&&!el.hidden)motorBuddyHide(el);return;}
  const line=custom||motorBuddyLine(location.hash);
  if(!force){
   // While Popat is saying something or listening, a page change does not replace his words.
-  if(el&&!el.hidden&&(el.classList.contains('is-listening')||(el.classList.contains('is-talking')&&typeof voiceSpeaking==='function'&&voiceSpeaking())))return;
+  if(el&&!el.hidden&&(el.classList.contains('is-welcome')||el.classList.contains('is-listening')||(el.classList.contains('is-talking')&&typeof voiceSpeaking==='function'&&voiceSpeaking())))return;
   if(line.key===motorBuddyRoute)return;motorBuddyRoute=line.key;
   if(motorRoute(location.hash)==='assistant/chat')return;
   const seen=(motorBuddyStore(MOTOR_BUDDY_SEEN)||'').split('|');if(seen.includes(line.key))return;
@@ -344,10 +350,55 @@ function motorBuddyEnsure(){
   if(t.closest('.mb-close')){if(typeof voiceStop==='function')try{voiceStop();}catch{}motorBuddyStore(MOTOR_BUDDY_OFF,'1');motorBuddyHide(el);return;}
   if(t.closest('.mb-ask')){motorBuddyHide(el);return;}
   if(t.closest('.mb-rename')){if(typeof popatRename==='function')popatRename();return;}
+  if(t.closest('.mb-done')||t===el){if(el.classList.contains('is-welcome'))motorBuddyWelcomeDone(el);return;}
+  if(t.closest('.mb-open-work')){motorBuddyWelcomeDone(el);return;}
   if(t.closest('.mb-talk')){motorBuddyTalkToMe();return;}
   if(t.closest('.mb-figure')){motorBuddyClear();el.classList.remove('is-leaving','is-walking');el.classList.add('is-in','is-said');const ms=motorBuddySpeak(el,el.dataset.line||'',true);motorBuddyLater(ms+6000,()=>motorBuddyLeave(el));}
  });
  return el;
+}
+/** Popat's sign-in greeting: who he is, then the person's own work update in plain words. */
+function popatWelcomeText(work,{assistant='AUAPW Popat',person='',hour=12}={}){
+ const part=hour<12?'Good morning':hour<17?'Good afternoon':'Good evening';
+ const first=String(person||'').trim().split(/\s+/)[0].replace(/[^\p{L}\p{N}'.-]/gu,'').slice(0,30);
+ const hello=`Hi, I'm ${assistant}, your assistant. ${part}${first?', '+first:''}.`;
+ if(!work||typeof work!=='object'||!work.counts)return `${hello} I couldn't load your work update just now.`;
+ const c=work.counts,n=v=>Math.max(0,Math.floor(Number(v))||0),many=(k,word)=>`${k} ${word}${k===1?'':'s'}`;
+ const overdue=(Array.isArray(work.followups)?work.followups:[]).filter(row=>row&&row.overdue).length;
+ const parts=[];
+ if(n(c.leadsOpen))parts.push(many(n(c.leadsOpen),'open lead')+(n(c.leadsUnreviewed)?`, ${n(c.leadsUnreviewed)} not reviewed yet`:''));
+ if(n(c.ordersOpen))parts.push(many(n(c.ordersOpen),'open order'));
+ if(n(c.handoffs))parts.push(many(n(c.handoffs),'handoff')+' waiting for you');
+ if(n(c.followups))parts.push(many(n(c.followups),'follow-up')+(overdue?`, ${overdue} overdue`:''));
+ if(!parts.length)return `${hello} You're all caught up: no open leads, orders, handoffs or follow-ups are assigned to you.`;
+ const next=overdue?'Start with the overdue follow-up.':n(c.leadsUnreviewed)?'Start by reviewing your new leads.':n(c.handoffs)?'Start with the handoff waiting for you.':'Keep the open work moving.';
+ return `${hello} Here is your work update: ${parts.join('; ')}. ${next}`;
+}
+/** After sign-in Popat comes to the middle of the screen, big, says hello and reads the work update. */
+async function motorBuddyWelcome(){
+ const name=motorBuddyName();
+ const el=motorBuddyStand(`Hi, I'm ${name}, your assistant. One moment, I'm checking your work…`,'is-welcome');if(!el)return;
+ const actions=el.querySelector('.mb-actions');
+ if(actions&&!actions.querySelector('.mb-done')){
+  const canWork=typeof oversightAllowed==='function'&&oversightAllowed();
+  actions.insertAdjacentHTML('afterbegin',`${canWork?'<button type="button" class="mb-open-work" data-route="oversight/me">Open my work</button>':''}<button type="button" class="mb-done">Got it</button>`);
+ }
+ let work=null;try{if(typeof oversightWorkForPopat==='function')work=await oversightWorkForPopat();}catch{work=null;}
+ if(el.hidden||!el.classList.contains('is-welcome'))return;
+ const person=typeof S!=='undefined'?(S.user?.name||''):'';
+ const text=popatWelcomeText(work,{assistant:name,person,hour:new Date().getHours()});
+ el.dataset.line=text;const box=el.querySelector('.mb-text');if(box)box.textContent=text;
+ let spoke=false;if(typeof voiceSpeak==='function')try{spoke=!!voiceSpeak(text,{fromPopat:true});}catch{spoke=false;}
+ if(spoke)el.classList.add('is-talking');
+ else if(box)box.insertAdjacentHTML('beforeend','<small class="mb-hint">Tap me to hear this.</small>');
+ el.querySelector('.mb-done')?.focus?.({preventScroll:true});
+}
+// "Open my work" keeps its data-route, so the app's own router opens the page.
+function motorBuddyWelcomeDone(el){
+ if(typeof voiceStop==='function')try{voiceStop();}catch{}
+ motorBuddyClear();el.classList.remove('is-welcome','is-talking','is-word','is-said');el.classList.add('is-leaving');
+ motorBuddyQuietUntil=Date.now()+20000;
+ motorBuddyLater(700,()=>{el.querySelectorAll('.mb-done,.mb-open-work').forEach(button=>button.remove());motorBuddyHide(el);});
 }
 /** Popat stands still at his spot (no walk) on the current page's figure, ready to talk or listen. */
 function motorBuddyStand(text,extra){
@@ -358,7 +409,8 @@ function motorBuddyStand(text,extra){
  const line=motorBuddyLine(location.hash),showing=!el.hidden&&el.classList.contains('is-in')&&!el.classList.contains('is-leaving');
  const figure=showing?(['stand','wrench','spanner'].find(f=>el.classList.contains('is-'+f))||line.figure):line.figure;
  if(!showing||!el.querySelector('.mb-text')){el.innerHTML=motorBuddyMarkup(figure);}
- el.className=`motor-buddy is-${figure} is-in is-said${extra?' '+extra:''}`;
+ const welcome=extra!=='is-welcome'&&showing&&el.classList.contains('is-welcome');
+ el.className=`motor-buddy is-${figure} is-in is-said${welcome?' is-welcome':''}${extra?' '+extra:''}`;
  const side=document.querySelector('.sidebar');const left=side&&getComputedStyle(side).display!=='none'?Math.round(side.getBoundingClientRect().right):0;
  el.style.setProperty('--mb-left',`${left}px`);el.hidden=false;
  if(text!=null){el.dataset.line=text;el.querySelector('.mb-text').textContent=text;}
@@ -378,7 +430,7 @@ function motorBuddyWord(){
 /** The voice finished: close his mouth and let him walk off a bit later. */
 function motorBuddyQuiet(){
  const el=typeof document!=='undefined'&&document.getElementById('motor-buddy');if(!el||el.hidden)return;
- el.classList.remove('is-talking','is-word');motorBuddyClear();motorBuddyLater(6000,()=>motorBuddyLeave(el));
+ el.classList.remove('is-talking','is-word');if(el.classList.contains('is-welcome'))return;motorBuddyClear();motorBuddyLater(6000,()=>motorBuddyLeave(el));
 }
 /** The microphone is on: Popat turns his ear to you, then shows what he heard. */
 function motorBuddyListening(on,heard){
@@ -405,7 +457,7 @@ function motorBuddyTalkToMe(){
 }
 function motorBuddyLeave(el){
  if(el.matches(':hover,:focus-within'))return motorBuddyLater(2500,()=>motorBuddyLeave(el));
- el.classList.remove('is-said','is-talking');el.classList.add('is-leaving','is-walking');
+ el.classList.remove('is-said','is-talking','is-welcome');el.classList.add('is-leaving','is-walking');
  motorBuddyLater(2600,()=>motorBuddyHide(el));
 }
 installMotorTheme();

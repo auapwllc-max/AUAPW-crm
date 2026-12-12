@@ -164,3 +164,23 @@ test('Popat talks from his mouth and listens: voice hooks are safe without a pag
   assert.match(css, /@media\(prefers-reduced-motion:reduce\)\{\.motor-buddy \*\{animation:none!important\}/);
   assert.match(css, /\[data-motion="paused"\] \.motor-buddy \*\{animation:none!important\}/);
 });
+
+test('Popat welcome: says hi as your assistant and reads the person\'s own work update in plain words', () => {
+  const context = load();
+  const work = { counts: { leadsOpen: 3, leadsUnreviewed: 1, ordersOpen: 2, handoffs: 1, followups: 2 }, followups: [{ overdue: 1 }, { overdue: 0 }] };
+  assert.equal(context.popatWelcomeText(work, { assistant: 'Sales Popat', person: 'Pat Example', hour: 9 }),
+    "Hi, I'm Sales Popat, your assistant. Good morning, Pat. Here is your work update: 3 open leads, 1 not reviewed yet; 2 open orders; 1 handoff waiting for you; 2 follow-ups, 1 overdue. Start with the overdue follow-up.");
+  assert.equal(context.popatWelcomeText({ counts: { leadsOpen: 1, leadsUnreviewed: 1 } }, { assistant: 'Admin Popat', person: '', hour: 14 }),
+    "Hi, I'm Admin Popat, your assistant. Good afternoon. Here is your work update: 1 open lead, 1 not reviewed yet. Start by reviewing your new leads.");
+  assert.match(context.popatWelcomeText({ counts: { handoffs: null, followups: null } }, { hour: 20 }), /Good evening\. You're all caught up/);
+  assert.match(context.popatWelcomeText(null), /couldn't load your work update/);
+  assert.doesNotMatch(context.popatWelcomeText({ counts: {} }, { person: '<img src=x>' }), /[<>]/, 'the name is plain text');
+  assert.match(code, /motorBuddyStore\(MOTOR_BUDDY_WELCOME,'1'\);motorBuddyWelcome\(\)/, 'once per sign-in');
+  assert.match(code, /if\(motorBuddyWasIn\)\{motorBuddyWasIn=false;motorBuddyStore\(MOTOR_BUDDY_WELCOME,''\);\}/, 'only a real sign-out resets it, not a reload');
+  assert.match(code, /oversightWorkForPopat\(\)/, 'the update comes from the My work module');
+  const oversight = readFileSync(new URL('../src/oversight-ui.js', import.meta.url), 'utf8');
+  assert.match(oversight, /async function oversightWorkForPopat\(\)\{if\(!oversightAllowed\(\)\)return null;try\{return await api\('\/api\/oversight\/me',\{quiet:true\}\)/, 'scoped on the server, only for people who can open My work');
+  assert.match(code, /class="mb-open-work" data-route="oversight\/me"/, 'the app router opens My work');
+  assert.match(css, /\.motor-buddy\.is-welcome\{[^}]*z-index:110[^}]*pointer-events:auto/);
+  assert.match(css, /\.is-welcome \.mb-figure\{height:min\(62vh,460px\)\}/);
+});
