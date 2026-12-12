@@ -26,6 +26,7 @@ const SECURITY = {
  'x-robots-tag':'noindex, nofollow, noarchive',
 };
 const CSRF_COOKIE='__Host-auapw_ops_csrf';
+const RECORD_PORTALS=Object.freeze({sales:'Sales agent',invoice:'Invoice',customer:'Customer & support',fulfilment:'Buying & shipping'});
 function cookies(request){const result={};for(const s of (request.headers.get('cookie')||'').split(';')){const i=s.indexOf('=');if(i>0)result[s.slice(0,i).trim()]=s.slice(i+1).trim();}return result;}
 function token(){return Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');}
 function safeEqual(a,b){if(typeof a!=='string'||typeof b!=='string'||a.length!==64||b.length!==64)return false;let d=0;for(let i=0;i<64;i++)d|=a.charCodeAt(i)^b.charCodeAt(i);return d===0;}
@@ -324,7 +325,17 @@ async function handleApi(request,env,ctx,url){
  if(path==='/api/activity'&&request.method==='GET')return json(await activityList(env,user,url.searchParams),200,headers);
  if(path==='/api/reports'&&request.method==='GET')return json(await reports(env,user,url.searchParams),200,headers);
  if(path==='/api/activity'&&request.method==='POST'){
-  const input=await body(request);if(input.action!=='close')fail('Only record-close events can be submitted by the browser.');moduleFor(input.module,user);
+  const input=await body(request);
+  if(input.action==='portal'){
+   // One event per record view and portal: which of the four record portals a person opened.
+   moduleFor(input.module,user);if(!['leads','orders'].includes(input.module))fail('Record portals are available for leads and orders only.');
+   const portal=Object.hasOwn(RECORD_PORTALS,String(input.portal||''))?RECORD_PORTALS[input.portal]:null;if(!portal)fail('Choose a record portal.');
+   const view=await one(env.OPS,"SELECT id FROM events WHERE id=? AND actor_id=? AND module=? AND record_id=? AND action='record_opened'",[String(input.viewId||''),user.id,input.module,String(input.recordId)]);
+   if(!view)fail('The record-open event was not found.',404);
+   const saved=await run(env.OPS,'INSERT OR IGNORE INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,outcome,detail) VALUES(?,?,?,?,?,?,?,?,?)',['portal:'+view.id+':'+input.portal,user.id,user.name,user.role,'record_portal_viewed',input.module,String(input.recordId),'opened',`Opened the ${portal} portal. view:${view.id}`]);
+   return json({ok:true,duplicate:!saved.meta?.changes},200,headers);
+  }
+  if(input.action!=='close')fail('Only record-close and record-portal events can be submitted by the browser.');moduleFor(input.module,user);
   const opened=await one(env.OPS,"SELECT id,created_at FROM events WHERE id=? AND actor_id=? AND module=? AND record_id=? AND action='record_opened'",[String(input.viewId||''),user.id,input.module,String(input.recordId)]);
   if(!opened)fail('The record-open event was not found.',404);
   const prior=await one(env.OPS,"SELECT id FROM events WHERE action='record_closed' AND detail=?",['view:'+opened.id]);if(prior)return json({ok:true,duplicate:true},200,headers);

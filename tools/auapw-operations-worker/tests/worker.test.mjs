@@ -271,6 +271,28 @@ test('record views, confirmed outcomes and close events remain distinct; source 
   assert.ok(f.env.READ.queries.every(q=>/^\s*SELECT\b/i.test(q.query)));
 });
 
+test('record portal views are recorded once per view and portal, only against the caller\'s own record-open event',async t=>{
+  const f=fixture(USERS.sales);t.after(()=>f.close());
+  const opened=(await f.call('/api/records/leads/lead-1')).data;assert.ok(opened.viewId);
+  const body={action:'portal',module:'leads',recordId:'lead-1',viewId:opened.viewId,portal:'sales'};
+  const first=await f.call('/api/activity',{method:'POST',body});assert.equal(first.response.status,200);assert.equal(first.data.duplicate,false);
+  const again=await f.call('/api/activity',{method:'POST',body});assert.equal(again.response.status,200);assert.equal(again.data.duplicate,true);
+  assert.equal((await f.call('/api/activity',{method:'POST',body:{...body,portal:'fulfilment'}})).response.status,200);
+  const rows=f.ops.prepare("SELECT actor_id,module,record_id,outcome,detail FROM events WHERE action='record_portal_viewed' ORDER BY detail").all();
+  assert.equal(rows.length,2);assert.ok(rows.every(row=>row.actor_id===USERS.sales.id&&row.module==='leads'&&row.record_id==='lead-1'&&row.outcome==='opened'));
+  assert.match(rows[0].detail,/^Opened the Buying & shipping portal\. view:/);assert.match(rows[1].detail,/^Opened the Sales agent portal\. view:/);
+  for(const bad of [{...body,portal:'payments'},{...body,portal:'__proto__'},{...body,portal:'toString'},{...body,module:'tickets'}])assert.equal((await f.call('/api/activity',{method:'POST',body:bad})).response.status,400,JSON.stringify(bad));
+  assert.equal((await f.call('/api/activity',{method:'POST',body:{...body,viewId:'not-a-view'}})).response.status,404);
+  assert.equal((await f.call('/api/activity',{method:'POST',body:{...body,recordId:'lead-2'}})).response.status,404,'a view of another record does not count');
+  f.ops.prepare('INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,outcome) VALUES(?,?,?,?,?,?,?,?)').run('foreign-view','other-sales','Other fixture agent','sales','record_opened','leads','lead-1','opened');
+  assert.equal((await f.call('/api/activity',{method:'POST',body:{...body,viewId:'foreign-view'}})).response.status,404,'another person\'s view cannot be reused');
+  assert.equal((await f.call('/api/activity',{method:'POST',body,origin:'https://foreign.example'})).response.status,403);
+  assert.equal((await f.call('/api/activity',{method:'POST',body,csrf:false})).response.status,403);
+  assert.equal(f.ops.prepare("SELECT count(*) n FROM events WHERE action='record_portal_viewed'").get().n,2);
+  assert.equal((await f.call('/api/activity',{method:'POST',body:{...body,action:'open'}})).response.status,400);
+  assert.ok(f.env.READ.queries.every(q=>/^\s*SELECT\b/i.test(q.query)));
+});
+
 test('individual report scope cannot be widened by supplying another actor',async t=>{
   const f=fixture(USERS.sales);t.after(()=>f.close());
   f.ops.prepare('INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,outcome) VALUES(?,?,?,?,?,?,?,?)').run('other-event','other-sales','Other fixture agent','sales','record_opened','leads','lead-1','opened');

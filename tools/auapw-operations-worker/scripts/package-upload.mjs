@@ -25,6 +25,7 @@ export const SOURCE_INPUT_NAMES = Object.freeze([
   'src/collaboration-ui.js', 'src/collaboration-ui.css', 'collaboration-schema.sql',
   'src/oversight-ui.js', 'src/oversight-ui.css', 'oversight-schema.sql',
   'src/pipeline-ui.js', 'src/pipeline-ui.css', 'pipeline-schema.sql',
+  'src/record-portal-ui.js', 'src/record-portal-ui.css',
   'src/theme-ui.js', 'src/theme-ui.css',
   '../../lib/knowledge-starters.ts', '../../lib/knowledge-policy.ts',
   'scripts/build.mjs', 'scripts/generate-knowledge.mjs', '../../docs/AUAPW_MASTER_REQUIREMENTS_INDEX.md',
