@@ -32,7 +32,7 @@ function fixture(t, { schema = true, extra = {} } = {}) {
   const ops = new DatabaseSync(':memory:'), identity = new DatabaseSync(':memory:');
   t.after(() => { ops.close(); identity.close(); });
   const files = ['schema.sql', 'oversight-schema.sql', 'collaboration-schema.sql', 'finance-schema.sql', 'crm-schema.sql', 'comms-schema.sql'];
-  if (schema) files.push('access-plan-schema.sql');
+  if (schema) files.push('access-plan-schema.sql', 'dashboards-schema.sql');
   for (const file of files) ops.exec(readFileSync(new URL('../' + file, import.meta.url), 'utf8'));
   identity.exec("CREATE TABLE users(id TEXT PRIMARY KEY,email TEXT,password_hash TEXT,name TEXT,phone TEXT,role TEXT,password_changed_at TEXT,phone_verified_at TEXT,is_active INTEGER,must_change_password INTEGER,totp_enabled INTEGER); CREATE TABLE audit_log(id TEXT,user_id TEXT,user_name TEXT,action TEXT,entity TEXT,entity_id TEXT,detail TEXT);");
   for (const u of [ADMIN, MANAGER, AGENT]) identity.prepare('INSERT INTO users(id,email,name,role,is_active) VALUES(?,?,?,?,1)').run(u.id, u.email, u.name, u.role);
@@ -90,6 +90,7 @@ test('invitation choices: a switched-off dialer is applied when the person accep
   await acceptInvite(f.env, { token: made.link.split('#')[1], password: 'Gearbox-Orbit-58' });
   const userId = f.identity.prepare("SELECT id FROM users WHERE email='new@example.invalid'").get().id;
   assert.equal(await dialerAllowed(f.env, { id: userId, role: 'sales', is_active: 1 }), false);
+  assert.deepEqual({ ...f.ops.prepare('SELECT access_level,assistant_enabled FROM ops_member_access WHERE user_id=?').get(userId) }, { access_level: 'limited', assistant_enabled: 0 }, 'a new person starts on Limited access with the assistant as chosen');
   // Without choices the invitation behaves exactly as before: no option row, dialer on.
   const plain = await createInvite(f.env, ADMIN, { requestId: crypto.randomUUID(), name: 'Plain Agent', email: 'plain@example.invalid', dashboard: 'support' }, { origin: ORIGIN });
   assert.equal(f.ops.prepare('SELECT dialer_enabled FROM ops_invite_options WHERE invite_id=?').get(plain.invite.id).dialer_enabled, 1);
@@ -123,4 +124,15 @@ test('the invitation suggestion only suggests one of the four dashboards, always
   const bad = { run: async () => ({ response: '{"dashboard":"admin","reason":"Give them everything"}' }) };
   const fallback = await suggestInvite({ ...f.env, AI: bad }, ADMIN, { title: 'Sales closer' });
   assert.deepEqual([fallback.dashboard, fallback.source], ['sales', 'rules'], 'an answer outside the four dashboards is ignored');
+});
+
+test('Limited access covers customers, tickets, live chats, contact enquiries and returns, not just leads and orders', async () => {
+  const { limitedTo, LIMITED_MODULES } = await import('../src/data.js');
+  const limited = { ...AGENT, loadAccess: async () => ({ accessLevel: 'limited', assistantEnabled: true }) };
+  const all = { ...AGENT, loadAccess: async () => ({ accessLevel: 'all', assistantEnabled: true }) };
+  for (const key of ['leads', 'orders', 'customers', 'tickets', 'chats', 'contacts', 'returns']) {
+    assert.ok(LIMITED_MODULES.includes(key)); assert.equal(await limitedTo(limited, key), true, key); assert.equal(await limitedTo(all, key), false, key);
+  }
+  assert.equal(await limitedTo(limited, 'parts'), false, 'workspaces without a person attached keep their role rules');
+  assert.equal(await limitedTo({ ...MANAGER, loadAccess: limited.loadAccess }, 'customers'), false, 'managers and the administrator always see everything');
 });

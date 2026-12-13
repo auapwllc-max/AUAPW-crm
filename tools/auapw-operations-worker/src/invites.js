@@ -124,5 +124,9 @@ export async function acceptInvite(env,input){
  if(!options.dialer)stmts.push(o.prepare('INSERT OR IGNORE INTO ops_dialer_access(user_id,dialer_enabled,revision,updated_by,updated_at) VALUES(?,0,1,?,?)').bind(userId,row.created_by,now));
  stmts.push(o.prepare("INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,outcome,detail,created_at) VALUES(?,?,?,?,'user_invite_accepted','users',?,'completed',?,?)").bind(crypto.randomUUID(),userId,row.name,dashboard.role,row.id,`Joined as ${dashboard.label}`,now));
  try{await o.batch(stmts);}catch{console.error(JSON.stringify({event:'invite_membership_failed'}));}
+ // Everyone invited starts on Limited access (dashboards-schema.sql), with the assistant as chosen on the form.
+ // Only the administrator can give All access later. Before that schema is applied, the account keeps today's default.
+ try{await o.prepare("INSERT OR IGNORE INTO ops_member_access(user_id,access_level,assistant_enabled,revision,updated_by,updated_at) VALUES(?,'limited',?,1,?,?)").bind(userId,options.assistant?1:0,row.created_by,now).run();}
+ catch{console.error(JSON.stringify({event:'invite_member_access_failed'}));}
  return {ok:true,email:row.email,dashboard:dashboard.label,message:'Your account is ready. Sign in with your email and the password you just chose.'};
 }

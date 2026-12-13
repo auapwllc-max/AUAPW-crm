@@ -103,7 +103,7 @@ export async function listRecords(env,user,key,searchParams,{insights=true}={}){
  const status=searchParams.get('status');if(status&&m.statuses?.includes(status)){clauses.push('status=?');params.push(status);}
  const period=recordPeriod(searchParams.get('period')||'all');
  if(period.from){clauses.push('julianday(created_at)>=julianday(?) AND julianday(created_at)<julianday(?)');params.push(period.from,period.to);}
- // Limited agents (dashboards-schema.sql) only ever list the leads and orders assigned to them.
+ // Limited agents (dashboards-schema.sql) only ever list the records assigned to them (LIMITED_MODULES).
  const limited=await limitedTo(user,key),scope=limited?'mine':searchParams.get('scope')||'all';
  if(!['all','mine'].includes(scope))fail('Choose all accessible records or records assigned to you.');
  if(scope==='mine'){
@@ -127,7 +127,10 @@ export async function listRecords(env,user,key,searchParams,{insights=true}={}){
  return {rows:await withWorkflow(env,key,result[0],user,{insights}),total:Number(result[1]?.n||0),page,pageSize,scope,period:{...period,dateField:'created_at'},columns:metaModules(user).find(x=>x.key===key).columns,source:'Cloudflare staging',limitedToAssigned:limited,asOf:new Date().toISOString()};
 }
 /** Limited access applies to Sales and Staff accounts for leads and orders only. */
-export async function limitedTo(user,key){if(rank(user)>=3||!['leads','orders'].includes(key)||typeof user?.loadAccess!=='function')return false;return (await user.loadAccess()).accessLevel==='limited';}
+// Limited access also covers the customer-facing records around those leads and orders (access plan):
+// a Limited agent sees only the customers, tickets, live chats, contact enquiries and returns assigned to them.
+export const LIMITED_MODULES=Object.freeze(['leads','orders','customers','tickets','chats','contacts','returns']);
+export async function limitedTo(user,key){if(rank(user)>=3||!LIMITED_MODULES.includes(key)||typeof user?.loadAccess!=='function')return false;return (await user.loadAccess()).accessLevel==='limited';}
 async function assertAssignedToLimited(env,user,key,id){
  if(!(await limitedTo(user,key)))return;
  let row;try{row=await one(env.OPS,"SELECT 1 AS ok WHERE EXISTS(SELECT 1 FROM record_state WHERE module=? AND record_id=? AND assigned_to=?) OR EXISTS(SELECT 1 FROM ops_handoff_steps WHERE module=? AND record_id=? AND assigned_to=? AND status='assigned')",[key,String(id),user.id,key,String(id),user.id]);}catch{row=null;}
