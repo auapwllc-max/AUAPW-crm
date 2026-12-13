@@ -9,6 +9,8 @@ import { sendReactEmail } from '@/lib/mailer'
 type Queryable = { query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }> }
 export const sendEmailSchema = z.object({
   action: z.literal('send_email'),
+  // One id per composed message, reused only when the same draft is retried.
+  requestId: z.string().uuid(),
   to: z.string().trim().email().max(200),
   subject: z.string().trim().min(1).max(200).refine(v => !/[\r\n]/.test(v), 'Subject must be one line.'),
   body: z.string().trim().min(1).max(10000),
@@ -20,8 +22,8 @@ export async function sendStaffEmail(input: z.infer<typeof sendEmailSchema>, sta
   const client = deps.client || (pool as unknown as Queryable), send = deps.send || sendReactEmail
   const react = createElement('div', null, input.body.split(/\r?\n/).map((line, index) => createElement(Text, { key: index, style: { margin: '0 0 8px', whiteSpace: 'pre-wrap' } }, line || ' ')))
   const result = await send({ to: input.to, subject: input.subject, react, replyTo: staff.email, tags: [{ name: 'kind', value: 'staff_email' }], logErrors: false,
-    // The same sender, recipient and text always reuse one key, so a retry after a timeout or a logging failure cannot email the customer twice.
-    idempotencyKey: `staff-email-${createHash('sha256').update(JSON.stringify([staff.email.toLowerCase(), emailKey(input.to), input.subject, input.body])).digest('hex').slice(0, 48)}` })
+    // The key is scoped to one logical send (requestId), so a retry of the same draft cannot email the customer twice, while a deliberate new send of identical text still goes out.
+    idempotencyKey: `staff-email-${createHash('sha256').update(JSON.stringify([staff.email.toLowerCase(), input.requestId, emailKey(input.to), input.subject, input.body])).digest('hex').slice(0, 48)}` })
   if (!result.ok) throw Object.assign(new Error(result.error === 'RESEND_API_KEY is not set in Vercel' ? 'Email sending is not set up yet (RESEND_API_KEY).' : 'The email was not sent.'), { status: 502 })
   // The email is already accepted by the provider. A history failure must not look like a failed send.
   try { await client.query('INSERT INTO public.crm_staff_emails(to_email,to_key,subject,body,sent_by,provider_id) VALUES($1,$2,$3,$4,$5,$6)', [input.to, emailKey(input.to), input.subject, input.body, staff.email, result.providerId ?? null]) }

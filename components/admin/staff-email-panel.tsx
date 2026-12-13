@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Mail, RefreshCw, Send } from 'lucide-react'
 
 type SentEmail = { id: number | string; to_email: string; subject: string; body: string; sent_by: string; sent_at: string }
@@ -14,6 +14,8 @@ export function StaffEmailPanel({ email, endpoint = '/api/admin/justcall' }: { e
   const [body, setBody] = useState('')
   const [sending, setSending] = useState(false)
   const [notice, setNotice] = useState('')
+  // Kept until a send succeeds, so retrying the same draft reuses it and a new draft gets a fresh one.
+  const requestId = useRef<string | null>(null)
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setError('')
@@ -28,11 +30,12 @@ export function StaffEmailPanel({ email, endpoint = '/api/admin/justcall' }: { e
 
   async function send() {
     setNotice(''); setSending(true)
+    if (!requestId.current) requestId.current = crypto.randomUUID()
     try {
-      const response = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'send_email', to: email, subject, body }) })
+      const response = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'send_email', requestId: requestId.current, to: email, subject, body }) })
       const data = await response.json().catch(() => null)
       if (!response.ok) throw new Error(data?.error || 'The email was not sent.')
-      setSubject(''); setBody(''); setNotice(data?.logged === false ? 'Email sent, but it could not be saved to this history. Do not send it again.' : 'Email sent. Replies go to your own address.'); void load()
+      requestId.current = null; setSubject(''); setBody(''); setNotice(data?.logged === false ? 'Email sent, but it could not be saved to this history. Do not send it again.' : 'Email sent. Replies go to your own address.'); void load()
     } catch (cause) { setNotice(cause instanceof Error ? cause.message : 'The email was not sent.') }
     finally { setSending(false) }
   }

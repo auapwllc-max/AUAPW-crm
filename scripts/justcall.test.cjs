@@ -228,17 +228,20 @@ test('a failed alert text is released so the next run retries it', async () => {
 
 test('staff email validates input, logs sends, and the cron route requires the secret', async () => {
   const email = load('lib/staff-email.ts', { 'server-only': {}, react: require('react'), '@react-email/components': { Text: 'p' }, '@/lib/db': { pool: {} }, '@/lib/mailer': {}, zod: require('zod') })
-  assert.equal(email.sendEmailSchema.safeParse({ action: 'send_email', to: 'a@b.co', subject: 'Hi\nBcc: x@y.z', body: 'x' }).success, false)
+  assert.equal(email.sendEmailSchema.safeParse({ action: 'send_email', requestId: '11111111-1111-4111-8111-111111111111', to: 'a@b.co', subject: 'Hi\nBcc: x@y.z', body: 'x' }).success, false)
   const rows = [], keys = [], client = { query: async (sql, params) => { rows.push(params); return { rows: [] } } }
-  const ok = await email.sendStaffEmail({ action: 'send_email', to: 'Cust@Ex.com', subject: 'Hi', body: 'Line1\nLine2' }, { email: 'staff@auapw.com' }, { client, send: async o => { assert.equal(o.replyTo, 'staff@auapw.com'); keys.push(o.idempotencyKey); return { ok: true, providerId: 'p1' } } })
+  const ok = await email.sendStaffEmail({ action: 'send_email', requestId: '11111111-1111-4111-8111-111111111111', to: 'Cust@Ex.com', subject: 'Hi', body: 'Line1\nLine2' }, { email: 'staff@auapw.com' }, { client, send: async o => { assert.equal(o.replyTo, 'staff@auapw.com'); keys.push(o.idempotencyKey); return { ok: true, providerId: 'p1' } } })
   assert.equal(ok.id, 'p1'); assert.equal(ok.logged, true); assert.equal(rows[0][1], 'cust@ex.com')
-  await email.sendStaffEmail({ action: 'send_email', to: 'cust@ex.com', subject: 'Hi', body: 'Line1\nLine2' }, { email: 'staff@auapw.com' }, { client, send: async o => { keys.push(o.idempotencyKey); return { ok: true, providerId: 'p1' } } })
+  await email.sendStaffEmail({ action: 'send_email', requestId: '11111111-1111-4111-8111-111111111111', to: 'cust@ex.com', subject: 'Hi', body: 'Line1\nLine2' }, { email: 'staff@auapw.com' }, { client, send: async o => { keys.push(o.idempotencyKey); return { ok: true, providerId: 'p1' } } })
   assert.equal(keys[0], keys[1]); assert.ok(keys[0].length > 20)
-  const brokenLog = await email.sendStaffEmail({ action: 'send_email', to: 'a@b.co', subject: 'Hi', body: 'x' }, { email: 's@a.com' }, { client: { query: async () => { throw new Error('db down') } }, send: async () => ({ ok: true, providerId: 'p2' }) })
+  await email.sendStaffEmail({ action: 'send_email', requestId: '22222222-2222-4222-8222-222222222222', to: 'cust@ex.com', subject: 'Hi', body: 'Line1\nLine2' }, { email: 'staff@auapw.com' }, { client, send: async o => { keys.push(o.idempotencyKey); return { ok: true, providerId: 'p3' } } })
+  assert.notEqual(keys[0], keys[2], 'a deliberate new send of identical text must get a new key')
+  rows.length = 3
+  const brokenLog = await email.sendStaffEmail({ action: 'send_email', requestId: '11111111-1111-4111-8111-111111111111', to: 'a@b.co', subject: 'Hi', body: 'x' }, { email: 's@a.com' }, { client: { query: async () => { throw new Error('db down') } }, send: async () => ({ ok: true, providerId: 'p2' }) })
   assert.deepEqual([brokenLog.id, brokenLog.logged], ['p2', false])
-  rows.length = 2
-  await assert.rejects(email.sendStaffEmail({ action: 'send_email', to: 'a@b.co', subject: 'Hi', body: 'x' }, { email: 's@a.com' }, { client, send: async () => ({ ok: false, error: 'boom secret detail' }) }), e => !/secret detail/.test(e.message) && e.status === 502)
-  assert.equal(rows.length, 2)
+  rows.length = 3
+  await assert.rejects(email.sendStaffEmail({ action: 'send_email', requestId: '11111111-1111-4111-8111-111111111111', to: 'a@b.co', subject: 'Hi', body: 'x' }, { email: 's@a.com' }, { client, send: async () => ({ ok: false, error: 'boom secret detail' }) }), e => !/secret detail/.test(e.message) && e.status === 502)
+  assert.equal(rows.length, 3)
   assert.match(require('node:fs').readFileSync('app/api/cron/justcall-alerts/route.ts', 'utf8'), /timingSafeEqual/)
 })
 
