@@ -33,7 +33,7 @@ export async function POST(request: Request) {
     if (!isSameOriginRequest(request)) return Response.json({ error: 'Invalid origin' }, { status: 403, headers })
     if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) return Response.json({ error: 'Send JSON.' }, { status: 415, headers })
     const raw = await request.text()
-    if (raw.length > 4000) return Response.json({ error: 'Request is too large.' }, { status: 413, headers })
+    if (raw.length > 64000) return Response.json({ error: 'Request is too large.' }, { status: 413, headers })
     let input: unknown
     try { input = JSON.parse(raw) } catch { return Response.json({ error: 'Invalid JSON.' }, { status: 400, headers }) }
     const action = (input as { action?: unknown } | null)?.action

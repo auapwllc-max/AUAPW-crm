@@ -32,7 +32,7 @@ export function StaffEmailPanel({ email, endpoint = '/api/admin/justcall' }: { e
       const response = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'send_email', to: email, subject, body }) })
       const data = await response.json().catch(() => null)
       if (!response.ok) throw new Error(data?.error || 'The email was not sent.')
-      setSubject(''); setBody(''); setNotice('Email sent. Replies go to your own address.'); void load()
+      setSubject(''); setBody(''); setNotice(data?.logged === false ? 'Email sent, but it could not be saved to this history. Do not send it again.' : 'Email sent. Replies go to your own address.'); void load()
     } catch (cause) { setNotice(cause instanceof Error ? cause.message : 'The email was not sent.') }
     finally { setSending(false) }
   }
