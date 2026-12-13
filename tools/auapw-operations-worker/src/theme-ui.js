@@ -227,7 +227,7 @@ function installMotorScenes(){
     story.insertAdjacentHTML('afterbegin',`<div class="motor-login-scene is-${variant}" aria-hidden="true">${variant==='rush'?motorRushMarkup(tone):motorSceneMarkup(models[Math.floor(Math.random()*models.length)],tone,Math.floor(Math.random()*1e9))}</div>`);}
   }
   motorUpdateScene();motorDecorate();
-  if(typeof document!=='undefined')document.addEventListener('click',event=>{const t=event.target instanceof Element?event.target:null;const row=t&&t.closest('.record-row .record-cell,tr.lgc-row')?.closest('tr');if(row)motorBuddyReadRow(row);},true);
+  if(typeof document!=='undefined')document.addEventListener('click',event=>{const t=event.target instanceof Element?event.target:null;const row=t&&t.closest('.record-row .record-cell,tr.lgc-row')?.closest('tr');if(row){motorBuddyReadRow(row);return;}const head=t&&motorHeading(t);if(head)motorBuddyExplain(head,event.clientX);},true);
   if(typeof window!=='undefined')['hashchange','popstate'].forEach(type=>window.addEventListener(type,()=>{motorUpdateScene();motorDecorate();motorBuddyGo();}));
   if(typeof MutationObserver==='function'&&document.body){let queued=false;new MutationObserver(()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;motorUpdateScene();motorDecorate();motorBuddyGo();});}).observe(document.body,{childList:true,subtree:true});}
  }catch(error){console.warn('AUAPW car scenes skipped:',error?.message||error);}
@@ -295,6 +295,65 @@ function motorBuddyReadRow(row){
  const shown=typeof document!=='undefined'&&document.getElementById('motor-buddy');if(shown&&!shown.hidden&&shown.classList.contains('is-welcome'))return;
  motorBuddyGo(true,{figure:'wrench',key:'row',text,reading:true});
 }
+// Click a page heading, a section heading or a table column heading: Popat walks over to it
+// and says what it is. Only the screen's own words are used; contact details are never read out.
+const MOTOR_COLUMN_HELP=[
+ [/^(stage|status|state)$/i,'shows where each item is in the process. Move it forward as the work gets done.'],
+ [/owner|assigned|agent|rep\b/i,'shows the teammate responsible for each item.'],
+ [/^(total|amount|price|value|revenue|paid|balance|cost)/i,'shows the money for each item, in US dollars.'],
+ [/created|added|received|opened/i,'shows when each item came in. The oldest ones usually need you first.'],
+ [/updated|last|activity|modified/i,'shows the last time someone worked on each item.'],
+ [/due|follow|next/i,'shows what is due next. Overdue items are the ones to start with.'],
+ [/^(part|product|item)/i,'shows the part asked for. Match it to make, model, year and engine before you quote.'],
+ [/^(make|model|year|engine|trim)/i,'helps you match the right part to the vehicle.'],
+ [/track|carrier|ship/i,'shows shipping and tracking. Add the tracking number as soon as the part ships.'],
+ [/payment|invoice/i,'shows the payment state. Only confirmed payments move an order to Paid.'],
+ [/source|channel|from/i,'shows where each lead came from.'],
+ [/priority|hot|score/i,'shows how urgent each item is. Work the hottest first.'],
+];
+const MOTOR_PRIVATE=/[^\s@]+@[^\s@]+|\+?\d[\d\s().-]{8,}\d|\b[A-HJ-NPR-Z0-9]{17}\b/gi;
+function motorPlain(node,max=220){return String(node?.textContent||'').replace(/\s+/g,' ').replace(MOTOR_PRIVATE,'').trim().slice(0,max);}
+/** The heading the click landed on, or null. Buttons, links and form fields keep their own job. */
+function motorHeading(t){
+ if(t.closest('#motor-buddy,.modal,input,select,textarea,label,a[href],.sidebar,.topbar'))return null;
+ const th=t.closest('main thead th,#page thead th,.drawer thead th');if(th&&motorPlain(th))return th;
+ if(t.closest('button'))return null;
+ const h=t.closest('#page h1,#page h2,#page h3,.drawer h1,.drawer h2,.drawer h3,#page .section-title,#page .card-title,#page .eyebrow');
+ return h&&motorPlain(h)?h:null;
+}
+function motorHeadingLine(head){
+ const name=motorPlain(head,80);if(!name)return '';
+ if(head.tagName==='TH'){
+  const help=MOTOR_COLUMN_HELP.find(([pattern])=>pattern.test(name));
+  const rows=head.closest('table')?.querySelectorAll('tbody tr').length||0;
+  return `${name}: this column ${help?help[1]:`shows the ${name.toLowerCase()} for each row.`}${rows?` There ${rows===1?'is 1 row':`are ${rows} rows`} here.`:''}`;
+ }
+ // A heading's own description: the next paragraph in its header or section.
+ const box=head.closest('header,.page-header,section,.card,.panel')||head.parentElement;
+ const note=[...(box?.querySelectorAll('p')||[])].find(p=>!head.contains(p)&&motorPlain(p).length>12);
+ return `${name}. ${note?motorPlain(note):'Click me if you want a hand with this part of the page.'}`.slice(0,300);
+}
+let motorBuddyExplainedAt=0;
+function motorBuddyExplain(head,clientX){
+ if(motorBuddyStore(MOTOR_BUDDY_OFF)==='1'||Date.now()-motorBuddyExplainedAt<600)return;
+ const shown=document.getElementById('motor-buddy');if(shown&&!shown.hidden&&shown.matches('.is-welcome,.is-listening,.is-thinking'))return;
+ const text=motorHeadingLine(head);if(!text)return;motorBuddyExplainedAt=Date.now();
+ const x=Number.isFinite(clientX)?clientX:head.getBoundingClientRect().left;
+ motorBuddyWalkTo(x,text);
+}
+/** Popat walks along the bottom of the screen to below `clientX`, then says `text` out loud. */
+function motorBuddyWalkTo(clientX,text){
+ const el=motorBuddyStand(null);if(!el)return;
+ // `left` is his resting spot (the transform does not change it); `from` is where he stands now.
+ const from=el.getBoundingClientRect().left,base=parseFloat(getComputedStyle(el).left)||0;
+ const room=Math.max(0,innerWidth-base-(innerWidth<700?250:420));
+ const target=Math.max(0,Math.min(room,Math.round(clientX-base-60))),still=document.documentElement.dataset.motion==='paused'||(typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches);
+ const walk=still?0:Math.min(2200,Math.max(500,Math.abs(base+target-from)*3));
+ el.dataset.line=text;el.querySelector('.mb-text').textContent='';el.classList.remove('is-said');
+ el.style.setProperty('--mb-walk',walk+'ms');el.style.setProperty('--mb-x',target+'px');el.classList.add('is-at');
+ if(walk)el.classList.add('is-walking');
+ motorBuddyLater(walk+50,()=>{el.classList.remove('is-walking');el.classList.add('is-said');const ms=motorBuddySpeak(el,text,true);motorBuddyLater(ms+6000,()=>motorBuddyLeave(el));});
+}
 function motorBuddyStore(kind,value){try{if(typeof sessionStorage==='undefined')return null;if(value===undefined)return sessionStorage.getItem(kind);sessionStorage.setItem(kind,value);}catch{}return null;}
 function motorBuddyClear(){motorBuddyTimers.forEach(clearTimeout);motorBuddyTimers=[];}
 function motorBuddyLater(ms,fn){motorBuddyTimers.push(setTimeout(fn,ms));}
@@ -306,7 +365,7 @@ function motorBuddySpeak(el,text,aloud){
  const stop=()=>{if(spoke&&typeof voiceSpeaking==='function'&&voiceSpeaking())return motorBuddyLater(300,stop);el.classList.remove('is-talking');};
  motorBuddyLater(ms,stop);return ms;
 }
-function motorBuddyHide(el){motorBuddyClear();el.classList.remove('is-in','is-walking','is-talking','is-leaving','is-said','is-welcome','is-listening','is-reading','is-word');el.hidden=true;}
+function motorBuddyHide(el){motorBuddyClear();el.classList.remove('is-in','is-walking','is-talking','is-leaving','is-said','is-welcome','is-listening','is-reading','is-word');el.hidden=true;el.classList.remove('is-at','is-thinking');el.style.removeProperty('--mb-x');}
 function motorBuddyGo(force,custom){
  if(typeof document==='undefined'||!document.body)return;
  const signedIn=document.querySelector('.sidebar [data-route]')&&!document.querySelector('#auth-view:not(.hidden)');
@@ -331,7 +390,7 @@ function motorBuddyGo(force,custom){
  if(!el)el=motorBuddyEnsure();
  motorBuddyClear();
  const already=!el.hidden&&el.classList.contains('is-in')&&!el.classList.contains('is-leaving');
- el.className=`motor-buddy is-${line.figure}${line.reading?' is-reading':''}`;el.dataset.line=line.text;el.innerHTML=motorBuddyMarkup(line.figure);
+ el.className=`motor-buddy is-${line.figure}${line.reading?' is-reading':''}`;el.style.removeProperty('--mb-x');el.dataset.line=line.text;el.innerHTML=motorBuddyMarkup(line.figure);
  const side=document.querySelector('.sidebar');const left=side&&getComputedStyle(side).display!=='none'?Math.round(side.getBoundingClientRect().right):0;
  el.style.setProperty('--mb-left',`${left}px`);
  el.hidden=false;if(already)el.classList.add('is-in');void el.offsetWidth;
@@ -415,7 +474,8 @@ function motorBuddyStand(text,extra){
  const figure=showing?(['stand','wrench','spanner'].find(f=>el.classList.contains('is-'+f))||line.figure):line.figure;
  if(!showing||!el.querySelector('.mb-text')){el.innerHTML=motorBuddyMarkup(figure);}
  const welcome=extra!=='is-welcome'&&showing&&el.classList.contains('is-welcome');
- el.className=`motor-buddy is-${figure} is-in is-said${welcome?' is-welcome':''}${extra?' '+extra:''}`;
+ const at=showing&&el.classList.contains('is-at')&&extra!=='is-welcome';
+ el.className=`motor-buddy is-${figure} is-in is-said${at?' is-at':''}${welcome?' is-welcome':''}${extra?' '+extra:''}`;
  const side=document.querySelector('.sidebar');const left=side&&getComputedStyle(side).display!=='none'?Math.round(side.getBoundingClientRect().right):0;
  el.style.setProperty('--mb-left',`${left}px`);el.hidden=false;
  if(text!=null){el.dataset.line=text;el.querySelector('.mb-text').textContent=text;}

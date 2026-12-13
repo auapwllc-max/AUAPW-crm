@@ -219,8 +219,40 @@ function voiceHeard(transcript){
  const text=String(transcript||'').trim().slice(0,4000);if(!text)return null;
  const command=voiceCommand(text);if(command){voiceRun(command);return command;}
  const popatInput=typeof $==='function'?$('#chat-message-input'):null,input=popatInput||(typeof $==='function'?$('#team-chat-input'):null);
- if(input&&!input.readOnly){if(popatInput)VOICE.replyBy=Date.now()+5*60*1000;input.value=(input.value?input.value.replace(/\s*$/,' '):'')+text;input.value=input.value.slice(0,popatInput?4000:2000);if(typeof input.dispatchEvent==='function'&&typeof Event==='function')input.dispatchEvent(new Event('input',{bubbles:true}));input.focus?.();return {id:'dictation'};}
- toast('Say a command such as “open leads”, “read my alerts” or “next step”.');return null;
+ if(input&&!input.readOnly){if(popatInput)VOICE.replyBy=Date.now()+5*60*1000;input.value=(input.value?input.value.replace(/\s*$/,' '):'')+text;input.value=input.value.slice(0,popatInput?4000:2000);if(typeof input.dispatchEvent==='function'&&typeof Event==='function')input.dispatchEvent(new Event('input',{bubbles:true}));
+  // On Popat's chat page what you say is sent straight away; his answer is read out (replyBy above).
+  const form=popatInput?$('#chat-compose'):null;if(form&&typeof form.requestSubmit==='function'){form.requestSubmit();return {id:'ask'};}
+  input.focus?.();return {id:'dictation'};}
+ // Anywhere else, anything that is not a command is a question for Popat: he answers out loud.
+ void voiceAskPopat(text);return {id:'ask'};
+}
+/* ------------------------------------------------------------------ talking with Popat */
+// One spoken conversation per browser tab, so a follow-up question ("and the second one?") has context.
+// Only the text you said is sent (never audio), through the same assistant, limits and role rules as Chat.
+const VOICE_THREAD_KEY='auapw.popat.voiceThread';
+function voiceThread(value){try{if(value===undefined)return sessionStorage.getItem(VOICE_THREAD_KEY)||null;if(value)sessionStorage.setItem(VOICE_THREAD_KEY,value);else sessionStorage.removeItem(VOICE_THREAD_KEY);}catch{}return null;}
+function voiceAnswer(text){if(!voiceSpeak(text)&&!(typeof motorBuddySay==='function'&&motorBuddySay(text)))toast(text);return text;}
+async function voiceAskPopat(text){
+ const question=String(text||'').trim().slice(0,4000);if(!question||VOICE.asking)return null;
+ VOICE.asking=true;
+ if(typeof motorBuddyStand==='function')motorBuddyStand(`You said: “${question.slice(0,160)}” Let me think…`,'is-thinking');
+ const send=threadId=>api('/api/chat/messages',{method:'POST',quiet:true,body:{...(threadId?{threadId}:{}),requestId:crypto.randomUUID(),message:question,mode:'chat',tone:'concise'}});
+ try{
+  let thread=voiceThread(),receipt;
+  try{receipt=await send(thread);}
+  catch(error){
+   // The spoken conversation is full, busy or gone: start a fresh one once.
+   if(!thread||![404,409].includes(error?.status))throw error;
+   voiceThread('');thread=null;receipt=await send(null);
+  }
+  if(receipt?.threadId)voiceThread(receipt.threadId);
+  for(let i=0;receipt?.status==='pending'&&i<20;i++){await new Promise(done=>setTimeout(done,1500));receipt=await api('/api/chat/requests/'+encodeURIComponent(receipt.requestId),{quiet:true});}
+  if(receipt?.status==='completed'&&receipt.message?.content)return voiceAnswer(receipt.message.content);
+  if(receipt?.status==='pending')return voiceAnswer('I am still working on that. Open Chat to see my answer when it is ready.');
+  return voiceAnswer(receipt?.error||'Sorry, I could not answer that just now. Please try again.');
+ }catch(error){
+  return voiceAnswer(error?.status===403?'You do not have access to the assistant. Ask an administrator.':String(error?.message||'Sorry, I could not answer that just now. Please try again.'));
+ }finally{VOICE.asking=false;if(typeof $==='function'&&$('#motor-buddy.is-thinking'))$('#motor-buddy').classList.remove('is-thinking');}
 }
 
 /* ------------------------------------------------------------------ commands */

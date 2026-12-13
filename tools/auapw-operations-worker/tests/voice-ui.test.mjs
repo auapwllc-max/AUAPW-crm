@@ -293,3 +293,26 @@ test('the CRM lets its own pages use the microphone, and only its own pages', ()
   const worker = read('src/worker.js');
   assert.match(worker, /'permissions-policy':'camera=\(\),microphone=\(self\),geolocation=\(\)'/);
 });
+
+test('Popat answers anything you say out loud on any page, keeping one spoken conversation per tab', async () => {
+  const calls = [], session = new Map();
+  let fail409 = false;
+  const api = async (path, opts = {}) => {
+    calls.push({ path, body: opts.body, quiet: opts.quiet });
+    if (fail409 && opts.body?.threadId) { fail409 = false; const e = new Error('busy'); e.status = 409; throw e; }
+    return { ok: true, status: 'completed', threadId: '11111111-1111-4111-8111-111111111111', requestId: opts.body.requestId, message: { role: 'assistant', status: 'completed', content: 'You have 3 open leads. Start with the oldest.' } };
+  };
+  const h = sandbox({ extra: { api, crypto: { randomUUID: () => '22222222-2222-4222-8222-222222222222' }, sessionStorage: { getItem: k => session.get(k) ?? null, setItem: (k, v) => session.set(k, v), removeItem: k => session.delete(k) } } });
+  h.unlock();
+  assert.equal(h.context.voiceHeard('how many leads do I have').id, 'ask');
+  await new Promise(r => setImmediate(r));
+  assert.equal(calls[0].path, '/api/chat/messages'); assert.equal(calls[0].body.message, 'how many leads do I have');
+  assert.equal(calls[0].body.mode, 'chat'); assert.equal(calls[0].quiet, true); assert.equal(calls[0].body.threadId, undefined);
+  assert.equal(h.spoken.at(-1).text, 'You have 3 open leads. Start with the oldest.', 'he says the answer out loud');
+  assert.equal(h.toasts.length, 0, 'no more "say a command" hint');
+  h.context.voiceHeard('and which one is oldest'); await new Promise(r => setImmediate(r));
+  assert.equal(calls[1].body.threadId, '11111111-1111-4111-8111-111111111111', 'a follow-up keeps the same conversation');
+  fail409 = true; h.context.voiceHeard('thanks'); await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r));
+  assert.equal(calls[3].body.threadId, undefined, 'a full or busy conversation starts a fresh one');
+  assert.equal(h.context.voiceHeard('open leads').id, 'open_leads', 'commands still run as commands');
+});

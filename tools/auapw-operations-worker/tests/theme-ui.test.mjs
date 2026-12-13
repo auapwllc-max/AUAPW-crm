@@ -213,3 +213,19 @@ test('Popat talks from his mouth: a face close-up in his bubble, and both mouths
   assert.match(css, /\.is-talking \.mb-face-jaw\{animation:mb-face-jaw /);
   assert.doesNotMatch(css, /\n\.mb-jaw\{[^}]*transform:translate/, 'closed when he is quiet');
 });
+
+test('Popat explains a heading you click, from the page\'s own words, without contact details', () => {
+  const context = load();
+  const tbody = { querySelectorAll: () => [1, 2, 3] };
+  const th = (text) => ({ tagName: 'TH', textContent: text, closest: sel => sel === 'table' ? { querySelectorAll: () => [1, 2, 3] } : null });
+  assert.equal(context.motorHeadingLine(th('Stage')), 'Stage: this column shows where each item is in the process. Move it forward as the work gets done. There are 3 rows here.');
+  assert.match(context.motorHeadingLine(th('Warehouse bay')), /^Warehouse bay: this column shows the warehouse bay for each row\./);
+  const para = { textContent: 'Call pat@example.invalid or +1 555 010 4477 about today’s leads.' };
+  const h1 = { tagName: 'H1', textContent: 'Leads', contains: () => false, closest: () => ({ querySelectorAll: () => [para] }) };
+  const line = context.motorHeadingLine(h1);
+  assert.match(line, /^Leads\. Call/); for (const secret of ['example.invalid', '555 010']) assert.ok(!line.includes(secret), secret);
+  assert.equal(context.motorHeadingLine({ tagName: 'H2', textContent: '   ' }), '');
+  assert.match(code, /closest\('#motor-buddy,\.modal,input,select,textarea,label,a\[href\],\.sidebar,\.topbar'\)/, 'form fields, links and menus keep their own job');
+  assert.match(css, /\.motor-buddy\.is-in\.is-at\{transform:translateX\(var\(--mb-x,0px\)\)/, 'he walks over to where you clicked');
+  void tbody;
+});

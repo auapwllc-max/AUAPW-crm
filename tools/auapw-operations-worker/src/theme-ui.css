@@ -457,3 +457,10 @@ th :is(button,a,span,svg){color:#15181c}
 .motor-buddy.is-reading{z-index:120}
 .motor-buddy.is-reading .mb-bubble{max-width:320px;border-color:var(--neon,#3d9bff)}
 .mb-actions .mb-rename{border-style:dashed}
+
+/* Popat walks to a heading you click (theme-ui.js motorBuddyWalkTo). */
+.motor-buddy.is-in.is-at{transform:translateX(var(--mb-x,0px));transition:transform var(--mb-walk,1.2s) linear,opacity .5s ease}
+.motor-buddy.is-in.is-at.is-leaving{transform:translateX(calc(var(--mb-x,0px) + min(70vw,900px)));transition:transform 2.6s linear,opacity .6s ease 2s}
+.motor-buddy.is-thinking .mb-text:after{content:'';display:inline-block;width:1.2em;text-align:left;animation:mb-dots 1.2s steps(4) infinite}
+@keyframes mb-dots{0%{content:''}25%{content:'.'}50%{content:'..'}75%{content:'...'}}
+#page thead th,#page h1,#page h2,#page h3{cursor:help}
