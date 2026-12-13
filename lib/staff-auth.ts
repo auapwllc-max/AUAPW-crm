@@ -80,7 +80,7 @@ export async function getStaffSession(): Promise<StaffSession | null> {
   } catch { return null }
 }
 export function staffHome(role: StaffRole, accessLevel: StaffAccessLevel = 'limited') {
-  if (accessLevel === 'all') return '/staff/manager'
+  if (accessLevel === 'all') return '/admin/workspace'
   if (role === 'buying_team' || role === 'finance_team') return '/staff/operations'
   return role === 'sales_agent' ? '/staff/sales' : role === 'support_team' ? '/staff/support' : '/staff/developer'
 }

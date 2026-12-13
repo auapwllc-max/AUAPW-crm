@@ -2,8 +2,6 @@ import { createAgentUIStreamResponse } from 'ai'
 import { getStaffSession } from '@/lib/staff-auth'
 import { createStaffAssistant, normalizeStaffMessages, StaffAssistantError } from '@/lib/staff-assistant'
 import { AssistantModelSelectionError } from '@/lib/ai/model-config'
-import { hasPopat } from '@/lib/popat'
-import { POPAT_OFF_MESSAGE } from '@/lib/popat-policy'
 import { AssistantRequestError, assistantResponseHeaders as headers, readAssistantRequest } from '@/lib/ai/assistant-request'
 
 export const runtime = 'nodejs'
@@ -13,7 +11,6 @@ export async function POST(request: Request) {
   try {
     const staff = await getStaffSession()
     if (!staff) return Response.json({ error: 'Staff sign-in is required.' }, { status: 401, headers })
-    if (!await hasPopat(staff.id)) return Response.json({ error: POPAT_OFF_MESSAGE }, { status: 403, headers })
     const body = await readAssistantRequest(request, 64 * 1024)
     const uiMessages = normalizeStaffMessages(body.messages)
     return await createAgentUIStreamResponse({

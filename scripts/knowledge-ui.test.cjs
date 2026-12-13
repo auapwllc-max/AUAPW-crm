@@ -229,7 +229,6 @@ test('staff and admin pages authenticate before parsing exact records and embed 
   let staff = null, admin = null
   const dependencies = {
     'next/link': { __esModule: true, default: 'Link' }, 'next/navigation': { redirect(url) { throw Error(`redirect:${url}`) }, notFound() { throw Error('not-found') } },
-    '@/lib/popat': { hasPopat: async () => true }, '@/lib/popat-policy': { POPAT_NAME: 'Popat', POPAT_OFF_MESSAGE: 'Popat is not assigned.' },
     '@/lib/staff-auth': { getStaffSession: async () => staff }, '@/lib/admin-auth': { getAdminSession: async () => admin }, '@/lib/brand-catalog': { BRAND_DIRECTORY: brands },
     '@/components/knowledge/knowledge-library': { KnowledgeLibrary: 'Library' }, '@/components/knowledge/knowledge-manager': { KnowledgeManager: 'Manager' }, '@/components/knowledge/portal-catalog': { PortalCatalog: 'Catalog', PortalProductDetail: 'Product' },
     '@/lib/knowledge-policy': policy, '@/components/knowledge/knowledge-history': { KnowledgeHistory: 'History' }, '@/components/knowledge/knowledge-upload': { KnowledgeUploadPanel: 'Upload' },

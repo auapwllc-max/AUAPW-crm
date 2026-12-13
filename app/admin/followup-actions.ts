@@ -13,7 +13,6 @@ import {
   type OrderStatus,
   type QuoteStatus,
 } from "@/lib/followup"
-import { leadNumbersFor } from "@/lib/lead-number"
 import { sendOrderStatusEmail, sendQuoteEmail, notifyFollowupAssignment } from "@/lib/followup-notify"
 import { SITE_URL } from "@/lib/merchant"
 import { getFollowupAssignments, setFollowupAssignment, type FollowupRecordType } from "@/lib/followup-assignments"
@@ -124,7 +123,7 @@ export async function saveQuoteFollowup(
   if (!emailQuote) return { ok: true, message: "Saved" }
   const lead = await getQuoteLeadById(id)
   if (!lead) return { ok: false, message: "Saved, but the quote request could not be reloaded to email it." }
-  const sent = await sendQuoteEmail(lead, quoteAmount!, notes(formData.get("customerMessage")).slice(0, 1000), SITE_URL, (await leadNumbersFor([id]).catch(() => ({} as Record<number, string>)))[id])
+  const sent = await sendQuoteEmail(lead, quoteAmount!, notes(formData.get("customerMessage")).slice(0, 1000), SITE_URL)
   return sent.ok
     ? { ok: true, message: `Saved · quote emailed to ${lead.email}` }
     : { ok: false, message: `Saved, but the email was not sent: ${sent.error}` }

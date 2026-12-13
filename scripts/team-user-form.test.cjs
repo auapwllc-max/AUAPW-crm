@@ -38,13 +38,10 @@ const alice = {
   createdAt: '2026-11-28T12:00:00.000Z', updatedAt: '2026-11-28T12:00:00.000Z',
 }
 
-const popatCalls = []
 function uiHarness(handler) {
   const requests = []
   const fetch = async (url, init = {}) => {
     const request = { url, ...init, payload: init.body ? JSON.parse(init.body) : null }
-    // Popat is a separate call: answered here and kept out of the log the profile/login assertions count.
-    if (String(url).endsWith('/api/admin/staff/popat')) { popatCalls.push(request); return response(init.method === 'PUT' ? { success: true, staffId: request.payload.staffId, enabled: request.payload.enabled } : { success: true, choices: {} }) }
     requests.push(request)
     return handler(request, requests)
   }
@@ -318,14 +315,4 @@ test('department tabs filter the actual user cards and preserve the new-user rol
   assert.equal(elements(ui.render(), 'article').length, 1); assert.match(text(elements(ui.render(), 'article')[0]), /Buyer/)
   ui.openCreate(); assert.equal(elements(ui.render(), 'select').find(node => node.props.name === 'role').props.value, 'buying_team')
   assert.equal(ui.requests.filter(request => request.method).length, 0)
-})
-
-test('the create dialog offers Popat, assigned by default, and saves the choice after the profile', async () => {
-  popatCalls.length = 0
-  const ui = uiHarness(request => request.method === 'POST' ? response({ success: true, staff: alice }, 201) : response({ staff: [] }))
-  await ui.load(); ui.openCreate()
-  assert.match(text(ui.render()), /Assign Popat to this user/)
-  ui.change('name', 'Alice'); ui.change('email', alice.email); ui.change('loginMode', 'none'); await ui.submit()
-  const put = popatCalls.find(call => call.method === 'PUT')
-  assert.deepEqual({ staffId: put.payload.staffId, enabled: put.payload.enabled }, { staffId: alice.id, enabled: true })
 })

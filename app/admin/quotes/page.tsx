@@ -6,8 +6,6 @@ import { FollowupFilters } from "@/components/admin/followup-filters"
 import { ExportLink } from "@/components/admin/export-link"
 import { QuoteLeadCard } from "@/components/admin/quote-lead-card"
 import { getActiveSalesSupportStaff, getFollowupAssignments } from "@/lib/followup-assignments"
-import { readLeadApprovals } from "@/lib/lead-approval"
-import { setLeadApprovalRule } from "@/app/admin/lead-approval-actions"
 import { getQuoteProductInfo } from "@/lib/quote-product-info"
 
 export const dynamic = "force-dynamic"
@@ -41,7 +39,6 @@ export default async function AdminQuotesPage({
     Promise.all(leads.map(async (lead) => [String(lead.id), await getQuoteProductInfo(lead)] as const)),
   ])
   const productInfos = new Map(productInfoEntries)
-  const approvals = await readLeadApprovals(leads.map((lead) => String(lead.id))).catch(() => null)
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-6">
@@ -54,13 +51,6 @@ export default async function AdminQuotesPage({
         </div>
         {!exact ? <ExportLink kind="quotes" status={status} query={query} /> : null}
       </header>
-
-      {approvals?.available && !exact ? (
-        <form action={setLeadApprovalRule} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-3 text-sm">
-          <label className="flex items-center gap-2"><input type="checkbox" name="required" defaultChecked={approvals.required} className="h-4 w-4 accent-primary" />Require approval before new leads are auto-assigned for follow-up</label>
-          <button type="submit" className="rounded-md border border-border px-3 py-1.5 font-medium hover:bg-muted">Save</button>
-        </form>
-      ) : null}
 
       {exact ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm">
@@ -83,7 +73,7 @@ export default async function AdminQuotesPage({
       ) : (
         <div className="flex flex-col gap-4">
           {leads.map((lead) => (
-            <QuoteLeadCard key={lead.id} lead={lead} statuses={QUOTE_STATUSES} staffOptions={staff} assignment={assignments.get(String(lead.id)) ?? null} productInfo={productInfos.get(String(lead.id)) ?? null} approval={approvals?.available ? { required: approvals.required, approvedAt: approvals.approved.get(String(lead.id)) ?? null } : null} />
+            <QuoteLeadCard key={lead.id} lead={lead} statuses={QUOTE_STATUSES} staffOptions={staff} assignment={assignments.get(String(lead.id)) ?? null} productInfo={productInfos.get(String(lead.id)) ?? null} />
           ))}
         </div>
       )}

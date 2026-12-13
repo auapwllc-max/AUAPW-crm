@@ -441,14 +441,13 @@ export async function sendOrderStatusEmail(order: CustomerOrder, note: string, s
 }
 
 /** Written quote to the customer, sent from the admin Quotes page when "Email the quote" is ticked. */
-export async function sendQuoteEmail(lead: QuoteLead, amount: number, note: string, siteUrl: string, reference?: string): Promise<SendResult> {
+export async function sendQuoteEmail(lead: QuoteLead, amount: number, note: string, siteUrl: string): Promise<SendResult> {
   if (!lead.email) return { ok: false, error: "this quote request has no email address" }
   const vehicle = vehicleLabel(lead)
   const part = `${vehicle ? `${vehicle} ` : ""}${lead.partType}`.trim()
   return sendWithResult(
-    `Your quote${reference ? ` ${reference}` : ""}: ${part} — ${formatMoney(amount)}`,
+    `Your quote: ${part} — ${formatMoney(amount)}`,
     createElement(QuoteOfferEmail, {
-      reference,
       customerName: lead.fullName,
       part,
       option: lead.partOption,

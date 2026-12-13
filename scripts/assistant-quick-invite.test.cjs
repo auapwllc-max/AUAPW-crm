@@ -83,8 +83,7 @@ test('email-only creation is explicit, defaults to Sales and fixed Limited, and 
   const ui = fixture(() => response(receipt()))
   const initial = ui.render()
   assert.equal(ui.field('role').props.value, 'sales_agent')
-  // `job` only feeds the optional AI department suggestion; it is never part of the create request payload.
-  assert.deepEqual(elements(initial, 'input').map(node => node.props.name), ['email', 'job'])
+  assert.deepEqual(elements(initial, 'input').map(node => node.props.name), ['email'])
   assert.equal(elements(initial, 'input').filter(node => ['password', 'checkbox', 'radio'].includes(node.props.type)).length, 0)
   ui.change('email', ' NEW@EXAMPLE.TEST ')
   assert.equal(ui.requests.length, 0)

@@ -132,7 +132,7 @@ test('old schemas and unknown grants default to limited while current all-access
     f.db.prepare('UPDATE staff_members SET role=?').run(role)
     f.jar.set(f.staffAuth.STAFF_COOKIE, f.token({ role }))
     assert.equal((await f.adminAuth.getAdminSession()).staffRole, role)
-    assert.equal(f.staffAuth.staffHome(role, 'all'), '/staff/manager')
+    assert.equal(f.staffAuth.staffHome(role, 'all'), '/admin/workspace')
   }
   assert.equal(f.staffAuth.staffHome('sales_agent'), '/staff/sales')
   assert.equal(f.staffAuth.staffHome('support_team', 'limited'), '/staff/support')
@@ -212,7 +212,7 @@ test('both staff login endpoints use the stored grant and clear owner cookies wh
   for (const route of ['portal', 'staff']) {
     const f = fixture()
     const POST = f.route(`app/api/${route}/auth/login/route.ts`).POST
-    for (const [level, home] of [['limited', '/staff/sales'], ['all', '/staff/manager']]) {
+    for (const [level, home] of [['limited', '/staff/sales'], ['all', '/admin/workspace']]) {
       f.db.prepare('UPDATE staff_members SET access_level=?').run(level)
       const response = await POST(request(`/api/${route}/auth/login`, { email: staff.email, password: staffPassword, accessLevel: level === 'all' ? 'limited' : 'all' }))
       assert.equal(response.status, 200)

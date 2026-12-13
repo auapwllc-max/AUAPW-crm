@@ -295,7 +295,7 @@ test('Intelligence navigation is grouped once and new mobile entries do not shif
   const nav = load('components/admin/admin-nav.tsx', { 'next/link': { default: Link }, 'next/navigation': { usePathname: () => '/admin/analytics' } })
   const previous = ['/admin/dashboard', '/admin/orders', '/admin/quotes', '/admin/customers', '/admin/chats', '/admin/operations-center', '/admin/ai-chat', '/admin/merchant', '/admin/products', '/admin/payments', '/admin/team', '/admin/settings', '/admin/activity', '/admin/crm', '/admin/communications', '/admin/fulfillment', '/admin/work-routing', '/admin/marketing', '/admin/knowledge', '/admin/order-operations']
   assert.deepEqual(nav.ADMIN_NAV.slice(0, 20).map(item => item.href), previous)
-  assert.deepEqual(nav.ADMIN_NAV.slice(20).map(item => item.href), ['/admin/analytics', '/admin/content-studio', '/admin/crm-sync', '/admin/live-calls', '/admin/leads', '/admin/connections'])
+  assert.deepEqual(nav.ADMIN_NAV.slice(20).map(item => item.href), ['/admin/analytics', '/admin/content-studio', '/admin/crm-sync'])
 })
 
 function kpiMarkup(data) {

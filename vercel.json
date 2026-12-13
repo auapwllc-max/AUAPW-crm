@@ -28,10 +28,6 @@
     {
       "path": "/api/cron/crm-sync",
       "schedule": "40 13 * * *"
-    },
-    {
-      "path": "/api/cron/justcall-alerts",
-      "schedule": "50 13 * * *"
     }
   ]
 }

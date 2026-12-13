@@ -29,7 +29,7 @@ export const EMPTY_USER_FORM: TeamUserForm = {
 export const ACCESS_LABELS: Record<AccessLevel, string> = { limited: 'Limited access', all: 'All access' }
 export const ACCESS_DESCRIPTIONS: Record<AccessLevel, string> = {
   limited: 'Assigned sales, support, buying or finance work, or the developer workspace, according to the department role. No admin user management or settings.',
-  all: 'Manager: sees all four teams, every agent and their orders, leads, reports and user management. No inventory pages (products, parts uploads, stock editor).',
+  all: 'Full admin dashboard, including products, reports, orders, leads, content, user management, and settings.',
 }
 
 export class TeamRequestError extends Error {
@@ -147,19 +147,4 @@ export async function revokeTeamInvitation(member: Pick<TeamUser, 'id' | 'update
   }, fetcher)
   if (data.success !== true || data.staffId !== member.id || !isStaffInvitationSummary(data.invitation)) throw new TeamRequestError('Invitation revocation could not be verified. Refresh its status before retrying.', undefined, true)
   return data.invitation
-}
-
-/** Who has Popat, the AI assistant. A person with no entry has it. */
-export async function readPopatChoices(fetcher: Fetcher = fetch): Promise<Record<string, boolean>> {
-  const data = await teamRequest('/api/admin/staff/popat', {}, fetcher)
-  const choices = data.choices
-  if (data.success !== true || !choices || typeof choices !== 'object' || Array.isArray(choices)) throw new TeamRequestError('The Popat list could not be verified.', undefined, true)
-  return choices as Record<string, boolean>
-}
-/** Gives Popat to one user or takes it away. Safe to repeat. */
-export async function savePopatChoice(id: string, enabled: boolean, fetcher: Fetcher = fetch) {
-  const data = await teamRequest('/api/admin/staff/popat', {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ staffId: id, enabled }),
-  }, fetcher)
-  if (data.success !== true || data.staffId !== id || data.enabled !== enabled) throw new TeamRequestError('The Popat choice could not be confirmed. Open this user and set it again.', undefined, true)
 }

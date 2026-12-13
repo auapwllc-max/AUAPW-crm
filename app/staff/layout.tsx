@@ -18,17 +18,10 @@ export default async function StaffLayout({ children }: { children: ReactNode })
       <div className="flex min-w-0 items-center gap-3">{staff ? <div className="portal-account"><span className="portal-account-role">{STAFF_ROLE_LABELS[staff.role]}</span><span className="portal-account-email" title={staff.email}>{staff.email}</span></div> : null}<ThemeToggle /></div>
     </header>
     {staff && staff.accessLevel !== 'all' ? <nav aria-label="Staff workspace navigation" className="portal-staff-nav relative flex flex-wrap items-center gap-2 px-5 py-3 text-sm sm:px-8">
-      <Link href="/staff/home" className="rounded-lg px-3 py-2 font-semibold text-primary hover:bg-muted">My work</Link>
-      <Link href={staffHome(staff.role, staff.accessLevel)} className="rounded-lg px-3 py-2  hover:bg-muted">My workspace</Link>
+      <Link href={staffHome(staff.role, staff.accessLevel)} className="rounded-lg px-3 py-2 font-semibold text-primary hover:bg-muted">My workspace</Link>
       {staff.role !== 'developer_team' ? <Link href="/staff/operations" className="rounded-lg px-3 py-2 hover:bg-muted">My orders, buying & cases</Link> : null}
       <Link href="/staff/catalog" className="rounded-lg px-3 py-2 hover:bg-muted">Brand catalog</Link>
       <Link href="/staff/knowledge" className="rounded-lg px-3 py-2 hover:bg-muted">Parts knowledge & assistance</Link>
-    </nav> : null}
-    {staff && staff.accessLevel === 'all' ? <nav aria-label="Manager navigation" className="portal-staff-nav relative flex flex-wrap items-center gap-2 px-5 py-3 text-sm sm:px-8">
-      <Link href="/staff/manager" className="rounded-lg px-3 py-2 font-semibold text-primary hover:bg-muted">Manager workspace</Link>
-      <Link href="/admin/order-operations" className="rounded-lg px-3 py-2 hover:bg-muted">Order desk & buying</Link>
-      <Link href="/admin/leads" className="rounded-lg px-3 py-2 hover:bg-muted">Lead pipeline</Link>
-      <Link href="/staff/knowledge" className="rounded-lg px-3 py-2 hover:bg-muted">Popat</Link>
     </nav> : null}
     {staff && staff.accessLevel !== 'all' && staff.role !== 'developer_team' ? <AvailabilityBar workUrl={staffHome(staff.role, staff.accessLevel)} /> : null}
     <div id="portal-main" className="portal-content">{children}</div>

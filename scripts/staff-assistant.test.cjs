@@ -232,7 +232,6 @@ function route(session = member()) {
   const handlers = load('app/api/staff/assistant/route.ts', {
     ai: { createAgentUIStreamResponse: async options => { calls.push(options); return new Response('stream', { headers: options.headers }) } },
     '@/lib/staff-auth': { getStaffSession: async () => session },
-    '@/lib/popat': { hasPopat: async () => true }, '@/lib/popat-policy': { POPAT_NAME: 'Popat', POPAT_OFF_MESSAGE: 'Popat is not assigned.' },
     '@/lib/staff-assistant': { ...api, createStaffAssistant: actor => { calls.push({ actor }); return { actor } } },
     '@/lib/ai/model-config': modelConfig,
     '@/lib/ai/assistant-request': assistantRequest,

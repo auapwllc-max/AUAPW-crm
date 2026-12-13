@@ -46,7 +46,6 @@ function routeFixture(staffMode = false, settings = {}) {
       if (settings.providerFailure) throw Error('private-provider-api-key')
       return new Response('mock stream', { headers: options.headers })
     } },
-    '@/lib/popat': { hasPopat: async () => true }, '@/lib/popat-policy': { POPAT_NAME: 'Popat', POPAT_OFF_MESSAGE: 'Popat is not assigned.' },
     '@/lib/admin-auth': { getAdminSession: auth }, '@/lib/staff-auth': { getStaffSession: auth },
     '@/lib/staff-provisioning-intent': { getDirectStaffProvisioningIntent: () => undefined },
     '@/lib/admin-assistant': { createAdminAssistant: model => { const agent = { model: modelConfig.getAdminAssistantModel(model), scope: 'admin' }; created.push(agent); return agent } },

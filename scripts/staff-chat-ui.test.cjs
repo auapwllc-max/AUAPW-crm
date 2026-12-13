@@ -189,12 +189,12 @@ test('support page verifies staff before parsing exact chat IDs and redirects al
   let staff = null
   const page = compile('app/staff/support/page.tsx', {
     '@/components/admin/fulfillment-console': { FulfillmentConsole: 'Fulfillment' }, '@/components/admin/assistant-panel': { AssistantPanel: 'Assistant' }, '@/components/staff/assigned-chat-workspace': { AssignedChatWorkspace: 'AssignedChats' },
-    '@/lib/work-routing-policy': policy, '@/lib/staff-auth': { getStaffSession: async () => staff, staffHome: (_role, access) => access === 'all' ? '/staff/manager' : '/staff/sales' },
+    '@/lib/work-routing-policy': policy, '@/lib/staff-auth': { getStaffSession: async () => staff, staffHome: (_role, access) => access === 'all' ? '/admin/workspace' : '/staff/sales' },
     'next/navigation': { redirect(url) { throw Error(`redirect:${url}`) }, notFound() { throw Error('not-found') } }, 'react/jsx-runtime': { jsx, jsxs: jsx },
   })
   await assert.rejects(page.default({ searchParams: Promise.resolve({ chatId: 'bad-id' }) }), /redirect:\/staff\/login/)
   staff = { id: 'support-one', role: 'support_team', accessLevel: 'all', name: 'Support', email: 'staff@example.test' }
-  await assert.rejects(page.default({ searchParams: Promise.resolve({ chatId }) }), /redirect:\/staff\/manager/)
+  await assert.rejects(page.default({ searchParams: Promise.resolve({ chatId }) }), /redirect:\/admin\/workspace/)
   staff.accessLevel = 'limited'
   await assert.rejects(page.default({ searchParams: Promise.resolve({ chatId: ['bad-id', chatId] }) }), /not-found/)
   const tree = await page.default({ searchParams: Promise.resolve({ chatId }) })

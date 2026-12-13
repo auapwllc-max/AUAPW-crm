@@ -5,8 +5,6 @@ import { pool } from "@/lib/db"
 import { parseStatusHistory, type StatusHistoryEntry } from "@/lib/order-status"
 import { activityActorFromAdminSession, writeSavedAction, type ActivityActor } from "@/lib/record-activity"
 import type { AdminSession } from "@/lib/admin-auth"
-import { assignLeadNumber } from "@/lib/lead-number"
-import { isLeadNumber } from "@/lib/lead-number-policy"
 import { scheduleWorkRouting } from "@/lib/work-routing-schedule"
 
 export const QUOTE_STATUSES = ["new", "contacted", "quoted", "won", "lost"] as const
@@ -204,8 +202,6 @@ export async function createQuoteLead(input: NewQuoteInput): Promise<QuoteLead> 
     ],
   )
   const lead = mapLead(rows[0])
-  // The number is a convenience reference: a failure here must never lose the lead.
-  await assignLeadNumber(lead.id).catch(() => null)
   scheduleWorkRouting({ recordType: "quote", recordId: String(lead.id) })
   return lead
 }
@@ -225,10 +221,6 @@ export interface NewOrderInput {
   paymentGateway?: string
   status?: OrderStatus
   checkoutDetails?: Record<string, unknown>
-  /** Reuse a lead's number so the quote, order and invoice share one number. Must match AUA-YYMMDD-XXXXXX. */
-  orderNumber?: string
-  /** Lines live in the order's items column only; skip the catalog-linked order_items rows (used for orders made from a quote). */
-  skipItemRows?: boolean
 }
 
 function makeOrderNumber() {
@@ -281,7 +273,7 @@ export async function createOrder(input: NewOrderInput): Promise<CustomerOrder> 
       [
         id,
         input.userId || "guest",
-        input.orderNumber && isLeadNumber(input.orderNumber) ? input.orderNumber : makeOrderNumber(),
+        makeOrderNumber(),
         input.status ?? "pending",
         input.totalAmount,
         input.subtotal,
@@ -299,7 +291,7 @@ export async function createOrder(input: NewOrderInput): Promise<CustomerOrder> 
         JSON.stringify(input.checkoutDetails ?? {}),
       ],
     )
-    for (const line of input.skipItemRows ? [] : input.items) {
+    for (const line of input.items) {
       await client.query(
         `INSERT INTO public.order_items (id, orderid, productid, quantity, unitprice, linetotal)
          VALUES ($1,$2,$3,$4,$5,$6)`,
@@ -511,10 +503,6 @@ export async function updateQuoteLead(
     )
     if (!updated.rows[0]) throw new FollowupSaveError("The quote request could not be saved. Refresh the record before trying again.", 409, "FOLLOWUP_NOT_SAVED")
     await writeSavedAction(client, actor, "quote", String(id), patch.status)
-    // A status change here ends any finer pipeline stage saved for the old status (when the pipeline tables exist).
-    if (previous.status !== patch.status && (await client.query("SELECT to_regclass('public.lead_pipeline') IS NOT NULL AS ok")).rows[0]?.ok) {
-      await client.query("UPDATE public.lead_pipeline SET substage = NULL, lost_reason = CASE WHEN $2 = 'lost' THEN lost_reason ELSE NULL END, updated_at = now() WHERE lead_id = $1", [String(id), patch.status])
-    }
     return { previousStatus: String(previous.status), status: patch.status, statusChanged: previous.status !== patch.status }
   })
 }

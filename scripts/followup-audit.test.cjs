@@ -28,7 +28,6 @@ function fixture() {
     // PostgreSQL row-lock, timestamp and JSON-append syntax for SQLite fixtures.
     const sqlite = sql.replace(/public\./g, '').replace(/ FOR UPDATE/g, '')
       .replace(/coalesce\(status_history, '\[\]'::jsonb\) \|\| jsonb_build_array\(\$5::jsonb\)/g, "json_insert(coalesce(status_history, '[]'), '$[#]', json($5))")
-      .replace(/to_regclass\('(\w+)'\) IS NOT NULL/g, "EXISTS (SELECT 1 FROM sqlite_master WHERE name = '$1')")
       .replace(/now\(\)/gi, "strftime('%Y-%m-%dT%H:%M:%fZ','now')")
       .replace(/\$(\d+)/g, (_, number) => { binds.push(args[Number(number) - 1] ?? null); return '?' })
     try {
@@ -66,9 +65,9 @@ function fixture() {
   }
   const auth = { getAdminSession: async () => session }
   const activity = load('lib/record-activity.ts', { 'server-only': {}, '@/lib/db': { pool }, '@/lib/admin-auth': auth, '@/lib/staff-auth': { getStaffSession: async () => null } })
-  const followup = load('lib/followup.ts', { 'server-only': {}, '@/lib/lead-number': { assignLeadNumber: async () => null }, '@/lib/lead-number-policy': { isLeadNumber: () => false }, '@/lib/db': { pool }, '@/lib/order-status': load('lib/order-status.ts'), '@/lib/record-activity': activity, '@/lib/work-routing-schedule': { scheduleWorkRouting() {} } })
+  const followup = load('lib/followup.ts', { 'server-only': {}, '@/lib/db': { pool }, '@/lib/order-status': load('lib/order-status.ts'), '@/lib/record-activity': activity, '@/lib/work-routing-schedule': { scheduleWorkRouting() {} } })
   const actions = load('app/admin/followup-actions.ts', {
-    'next/cache': { revalidatePath: path => revalidated.push(path) }, '@/lib/admin-auth': auth, '@/lib/followup': followup, '@/lib/lead-number': { leadNumbersFor: async () => ({}) },
+    'next/cache': { revalidatePath: path => revalidated.push(path) }, '@/lib/admin-auth': auth, '@/lib/followup': followup,
     '@/lib/followup-notify': {
       sendQuoteEmail: async (...args) => { sent.push({ type: 'quote', args }); return { ok: true } },
       sendOrderStatusEmail: async (...args) => { sent.push({ type: 'order', args }); return { ok: true } },

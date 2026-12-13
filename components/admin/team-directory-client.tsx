@@ -10,7 +10,7 @@ import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
 import {
   ACCESS_DESCRIPTIONS, ACCESS_LABELS, EMPTY_USER_FORM, INVITATION_LABELS, TeamRequestError, isTeamUser,
-  needsAllAccessConfirmation, readPopatChoices, readTeamInvitation, revokeTeamInvitation, savePopatChoice, saveTeamPassword, saveTeamProfile, sendTeamInvitation, teamRequest, userForm,
+  needsAllAccessConfirmation, readTeamInvitation, revokeTeamInvitation, saveTeamPassword, saveTeamProfile, sendTeamInvitation, teamRequest, userForm,
   type StaffRole, type TeamUser, type TeamUserForm,
 } from '@/components/admin/team-user-form'
 
@@ -43,8 +43,6 @@ export function TeamDirectoryClient() {
   const [savedProfile, setSavedProfile] = useState<TeamUser | null>(null)
   const [form, setForm] = useState<TeamUserForm>({ ...EMPTY_USER_FORM })
   const [confirmAllAccess, setConfirmAllAccess] = useState(false)
-  const [popat, setPopat] = useState(true)
-  const [popatChoices, setPopatChoices] = useState<Record<string, boolean>>({})
   const [isSaving, setIsSaving] = useState(false)
   const [loginPassword, setLoginPassword] = useState('')
   const [loginMode, setLoginMode] = useState<'invite' | 'password' | 'none'>('invite')
@@ -79,9 +77,6 @@ export function TeamDirectoryClient() {
         throw new Error('The directory response is incomplete. Access levels could not be verified.')
       }
       if (sequence === loadSequence.current && !signal?.aborted) setStaff(data.staff)
-      // Popat choices are optional context: if they cannot load, the directory still works and everyone shows as having Popat.
-      const choices = await readPopatChoices().catch(() => null)
-      if (choices && sequence === loadSequence.current && !signal?.aborted) setPopatChoices(choices)
     } catch (failure) {
       if (signal?.aborted || sequence !== loadSequence.current) return
       if (failure instanceof TeamRequestError && failure.status === 401) {
@@ -111,7 +106,6 @@ export function TeamDirectoryClient() {
     setEditing(null)
     setSavedProfile(null)
     setForm({ ...EMPTY_USER_FORM, role: activeTab === 'all' ? 'sales_agent' : activeTab })
-    setPopat(true)
     setConfirmAllAccess(false)
     setLoginPassword('')
     setLoginMode('invite')
@@ -127,7 +121,6 @@ export function TeamDirectoryClient() {
     setEditing(member)
     setSavedProfile(null)
     setForm(userForm(member))
-    setPopat(popatChoices[member.id] !== false)
     setConfirmAllAccess(false)
     setLoginPassword('')
     setLoginMode('none')
@@ -177,13 +170,6 @@ export function TeamDirectoryClient() {
         setForm(userForm(persisted))
         rememberUser(persisted)
       }
-      // Popat is saved on its own so a failure here never blocks the login setup below.
-      let popatNote = ''
-      const staffId = persisted.id
-      if (wasNew || popat !== (popatChoices[staffId] !== false)) {
-        try { await savePopatChoice(staffId, popat); setPopatChoices(current => ({ ...current, [staffId]: popat })) }
-        catch { popatNote = ' Popat could not be saved: open this user and set it again.' }
-      }
       if (loginMode === 'password') await saveTeamPassword(persisted.id, loginPassword, persisted.updatedAt)
       if (loginMode === 'invite') {
         const requestId = createInviteRequest.current || crypto.randomUUID()
@@ -193,7 +179,7 @@ export function TeamDirectoryClient() {
         clearInvitationRequest(persisted.id)
         rememberUser({ ...persisted, invitation })
         if (invitation.status === 'failed') setError(`${persisted.name}: profile saved. ${invitation.message}`)
-        else setNotice(`${persisted.name}: profile saved. ${invitation.message}${popatNote}`)
+        else setNotice(`${persisted.name}: profile saved. ${invitation.message}`)
       } else setNotice(loginMode === 'password'
         ? `${persisted.name}: profile saved and password setup confirmed. No invitation was sent.`
         : wasNew
@@ -430,15 +416,6 @@ export function TeamDirectoryClient() {
                     <span>I confirm this user should have <strong>full admin access</strong>, including creating users and changing their access and settings.</span>
                   </label>
                 ) : null}
-              </fieldset>
-              <fieldset className="space-y-2 rounded-lg border border-border p-3">
-                <legend className="px-1 text-sm font-semibold">Popat (AI assistant)</legend>
-                {([true, false] as const).map(choice => (
-                  <label key={String(choice)} className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${popat === choice ? 'border-primary bg-primary/5' : 'border-border'}`}>
-                    <input type="radio" name={`${formId}-popat`} value={String(choice)} className="mt-1" checked={popat === choice} onChange={() => setPopat(choice)} />
-                    <span><span className="block text-sm font-semibold">{choice ? 'Assign Popat to this user' : 'No Popat for this user'}{choice ? ' (default)' : ''}</span><span className="mt-1 block text-xs leading-5 text-muted-foreground">{choice ? 'They can ask Popat for parts help and suggested next work. It only sees what this user is allowed to see.' : 'The Popat assistant stays closed for this user. You can change this later.'}</span></span>
-                  </label>
-                ))}
               </fieldset>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="block text-sm font-medium">Title <span className="font-normal text-muted-foreground">(optional)</span><Input name="title" data-user-field="title" className="mt-1" maxLength={120} value={form.title} onChange={event => updateForm({ title: event.target.value })} /></label>

@@ -24,7 +24,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     <div className={`portal-shell admin-shell min-h-screen ${session ? "lg:pl-60" : ""}`}>
       <PortalBackdrop />
       <a href="#portal-main" className="portal-skip-link">Skip to workspace</a>
-      {session ? <AdminSidebar email={session.email} manager={session.source === 'staff'} /> : null}
+      {session ? <AdminSidebar email={session.email} /> : null}
       <header className="portal-header sticky top-0 z-50">
         <div className="flex flex-col gap-2 px-4 py-3 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:px-8">
           <div className="flex items-center justify-between gap-3">

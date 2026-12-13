@@ -3,8 +3,6 @@ import { withEve } from "eve/next";
 import { PRIVATE_PAGE_PREFIXES, PRIVATE_ROBOTS_HEADER } from "./lib/indexing-policy";
 
 const nextConfig: NextConfig = {
-  // The Setup page reads these SQL files at run time, so they must ship with the deployed function.
-  outputFileTracingIncludes: { "/admin/setup": ["./scripts/justcall.sql", "./scripts/lead-approval.sql", "./scripts/lead-pipeline.sql", "./scripts/lead-numbers.sql"] },
   images: {
     // The image optimizer endpoint (/_next/image) is unavailable in this
     // environment and returns 404, which breaks every <Image>. Serving the
