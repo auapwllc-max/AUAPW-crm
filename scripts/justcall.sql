@@ -1,0 +1,59 @@
+-- JustCall call and message history received through signed webhooks.
+-- Rows are matched to CRM people by the last ten phone digits at read time;
+-- no contact, lead or order is created or changed by these tables.
+CREATE TABLE IF NOT EXISTS public.justcall_webhook_events (
+  request_id TEXT PRIMARY KEY,
+  event_type TEXT NOT NULL,
+  received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS public.justcall_calls (
+  call_id TEXT PRIMARY KEY,
+  call_sid TEXT,
+  direction TEXT,
+  contact_number TEXT,
+  phone_key TEXT,
+  contact_name TEXT,
+  line_number TEXT,
+  line_name TEXT,
+  agent_id TEXT,
+  agent_name TEXT,
+  agent_email TEXT,
+  started_at TIMESTAMPTZ,
+  call_type TEXT,
+  disposition TEXT,
+  notes TEXT,
+  recording_url TEXT,
+  voicemail_transcription TEXT,
+  duration_seconds NUMERIC,
+  ai_summary TEXT,
+  ai_sentiment TEXT,
+  ai_score NUMERIC,
+  transcript JSONB,
+  live_state TEXT NOT NULL DEFAULT 'ended' CHECK(live_state IN ('ringing','in_progress','ended')),
+  last_event_type TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS justcall_calls_phone_idx ON public.justcall_calls(phone_key, started_at DESC);
+CREATE INDEX IF NOT EXISTS justcall_calls_live_idx ON public.justcall_calls(live_state, updated_at DESC) WHERE live_state<>'ended';
+CREATE INDEX IF NOT EXISTS justcall_calls_agent_idx ON public.justcall_calls(agent_id, started_at DESC);
+CREATE TABLE IF NOT EXISTS public.justcall_messages (
+  message_key TEXT PRIMARY KEY,
+  medium TEXT NOT NULL CHECK(medium IN ('sms','whatsapp')),
+  direction TEXT,
+  contact_number TEXT,
+  phone_key TEXT,
+  contact_name TEXT,
+  line_number TEXT,
+  agent_id TEXT,
+  agent_name TEXT,
+  body TEXT,
+  is_mms BOOLEAN NOT NULL DEFAULT FALSE,
+  media_urls JSONB NOT NULL DEFAULT '[]'::jsonb,
+  delivery_status TEXT,
+  sent_at TIMESTAMPTZ,
+  last_event_type TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS justcall_messages_phone_idx ON public.justcall_messages(phone_key, sent_at DESC);

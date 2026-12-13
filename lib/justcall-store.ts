@@ -1,0 +1,81 @@
+import 'server-only'
+import { pool } from '@/lib/db'
+import { normalizeEvent, type NormalizedCall, type NormalizedMessage, type WebhookEnvelope } from '@/lib/justcall-webhook'
+
+type Queryable = { query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[]; rowCount?: number | null }> }
+
+const CALL_UPSERT = `INSERT INTO public.justcall_calls(call_id,call_sid,direction,contact_number,phone_key,contact_name,line_number,line_name,agent_id,agent_name,agent_email,started_at,call_type,disposition,notes,recording_url,voicemail_transcription,duration_seconds,ai_summary,ai_sentiment,ai_score,transcript,live_state,last_event_type)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22::jsonb,COALESCE($23,'ended'),$24)
+  ON CONFLICT(call_id) DO UPDATE SET
+    call_sid=COALESCE(EXCLUDED.call_sid,justcall_calls.call_sid), direction=COALESCE(EXCLUDED.direction,justcall_calls.direction),
+    contact_number=COALESCE(EXCLUDED.contact_number,justcall_calls.contact_number), phone_key=COALESCE(EXCLUDED.phone_key,justcall_calls.phone_key),
+    contact_name=COALESCE(EXCLUDED.contact_name,justcall_calls.contact_name), line_number=COALESCE(EXCLUDED.line_number,justcall_calls.line_number),
+    line_name=COALESCE(EXCLUDED.line_name,justcall_calls.line_name), agent_id=COALESCE(EXCLUDED.agent_id,justcall_calls.agent_id),
+    agent_name=COALESCE(EXCLUDED.agent_name,justcall_calls.agent_name), agent_email=COALESCE(EXCLUDED.agent_email,justcall_calls.agent_email),
+    started_at=COALESCE(justcall_calls.started_at,EXCLUDED.started_at), call_type=COALESCE(EXCLUDED.call_type,justcall_calls.call_type),
+    disposition=COALESCE(EXCLUDED.disposition,justcall_calls.disposition), notes=COALESCE(EXCLUDED.notes,justcall_calls.notes),
+    recording_url=COALESCE(EXCLUDED.recording_url,justcall_calls.recording_url),
+    voicemail_transcription=COALESCE(EXCLUDED.voicemail_transcription,justcall_calls.voicemail_transcription),
+    duration_seconds=COALESCE(EXCLUDED.duration_seconds,justcall_calls.duration_seconds), ai_summary=COALESCE(EXCLUDED.ai_summary,justcall_calls.ai_summary),
+    ai_sentiment=COALESCE(EXCLUDED.ai_sentiment,justcall_calls.ai_sentiment), ai_score=COALESCE(EXCLUDED.ai_score,justcall_calls.ai_score),
+    transcript=COALESCE(EXCLUDED.transcript,justcall_calls.transcript),
+    -- Delivery order is not guaranteed: a finished call is never moved back to ringing or in progress by a late event.
+    live_state=CASE WHEN justcall_calls.live_state='ended' OR $23::text IS NULL THEN justcall_calls.live_state ELSE EXCLUDED.live_state END,
+    last_event_type=EXCLUDED.last_event_type, updated_at=NOW()`
+
+const MESSAGE_UPSERT = `INSERT INTO public.justcall_messages(message_key,medium,direction,contact_number,phone_key,contact_name,line_number,agent_id,agent_name,body,is_mms,media_urls,delivery_status,sent_at,last_event_type)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15)
+  ON CONFLICT(message_key) DO UPDATE SET
+    direction=COALESCE(EXCLUDED.direction,justcall_messages.direction), contact_number=COALESCE(EXCLUDED.contact_number,justcall_messages.contact_number),
+    phone_key=COALESCE(EXCLUDED.phone_key,justcall_messages.phone_key), contact_name=COALESCE(EXCLUDED.contact_name,justcall_messages.contact_name),
+    line_number=COALESCE(EXCLUDED.line_number,justcall_messages.line_number), agent_id=COALESCE(EXCLUDED.agent_id,justcall_messages.agent_id),
+    agent_name=COALESCE(EXCLUDED.agent_name,justcall_messages.agent_name), body=COALESCE(EXCLUDED.body,justcall_messages.body),
+    is_mms=justcall_messages.is_mms OR EXCLUDED.is_mms, media_urls=CASE WHEN jsonb_array_length(EXCLUDED.media_urls)>0 THEN EXCLUDED.media_urls ELSE justcall_messages.media_urls END,
+    delivery_status=COALESCE(EXCLUDED.delivery_status,justcall_messages.delivery_status), sent_at=COALESCE(justcall_messages.sent_at,EXCLUDED.sent_at),
+    last_event_type=EXCLUDED.last_event_type, updated_at=NOW()`
+
+const callParams = (c: NormalizedCall) => [c.callId, c.callSid, c.direction, c.contactNumber, c.phoneKey, c.contactName, c.lineNumber, c.lineName, c.agentId, c.agentName, c.agentEmail, c.startedAt, c.callType, c.disposition, c.notes, c.recordingUrl, c.voicemailTranscription, c.durationSeconds, c.aiSummary, c.aiSentiment, c.aiScore, c.transcript ? JSON.stringify(c.transcript) : null, c.liveState, c.eventType]
+const messageParams = (m: NormalizedMessage) => [`${m.medium}:${m.messageId}`, m.medium, m.direction, m.contactNumber, m.phoneKey, m.contactName, m.lineNumber, m.agentId, m.agentName, m.body, m.isMms, JSON.stringify(m.mediaUrls), m.deliveryStatus, m.sentAt, m.eventType]
+
+/** Stores one verified delivery. The delivery ID and the data change commit together, so a failed write is retried by JustCall
+ * instead of being silently marked as processed. Returns false for an already-processed delivery. */
+export async function storeWebhookEvent(envelope: WebhookEnvelope, client: Queryable & { release?: () => void } = pool as unknown as Queryable): Promise<'stored' | 'duplicate' | 'ignored'> {
+  const normalized = normalizeEvent(envelope)
+  const own = client === (pool as unknown as Queryable)
+  const connection = own ? await (pool as unknown as { connect: () => Promise<Queryable & { release: () => void }> }).connect() : client
+  try {
+    await connection.query('BEGIN')
+    const inserted = await connection.query('INSERT INTO public.justcall_webhook_events(request_id,event_type) VALUES($1,$2) ON CONFLICT(request_id) DO NOTHING RETURNING request_id', [envelope.request_id, envelope.type])
+    if (!inserted.rows[0]) { await connection.query('ROLLBACK'); return 'duplicate' }
+    if (normalized.kind === 'call') await connection.query(CALL_UPSERT, callParams(normalized.call))
+    else if (normalized.kind === 'message') await connection.query(MESSAGE_UPSERT, messageParams(normalized.message))
+    await connection.query('COMMIT')
+    return normalized.kind === 'ignored' ? 'ignored' : 'stored'
+  } catch (error) {
+    await connection.query('ROLLBACK').catch(() => undefined)
+    throw error
+  } finally { if (own) (connection as { release: () => void }).release() }
+}
+
+const CALL_COLUMNS = `call_id,direction,contact_number,contact_name,line_number,line_name,agent_id,agent_name,started_at,call_type,disposition,notes,recording_url,voicemail_transcription,duration_seconds,ai_summary,ai_sentiment,ai_score,live_state,updated_at`
+
+/** Calls and messages for one phone number (last ten digits), newest first. Transcripts are not part of this list. */
+export async function readPhoneTimeline(phone: string, client: Queryable = pool as unknown as Queryable) {
+  const digits = phone.replace(/\D/g, '')
+  if (digits.length < 7 || digits.length > 20) throw Object.assign(new Error('Enter a phone number with at least seven digits.'), { status: 400 })
+  const key = digits.slice(-10)
+  const [calls, messages] = await Promise.all([
+    client.query(`SELECT ${CALL_COLUMNS} FROM public.justcall_calls WHERE phone_key=$1 ORDER BY coalesce(started_at,created_at) DESC LIMIT 50`, [key]),
+    client.query(`SELECT message_key,medium,direction,contact_number,contact_name,line_number,agent_name,body,is_mms,media_urls,delivery_status,sent_at,updated_at FROM public.justcall_messages WHERE phone_key=$1 ORDER BY coalesce(sent_at,created_at) DESC LIMIT 100`, [key]),
+  ])
+  return { phoneKey: key, calls: calls.rows, messages: messages.rows, limits: { calls: 50, messages: 100 } }
+}
+
+/** Calls JustCall reported as ringing or in progress and not ended within the last two hours (a missed end event must not pin a call forever). */
+export async function readLiveCalls(client: Queryable = pool as unknown as Queryable) {
+  const live = await client.query(`SELECT ${CALL_COLUMNS} FROM public.justcall_calls WHERE live_state<>'ended' AND updated_at > NOW() - INTERVAL '2 hours' ORDER BY updated_at DESC LIMIT 100`)
+  const today = await client.query(`SELECT agent_id, max(agent_name) AS agent_name, count(*)::int AS calls, count(*) FILTER(WHERE call_type='missed')::int AS missed,
+      coalesce(sum(duration_seconds),0)::int AS talk_seconds
+    FROM public.justcall_calls WHERE coalesce(started_at,created_at) >= date_trunc('day', NOW()) GROUP BY agent_id ORDER BY calls DESC LIMIT 100`)
+  return { checkedAt: new Date().toISOString(), live: live.rows, today: today.rows, note: 'Live state comes from JustCall webhooks. It shows who is on a call; listening in or whispering is not available through the JustCall API.' }
+}

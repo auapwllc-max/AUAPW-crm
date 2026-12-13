@@ -1,0 +1,30 @@
+import { parseEnvelope, verifyWebhookSignature } from '@/lib/justcall-webhook'
+import { storeWebhookEvent } from '@/lib/justcall-store'
+
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
+const MAX_BYTES = 1_000_000
+const headers = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
+
+/** JustCall delivers call and SMS events here. Subscribe this exact URL in JustCall > APIs and Webhooks > Webhook Settings. */
+export async function POST(request: Request) {
+  const secret = process.env.JUSTCALL_API_SECRET
+  if (!secret) return Response.json({ error: 'JustCall is not configured.' }, { status: 503, headers })
+  if (Number(request.headers.get('content-length')) > MAX_BYTES) return Response.json({ error: 'Request is too large.' }, { status: 413, headers })
+  const raw = await request.text()
+  if (raw.length > MAX_BYTES) return Response.json({ error: 'Request is too large.' }, { status: 413, headers })
+  const envelope = parseEnvelope(raw)
+  if (!envelope) return Response.json({ error: 'Invalid event.' }, { status: 400, headers })
+  if (!verifyWebhookSignature(secret, request.headers, envelope)) return Response.json({ error: 'Invalid signature.' }, { status: 401, headers })
+  // Optional pin: the signed webhook_url must be the address this app registered with JustCall.
+  const expectedUrl = process.env.JUSTCALL_WEBHOOK_URL?.trim()
+  if (expectedUrl && envelope.webhook_url !== expectedUrl) return Response.json({ error: 'Unexpected webhook address.' }, { status: 401, headers })
+  try {
+    const result = await storeWebhookEvent(envelope)
+    return Response.json({ ok: true, result }, { headers })
+  } catch (error) {
+    console.error('[justcall] webhook storage failed', error instanceof Error ? error.message : 'unknown error')
+    // A 5xx makes JustCall retry the delivery instead of losing the event.
+    return Response.json({ error: 'Event could not be stored.' }, { status: 503, headers })
+  }
+}

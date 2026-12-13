@@ -1,0 +1,20 @@
+# JustCall call and SMS integration
+
+Adds live webhook intake, call and text history, SMS sending and contact push to the existing read-only call index in [COMMUNICATIONS.md](./COMMUNICATIONS.md).
+
+## Setup
+1. `pnpm migrate:justcall` (creates `justcall_webhook_events`, `justcall_calls`, `justcall_messages`; no CRM record is changed).
+2. Keep `JUSTCALL_API_KEY` and `JUSTCALL_API_SECRET` set. The API secret also verifies webhook signatures.
+3. In JustCall, open APIs and Webhooks, then Webhook Settings, and subscribe `https://<domain>/api/webhooks/justcall` to the call events (`call.incoming`, `call.answered`, `call.missed`, `call.voicemail`, `call.completed`, `call.updated`, `jc.call_ai_generated`) and SMS events (`sms.sent`, `sms.received`, `sms.status_updated`). Optionally set `JUSTCALL_WEBHOOK_URL` to that exact URL.
+
+## Behavior
+- `POST /api/webhooks/justcall` verifies `HMAC-SHA256(secret, "{secret}|{urlencode(webhook_url)}|{type}|{timestamp}")` in constant time, de-duplicates on `request_id` inside one transaction with the data write, and returns 503 on storage failure so JustCall retries. A finished call is never moved back to ringing by a late event.
+- `GET /api/admin/justcall?phone=` returns calls and texts for a number (matched on the last ten digits). `?view=live` returns ringing and in-progress calls and today's per-agent totals. Administrator session required.
+- `POST /api/admin/justcall` with `action: send_sms` or `sync_contact` (same-origin JSON, administrator session). Provider error text is not returned to the browser.
+- AI summary, sentiment and score are stored from `jc.call_ai_generated`; transcripts are stored but not returned in lists.
+
+## Not available through the JustCall API
+- Click-to-call for ordinary calls: use a `tel:` link or JustCall's Dialer SDK. The API only starts outbound AI-voice-agent calls.
+- Listening in or whispering on a live call. The live board shows who is on a call.
+
+Tests: `node --test scripts/justcall.test.cjs` (mocked; no real JustCall account call is made).
