@@ -3,6 +3,7 @@
 // The link token is random (256 bits), shown once, kept only as a SHA-256 hash, and expires in 7 days.
 import { hashTemporaryPassword, validateTemporaryPassword } from './team-users.js';
 import { sendEmail, emailConfigured, validEmail } from './mailer.js';
+import { inviteOptions, saveInviteOptions, readInviteOptions } from './access-plan.js';
 
 export const INVITE_DASHBOARDS=Object.freeze([
  {value:'sales',label:'Sales agent',role:'sales',teams:['sales'],departments:[],finance:false,description:'Leads, quotes, customers, email and calls.'},
@@ -43,7 +44,8 @@ async function issueToken(env,user,row,origin){
 
 export async function createInvite(env,user,input,{origin}){
  admin(user);
- if(!input||typeof input!=='object'||Object.keys(input).some(k=>!['requestId','name','email','dashboard'].includes(k)))issue('The invitation form contains unsupported fields.');
+ if(!input||typeof input!=='object'||Object.keys(input).some(k=>!['requestId','name','email','dashboard','assistant','dialer','jobTitle'].includes(k)))issue('The invitation form contains unsupported fields.');
+ const options=inviteOptions(input);
  if(typeof input.requestId!=='string'||!UUID.test(input.requestId))issue('Start a new invitation form.');
  const name=typeof input.name==='string'?input.name.trim():'',email=typeof input.email==='string'?input.email.trim().toLowerCase():'';
  if(name.length<2||name.length>120||/[\u0000-\u001f\u007f<>]/.test(name))issue('Enter a name between 2 and 120 characters.');
@@ -55,8 +57,10 @@ export async function createInvite(env,user,input,{origin}){
  if(await q(identity(env),'SELECT id FROM users WHERE lower(trim(email))=? LIMIT 1',[email],'first'))issue('An account already uses this email. That person can sign in now; no invitation was sent.',409,'INVITE_EMAIL_EXISTS');
  const open=await q(db,"SELECT id FROM ops_user_invites WHERE email=? AND status='pending' AND expires_at>?",[email,new Date().toISOString()],'first');
  if(open)issue('This person already has an open invitation. Use Resend to send a new link.',409,'INVITE_ALREADY_OPEN');
+ if(!options.assistant||!options.dialer){try{await db.prepare('SELECT 1 FROM ops_invite_options LIMIT 1').first();}catch{issue('Apply access-plan-schema.sql before switching the assistant or dialer off on an invitation.',503,'INVITE_STORAGE_UNAVAILABLE');}}
  const id=crypto.randomUUID(),now=new Date().toISOString(),placeholder=await sha256('pending:'+id);
  await q(db,"INSERT INTO ops_user_invites(id,request_id,token_hash,email,name,dashboard,status,email_status,created_by,created_by_name,created_at,expires_at) VALUES(?,?,?,?,?,?,'pending','not_sent',?,?,?,?)",[id,requestId,placeholder,email,name,input.dashboard,user.id,String(user.name||'').slice(0,200),now,now],'run');
+ await saveInviteOptions(env,id,options);
  const row=await q(db,'SELECT * FROM ops_user_invites WHERE id=?',[id],'first');
  const sent=await issueToken(env,user,row,origin);
  await q(db,"INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,outcome,detail,created_at) VALUES(?,?,?,?,'user_invited','users',?,?,?,?)",[crypto.randomUUID(),user.id,String(user.name||'').slice(0,200),user.role,id,sent.email.status,`Invited ${DASH.get(input.dashboard).label}`,now],'run');
@@ -115,7 +119,14 @@ export async function acceptInvite(env,input){
  for(const team of dashboard.teams)stmts.push(o.prepare('INSERT OR IGNORE INTO ops_team_members(user_id,team,is_manager,updated_by,updated_at) VALUES(?,?,0,?,?)').bind(userId,team,row.created_by,now));
  for(const department of dashboard.departments)stmts.push(o.prepare('INSERT OR IGNORE INTO ops_department_members(user_id,department,updated_by,updated_at) VALUES(?,?,?,?)').bind(userId,department,row.created_by,now));
  if(dashboard.finance)stmts.push(o.prepare('INSERT OR IGNORE INTO ops_finance_members(user_id,updated_by,updated_at) VALUES(?,?,?)').bind(userId,row.created_by,now));
+ // Choices from the invitation form. Only a switched-off dialer needs a row: no row means on.
+ const options=await readInviteOptions(env,row.id).catch(()=>({assistant:true,dialer:true}));
+ if(!options.dialer)stmts.push(o.prepare('INSERT OR IGNORE INTO ops_dialer_access(user_id,dialer_enabled,revision,updated_by,updated_at) VALUES(?,0,1,?,?)').bind(userId,row.created_by,now));
  stmts.push(o.prepare("INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,outcome,detail,created_at) VALUES(?,?,?,?,'user_invite_accepted','users',?,'completed',?,?)").bind(crypto.randomUUID(),userId,row.name,dashboard.role,row.id,`Joined as ${dashboard.label}`,now));
  try{await o.batch(stmts);}catch{console.error(JSON.stringify({event:'invite_membership_failed'}));}
+ // Everyone invited starts on Limited access (dashboards-schema.sql), with the assistant as chosen on the form.
+ // Only the administrator can give All access later. Before that schema is applied, the account keeps today's default.
+ try{await o.prepare("INSERT OR IGNORE INTO ops_member_access(user_id,access_level,assistant_enabled,revision,updated_by,updated_at) VALUES(?,'limited',?,1,?,?)").bind(userId,options.assistant?1:0,row.created_by,now).run();}
+ catch{console.error(JSON.stringify({event:'invite_member_access_failed'}));}
  return {ok:true,email:row.email,dashboard:dashboard.label,message:'Your account is ready. Sign in with your email and the password you just chose.'};
 }
