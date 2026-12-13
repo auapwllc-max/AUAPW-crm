@@ -107,12 +107,14 @@ export async function acceptInvite(env,input){
  const row=await openInvite(env,input.token),dashboard=DASH.get(row.dashboard),db=identity(env);
  try{validateTemporaryPassword(input.password,row.email);}catch(error){issue(String(error.message||'Choose a stronger password.').replace(/temporary password/gi,'password'),400,'INVITE_PASSWORD_INVALID');}
  if(await q(db,'SELECT id FROM users WHERE lower(trim(email))=? LIMIT 1',[row.email],'first'))issue('An account already uses this email. Sign in instead.',409,'INVITE_EMAIL_EXISTS');
+ // Read the saved phone before claiming, so a storage error leaves the link usable and the phone kept.
+ let invitePhone='';
+ try{invitePhone=await readInvitePhone(env,row.id);}catch{issue('Your account could not be created right now. Try the link again in a minute.',503,'INVITE_STORAGE_UNAVAILABLE');}
  // Claim the invitation first so the same link cannot create two accounts.
  const now=new Date().toISOString(),userId=crypto.randomUUID();
  const claim=await q(ops(env),"UPDATE ops_user_invites SET status='accepted',accepted_at=?,user_id=? WHERE id=? AND status='pending' AND token_hash=?",[now,userId,row.id,row.token_hash],'run');
  if(Number(claim?.meta?.changes)===0)issue('This invitation was already used. Sign in instead.',409,'INVITE_NOT_FOUND');
  const passwordHash=await hashTemporaryPassword(input.password),sourceTime=now.replace('T',' ').slice(0,19);
- const invitePhone=await readInvitePhone(env,row.id).catch(()=>'');
  try{
   await db.batch([
    db.prepare("INSERT INTO users (id,email,password_hash,name,phone,role,password_changed_at,phone_verified_at,is_active,must_change_password,totp_enabled) SELECT ?,?,?,?,?,?,?,NULL,1,0,0 WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(trim(email))=?)").bind(userId,row.email,passwordHash,row.name,invitePhone,dashboard.role,sourceTime,row.email),

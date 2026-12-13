@@ -177,3 +177,17 @@ test('a phone number on an invitation needs the schema first, so it is never los
   await rejects(createInvite(f.env, ADMIN, { requestId: crypto.randomUUID(), name: 'Phone Agent', email: 'phone@example.invalid', phone: '+15555550142', dashboard: 'sales' }, { origin: ORIGIN }), 503, 'INVITE_STORAGE_UNAVAILABLE');
   assert.equal(f.ops.prepare('SELECT COUNT(*) AS n FROM ops_user_invites').get().n, 0);
 });
+
+test('if the saved phone cannot be read, the invitation stays usable and the phone is kept', async t => {
+  const f = fixture(t);
+  const made = await createInvite(f.env, ADMIN, { requestId: crypto.randomUUID(), name: 'Phone Agent', email: 'phone@example.invalid', phone: '+15555550142', dashboard: 'sales' }, { origin: ORIGIN });
+  const realOps = f.env.OPS;
+  f.env.OPS = { ...realOps, prepare(sql) { if (/FROM ops_invite_contacts WHERE invite_id/.test(sql)) throw new Error('D1_ERROR: network connection lost'); return realOps.prepare(sql); }, batch: (...a) => realOps.batch(...a) };
+  const token = made.link.split('#')[1];
+  await rejects(acceptInvite(f.env, { token, password: 'Gearbox-Orbit-58' }), 503, 'INVITE_STORAGE_UNAVAILABLE');
+  assert.equal(f.ops.prepare('SELECT status FROM ops_user_invites WHERE id=?').get(made.invite.id).status, 'pending');
+  assert.equal(f.identity.prepare("SELECT COUNT(*) AS n FROM users WHERE email='phone@example.invalid'").get().n, 0);
+  f.env.OPS = realOps;
+  await acceptInvite(f.env, { token, password: 'Gearbox-Orbit-58' });
+  assert.equal(f.identity.prepare("SELECT phone FROM users WHERE email='phone@example.invalid'").get().phone, '+15555550142');
+});

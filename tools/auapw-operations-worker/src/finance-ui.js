@@ -404,12 +404,19 @@ function finInviteCard(){
  finClaim();setTimeout(finLoadInvites,0);
  return `<section class="card fin-invite-card" data-fin-invites aria-label="Invite by email">${finInviteCardInner()}</section>`;
 }
+/** Same rule as normalizePhone on the server: + and 8 to 15 digits, or a 10-digit US number. */
+function finPhoneValid(phone){
+ if(phone.length>30||/[^0-9+().\s-]/.test(phone))return false;
+ const digits=phone.replace(/\D/g,'');
+ if(phone.startsWith('+'))return /^[1-9]\d{7,14}$/.test(digits);
+ return /^1?\d{10}$/.test(digits);
+}
 function finInviteValues(values){
  const name=String(values.name||'').trim(),email=String(values.email||'').trim().toLowerCase();
  if(name.length<2||name.length>120)finIssue('Enter a name between 2 and 120 characters.','name');
  if(!finEmailValid(email))finIssue('Enter a valid email address.','email');
  if(!(FIN.invites?.dashboards||[]).some(d=>d.value===values.dashboard))finIssue('Choose the dashboard: Sales agent, Support agent, Finance agent or Buying & Shipping.','dashboard');
- const phone=String(values.phone||'').trim();if(phone&&(!/^\+?[\d\s().-]{7,20}$/.test(phone)||phone.replace(/\D/g,'').length<10))finIssue('Enter the phone number with country code, for example +1 555 555 0100, or leave it empty.','phone');
+ const phone=String(values.phone||'').trim();if(phone&&!finPhoneValid(phone))finIssue('Enter the phone number with country code, for example +1 555 555 0100, or leave it empty.','phone');
  const jobTitle=String(values.jobTitle||'').trim();if(jobTitle.length>120)finIssue('Keep the job title under 120 characters.','jobTitle');
  return {name,email,...(phone?{phone}:{}),dashboard:values.dashboard,jobTitle,assistant:values.assistant!==false,dialer:values.dialer!==false};
 }
