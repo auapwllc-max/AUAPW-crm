@@ -38,7 +38,8 @@ function issue(message, status = 400, code = 'TEAM_DASHBOARDS_INVALID_REQUEST') 
 async function soft(db, sql, params = []) { try { if (typeof db?.prepare !== 'function') return null; return (await db.prepare(sql).bind(...params).all()).results || []; } catch { return null; } }
 const num = value => Number(value) || 0;
 const cents = value => Math.round(num(value)) / 100;
-/** First instant of this month in India time (the business's clock), as ISO. */
+/** First instant of this month in India time (the business's clock).
+ * @param {number} [now] Milliseconds since the epoch. @returns {string} ISO timestamp. */
 export function monthStart(now = Date.now()) {
   const offset = 330 * 60 * 1000, local = new Date(now + offset);
   return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), 1) - offset).toISOString();
@@ -49,7 +50,9 @@ async function scopeFor(env, user) {
   return teamScope(user, rows || []);
 }
 
-/** Which team cards this person may see. */
+/** Which team cards this person may see.
+ * @param {object} user Signed-in portal user. @param {object} scope Result of teamScope for that user.
+ * @returns {string[]} Visible team keys in display order. */
 export function visibleTeams(user, scope) {
   if (scope.admin) return DASHBOARD_TEAMS.map(team => team.key);
   const keys = DASHBOARD_TEAMS.filter(team => team.memberTeams.some(t => scope.managed.includes(t))).map(team => team.key);
@@ -57,6 +60,7 @@ export function visibleTeams(user, scope) {
   return DASHBOARD_TEAMS.map(team => team.key).filter(key => keys.includes(key));
 }
 
+/** Portal meta for the UI. @param {object} user Signed-in portal user. @returns {{canRead:boolean,canSeeMoney:boolean}} */
 export function teamDashboardsMeta(user) { return { canRead: rank(user) >= 3, canSeeMoney: canSeeMoney(user) }; }
 
 function counter(rows, key = 'stage') { const out = {}; for (const row of rows || []) out[row[key]] = num(row.n); return out; }
@@ -157,7 +161,9 @@ async function members(env) {
   return out;
 }
 
-/** GET /api/team-dashboards */
+/** GET /api/team-dashboards: one card per visible team.
+ * @param {object} env Worker bindings. @param {object} user Signed-in portal user. @param {{now?:number}} [options]
+ * @returns {Promise<object>} Scope, period starts and the team cards. */
 export async function getTeamDashboards(env, user, { now = Date.now() } = {}) {
   if (!user?.id) issue('Sign in to see team dashboards.', 401, 'TEAM_DASHBOARDS_UNAUTHORIZED');
   if (rank(user) < 1) issue('Your account cannot see team dashboards.', 403, 'TEAM_DASHBOARDS_FORBIDDEN');
@@ -305,7 +311,9 @@ export async function getAgentsBoard(env, user, params = new URLSearchParams(), 
   };
 }
 
-/** Routes for worker.js. Returns null for any other path. */
+/** Routes for worker.js: GET /api/team-dashboards, /money and /agents.
+ * @param {Request} request @param {object} env @param {object} user @param {URL} url @param {{json:Function,headers:object}} helpers
+ * @returns {Promise<Response|null>} The response, or null for any other path. */
 export async function handleTeamDashboardsApi(request, env, user, url, { json, headers }) {
   const path = url.pathname;
   if (!['/api/team-dashboards', '/api/team-dashboards/money', '/api/team-dashboards/agents'].includes(path)) return null;
