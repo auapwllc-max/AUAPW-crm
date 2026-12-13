@@ -6,7 +6,9 @@ export const dynamic = 'force-dynamic'
 const MAX_BYTES = 1_000_000
 const headers = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
 
-/** JustCall delivers call and SMS events here. Subscribe this exact URL in JustCall > APIs and Webhooks > Webhook Settings. */
+/** JustCall delivers call and SMS events here as signed JSON (headers x-justcall-signature, -signature-version, -request-timestamp).
+ * Responses: 200 `{ok,result}` stored/duplicate/ignored; 400 malformed; 401 bad, stale or mis-addressed signature; 413 too large; 503 not configured or storage failed (JustCall retries).
+ * JustCall delivers call and SMS events here. Subscribe this exact URL in JustCall > APIs and Webhooks > Webhook Settings. */
 export async function POST(request: Request) {
   const secret = process.env.JUSTCALL_API_SECRET
   if (!secret) return Response.json({ error: 'JustCall is not configured.' }, { status: 503, headers })
@@ -15,7 +17,8 @@ export async function POST(request: Request) {
   if (raw.length > MAX_BYTES) return Response.json({ error: 'Request is too large.' }, { status: 413, headers })
   const envelope = parseEnvelope(raw)
   if (!envelope) return Response.json({ error: 'Invalid event.' }, { status: 400, headers })
-  if (!verifyWebhookSignature(secret, request.headers, envelope)) return Response.json({ error: 'Invalid signature.' }, { status: 401, headers })
+  const maxAge = Number(process.env.JUSTCALL_WEBHOOK_MAX_AGE_SECONDS)
+  if (!verifyWebhookSignature(secret, request.headers, envelope, { maxAgeSeconds: Number.isFinite(maxAge) ? maxAge : undefined })) return Response.json({ error: 'Invalid signature.' }, { status: 401, headers })
   // Optional pin: the signed webhook_url must be the address this app registered with JustCall.
   const expectedUrl = process.env.JUSTCALL_WEBHOOK_URL?.trim()
   if (expectedUrl && envelope.webhook_url !== expectedUrl) return Response.json({ error: 'Unexpected webhook address.' }, { status: 401, headers })

@@ -18,19 +18,21 @@ const headersFor = (url, type, ts = '1700000000', sig) => new Map([
 ])
 const asHeaders = map => ({ get: name => map.get(name) ?? null })
 const url = 'https://example.com/api/webhooks/justcall'
+const NOW = { nowMs: 1700000100000 }
+const verify = (secretValue, headers, envelope, options) => hook.verifyWebhookSignature(secretValue, headers, envelope, { ...NOW, ...options })
 
 test('accepts the documented signature and rejects every tampered part', () => {
   const env = { webhook_url: url, type: 'call.completed' }
-  assert.equal(hook.verifyWebhookSignature(secret, asHeaders(headersFor(url, 'call.completed')), env), true)
-  assert.equal(hook.verifyWebhookSignature('wrong', asHeaders(headersFor(url, 'call.completed')), env), false)
-  assert.equal(hook.verifyWebhookSignature(secret, asHeaders(headersFor(url, 'call.completed')), { ...env, type: 'call.missed' }), false)
-  assert.equal(hook.verifyWebhookSignature(secret, asHeaders(headersFor(url, 'call.completed')), { ...env, webhook_url: url + '/x' }), false)
-  assert.equal(hook.verifyWebhookSignature(secret, asHeaders(headersFor(url, 'call.completed', '1700000001', headersFor(url, 'call.completed').get('x-justcall-signature'))), env), false)
-  assert.equal(hook.verifyWebhookSignature(secret, asHeaders(headersFor(url, 'call.completed', '1700000000', 'abc')), env), false)
-  assert.equal(hook.verifyWebhookSignature('', asHeaders(headersFor(url, 'call.completed')), env), false)
-  assert.equal(hook.verifyWebhookSignature(undefined, asHeaders(headersFor(url, 'call.completed')), env), false)
+  assert.equal(verify(secret, asHeaders(headersFor(url, 'call.completed')), env), true)
+  assert.equal(verify('wrong', asHeaders(headersFor(url, 'call.completed')), env), false)
+  assert.equal(verify(secret, asHeaders(headersFor(url, 'call.completed')), { ...env, type: 'call.missed' }, NOW), false)
+  assert.equal(verify(secret, asHeaders(headersFor(url, 'call.completed')), { ...env, webhook_url: url + '/x' }), false)
+  assert.equal(verify(secret, asHeaders(headersFor(url, 'call.completed', '1700000001', headersFor(url, 'call.completed').get('x-justcall-signature'))), env), false)
+  assert.equal(verify(secret, asHeaders(headersFor(url, 'call.completed', '1700000000', 'abc')), env), false)
+  assert.equal(verify('', asHeaders(headersFor(url, 'call.completed')), env), false)
+  assert.equal(verify(undefined, asHeaders(headersFor(url, 'call.completed')), env), false)
   const v2 = headersFor(url, 'call.completed'); v2.set('x-justcall-signature-version', 'v2')
-  assert.equal(hook.verifyWebhookSignature(secret, asHeaders(v2), env), false)
+  assert.equal(verify(secret, asHeaders(v2), env), false)
 })
 
 test('normalizes a completed call with AI data and matches phones on the last ten digits', () => {
@@ -96,4 +98,69 @@ test('webhook storage commits delivery and data together and skips duplicates', 
   const failing = { query: async sql => { log.push(sql.split(' ')[0]); if (sql.includes('justcall_calls')) throw new Error('db down'); return sql.startsWith('INSERT') ? { rows: [{ request_id: 'x' }] } : { rows: [] } } }
   await assert.rejects(() => store.storeWebhookEvent({ ...envelope, request_id: 'new' }, failing), /db down/)
   assert.equal(log.at(-1), 'ROLLBACK')
+})
+
+test('rejects stale or unreadable timestamps even with a valid signature, and understands every documented form', () => {
+  const env = { webhook_url: url, type: 'call.completed' }
+  const at = ts => asHeaders(headersFor(url, 'call.completed', ts))
+  assert.equal(verify(secret, at('1700000000'), env), true)
+  assert.equal(verify(secret, at('1700000000000'), env), true)
+  assert.equal(verify(secret, at('2023-11-14 22:13:20'), env), true)
+  assert.equal(verify(secret, at('2023-11-14T22:13:20Z'), env), true)
+  assert.equal(verify(secret, at('1600000000'), env), false)
+  assert.equal(verify(secret, at('1800000000'), env), false)
+  assert.equal(verify(secret, at('not-a-time'), env), false)
+  assert.equal(verify(secret, at('1700000000'), env, { maxAgeSeconds: 10 }), false)
+  assert.equal(verify(secret, at('1700000000'), env, { maxAgeSeconds: 600 }), true)
+})
+
+test('live events with a null id are kept under call_sid and reconciled when the numeric id arrives', async () => {
+  const incoming = hook.normalizeEvent({ request_id: 'a', webhook_url: url, type: 'call.incoming', data: { id: null, call_sid: 'CA77', contact_number: '16625550123', call_info: { direction: 'Incoming' } } })
+  assert.equal(incoming.kind, 'call'); assert.equal(incoming.call.callId, 'sid:CA77'); assert.equal(incoming.call.numericId, null); assert.equal(incoming.call.liveState, 'ringing')
+  assert.equal(hook.normalizeEvent({ request_id: 'a', webhook_url: url, type: 'call.answered', data: { id: null, call_sid: 'CA77' } }).call.liveState, 'in_progress')
+  const store = load('lib/justcall-store.ts', { 'server-only': {}, '@/lib/db': { pool: {} }, '@/lib/justcall-webhook': hook })
+  const run = async (type, data, existing) => {
+    const sql = []
+    const client = { query: async (text, params) => {
+      sql.push({ text, params })
+      if (text.includes('INSERT INTO public.justcall_webhook_events')) return { rows: [{ request_id: 'x' }] }
+      if (text.includes('SELECT call_id FROM public.justcall_calls')) return { rows: existing ? [{ call_id: existing }] : [] }
+      return { rows: [] } } }
+    await store.storeWebhookEvent({ request_id: `r-${type}`, webhook_url: url, type, data }, client)
+    return sql
+  }
+  const done = await run('call.completed', { id: 99, call_sid: 'CA77', call_info: {} }, 'sid:CA77')
+  const rename = done.find(q => q.text.startsWith('UPDATE public.justcall_calls SET call_id'))
+  assert.deepEqual(rename.params, ['99', 'sid:CA77'])
+  assert.equal(done.find(q => q.text.includes('INSERT INTO public.justcall_calls')).params[0], '99')
+  const late = await run('call.answered', { id: null, call_sid: 'CA77' }, '99')
+  assert.equal(late.find(q => q.text.includes('INSERT INTO public.justcall_calls')).params[0], '99')
+  assert.equal(late.some(q => q.text.startsWith('UPDATE public.justcall_calls SET call_id')), false)
+})
+
+test('only call.updated can clear notes or disposition, and talk time uses conversation time', () => {
+  const info = { notes: '', disposition: '' }
+  const updated = hook.normalizeEvent({ request_id: 'r', webhook_url: url, type: 'call.updated', data: { id: 5, call_info: info } }).call
+  assert.equal(updated.setNotes, true); assert.equal(updated.setDisposition, true); assert.equal(updated.notes, null)
+  const partial = hook.normalizeEvent({ request_id: 'r', webhook_url: url, type: 'call.updated', data: { id: 5, call_info: { notes: 'x' } } }).call
+  assert.equal(partial.setNotes, true); assert.equal(partial.setDisposition, false)
+  const completed = hook.normalizeEvent({ request_id: 'r', webhook_url: url, type: 'call.completed', data: { id: 5, call_info: info, call_duration: { total_duration: 180, conversation_time: 60 } } }).call
+  assert.equal(completed.setNotes, false); assert.equal(completed.durationSeconds, 180); assert.equal(completed.conversationSeconds, 60)
+  const source = require('node:fs').readFileSync('lib/justcall-store.ts', 'utf8')
+  assert.match(source, /sum\(conversation_seconds\)/)
+})
+
+test('WhatsApp attachments arrive as one object and delivery status never moves backwards', () => {
+  const media = hook.normalizeEvent({ request_id: 'r', webhook_url: url, type: 'whatsapp.message_received', data: { id: 3, message_info: { body: '', mms: { media_url: 'https://m/photo.jpg', content_type: 'image/jpeg' } } } }).message
+  assert.deepEqual(media.mediaUrls, ['https://m/photo.jpg']); assert.equal(media.isMms, true)
+  // Run the exact delivery-status rule from the stored SQL against sqlite, which shares CASE/lower/coalesce semantics.
+  const { DatabaseSync } = require('node:sqlite')
+  const source = require('node:fs').readFileSync('lib/justcall-store.ts', 'utf8')
+  const rank = source.match(/const statusRank = \(column: string\) => `([^`]+)`/)[1]
+  const expression = column => rank.replaceAll('${column}', column)
+  const db = new DatabaseSync(':memory:')
+  const moves = (oldStatus, newStatus) => db.prepare(`SELECT CASE WHEN ?2 IS NULL THEN ?1 WHEN ${expression('?2')} >= ${expression('?1')} THEN ?2 ELSE ?1 END AS status`).get(oldStatus, newStatus).status
+  assert.equal(moves('delivered', 'sent'), 'delivered'); assert.equal(moves('read', 'delivered'), 'read'); assert.equal(moves('sent', 'delivered'), 'delivered')
+  assert.equal(moves(null, 'sent'), 'sent'); assert.equal(moves('sent', null), 'sent'); assert.equal(moves('delivered', 'failed'), 'failed')
+  assert.match(source, /statusRank\('EXCLUDED\.delivery_status'\)/)
 })

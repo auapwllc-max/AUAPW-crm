@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS public.justcall_calls (
   recording_url TEXT,
   voicemail_transcription TEXT,
   duration_seconds NUMERIC,
+  conversation_seconds NUMERIC,
   ai_summary TEXT,
   ai_sentiment TEXT,
   ai_score NUMERIC,
@@ -34,6 +35,8 @@ CREATE TABLE IF NOT EXISTS public.justcall_calls (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE public.justcall_calls ADD COLUMN IF NOT EXISTS conversation_seconds NUMERIC;
+CREATE INDEX IF NOT EXISTS justcall_calls_sid_idx ON public.justcall_calls(call_sid);
 CREATE INDEX IF NOT EXISTS justcall_calls_phone_idx ON public.justcall_calls(phone_key, started_at DESC);
 CREATE INDEX IF NOT EXISTS justcall_calls_live_idx ON public.justcall_calls(live_state, updated_at DESC) WHERE live_state<>'ended';
 CREATE INDEX IF NOT EXISTS justcall_calls_agent_idx ON public.justcall_calls(agent_id, started_at DESC);
