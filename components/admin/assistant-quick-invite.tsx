@@ -94,6 +94,7 @@ export function AssistantQuickInvite({ disabled = false }: { disabled?: boolean 
   const [suggesting, setSuggesting] = useState(false)
   const [suggestNote, setSuggestNote] = useState('')
   const working = useRef(false)
+  const started = useRef(false) // set once an invitation request has been prepared; a late suggestion must not touch it
   const jobId = useId()
   const emailId = useId()
   const roleId = useId()
@@ -112,6 +113,7 @@ export function AssistantQuickInvite({ disabled = false }: { disabled?: boolean 
       return
     }
     working.current = true
+    started.current = true
     setRequest(exactRequest)
     setBusy('send')
     setError('')
@@ -157,6 +159,7 @@ export function AssistantQuickInvite({ disabled = false }: { disabled?: boolean 
       const response = await fetch('/api/admin/staff/suggest-role', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ description: job }) })
       const data = await response.json().catch(() => null) as { suggestion?: { role: string; reason: string } | null; message?: string; error?: string } | null
       if (!response.ok) throw new Error(data?.error || 'The suggestion could not be made. Choose a department by hand.')
+      if (started.current) return // the invitation was submitted while this ran; keep its department and request reference
       if (data?.suggestion && (STAFF_ROLES as readonly string[]).includes(data.suggestion.role)) {
         setRole(data.suggestion.role as StaffDepartmentRole)
         setRequest(null)
@@ -170,6 +173,7 @@ export function AssistantQuickInvite({ disabled = false }: { disabled?: boolean 
   function changeEmail(value: string) {
     if (locked || disabled) return
     setEmail(value)
+    started.current = false
     setRequest(null)
     setError('')
   }
@@ -183,6 +187,7 @@ export function AssistantQuickInvite({ disabled = false }: { disabled?: boolean 
 
   function newRequest() {
     if (busy || uncertain || !result) return
+    started.current = false
     setEmail('')
     setRole('sales_agent')
     setRequest(null)
@@ -216,7 +221,7 @@ export function AssistantQuickInvite({ disabled = false }: { disabled?: boolean 
         {suggestNote ? <p role="status" className="text-xs text-muted-foreground">{suggestNote}</p> : null}
       </div> : null}
       {!result ? <div className="flex flex-wrap items-center gap-3">
-        <button type="submit" disabled={disabled || Boolean(busy) || !email.trim()} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground disabled:opacity-50">{busy === 'send' ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Mail className="size-4" aria-hidden="true" />}{busy === 'send' ? 'Creating account and checking invitation…' : uncertain ? 'Retry same request' : 'Create & email invitation'}</button>
+        <button type="submit" disabled={disabled || Boolean(busy) || suggesting || !email.trim()} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground disabled:opacity-50">{busy === 'send' ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Mail className="size-4" aria-hidden="true" />}{busy === 'send' ? 'Creating account and checking invitation…' : uncertain ? 'Retry same request' : 'Create & email invitation'}</button>
         {request ? <button type="button" disabled={Boolean(busy)} onClick={() => { void refresh() }} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2.5 text-sm font-medium hover:bg-muted disabled:opacity-50">{busy === 'check' ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="size-4" aria-hidden="true" />}Check this request</button> : null}
       </div> : null}
     </form>

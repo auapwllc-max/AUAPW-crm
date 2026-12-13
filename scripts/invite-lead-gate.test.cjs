@@ -50,3 +50,9 @@ test('routing only checks approvals when the gate tables exist and the gate is o
   assert.match(source, /\$\{approvedOnly\}/)
   assert.match(readFileSync('scripts/lead-approval.sql', 'utf8'), /required BOOLEAN NOT NULL DEFAULT FALSE/)
 })
+test('a late AI suggestion cannot change the department or request of an invitation already submitted', () => {
+  const source = readFileSync('components/admin/assistant-quick-invite.tsx', 'utf8')
+  assert.match(source, /started\.current = true\s*\n\s*setRequest\(exactRequest\)/)
+  assert.match(source, /if \(started\.current\) return/)
+  assert.match(source, /disabled=\{disabled \|\| Boolean\(busy\) \|\| suggesting \|\| !email\.trim\(\)\}/)
+})
