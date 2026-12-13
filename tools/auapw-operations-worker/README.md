@@ -412,3 +412,27 @@ Configure these Worker bindings to enable Clerk v2 session bearer tokens.
 | CLERK_STAFF_IDS | JSON object mapping Clerk user IDs to existing AUAPW staff IDs, for example `{"user_example":"staff-example"}`. Manage this binding server-side. |
 
 From the portal origin, send the Clerk session token as an Authorization bearer header to GET /api/session. For writes, retain its CSRF cookie and send the returned csrf value in X-CSRF-Token along with the bearer token. End the Clerk session through the Clerk client. Cookie-based portal sign-in continues to use the existing identity service.
+
+## Teams and access levels (dashboard build phase 1)
+
+Apply `portal-access-schema.sql` to the `OPS` database. Until an administrator
+saves a team for someone, that person keeps exactly the access they have today.
+
+| Sign-in role | What they see |
+| --- | --- |
+| `admin` | Every workspace, and the Teams and access panel on Team & users |
+| `manager` | Every workspace except Parts & inventory |
+| `sales` / `staff` with no team | Today's access, unchanged |
+| `sales` / `staff` with a team | Only that team's workspaces, still capped by their sign-in role |
+
+Teams: Sales (lands on Leads), Billing (Orders), Buying & Shipping (Orders),
+Support (Customer support), Marketing (Dashboard, no customer records) and
+Developer (Settings, no customer records).
+
+Limited access shows a person only the leads and orders assigned to them, or
+handed to their department. All access shows every record in their team's
+workspaces. Other records read as not found, even by direct address. The
+assistant can be turned off per person; background assistant jobs recheck the
+saved team, access level and assignment before they run. Only the administrator
+can change any of this (`GET`/`POST /api/admin/portal-access`), and every change
+writes a `portal_access_changed` activity event.
