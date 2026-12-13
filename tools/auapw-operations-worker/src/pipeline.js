@@ -3,7 +3,7 @@
  * Writes go to OPS only. Source commerce tables are read, never written. Every change is revisioned
  * and audited in events; pre-check outcomes are kept in ops_stage_prechecks for later reporting.
  */
-import { rank, readRecord, policy, staffList } from './data.js';
+import { rank, readRecord, policy, staffList, listRecords } from './data.js';
 import { TEAMS as AI_TEAMS, enqueueJob, getJob } from './ai.js';
 import { brandClean } from './assistant-scope.js';
 import { teamScope, isoTime, TEAM_LABELS } from './oversight.js';
@@ -430,6 +430,24 @@ export async function mutatePipeline(env,user,input,{verifySession}={}){
  if(!ctx.stageRow||ctx.stageRow.last_request_id!==requestId||Number(ctx.stageRow.revision)!==expected+1)issue('This record changed while saving. Reload and try again.',409,'PIPELINE_CONFLICT');
  const assigned=ctx.steps.find(step=>step.status==='assigned'&&step.last_request_id===requestId)||null;
  return {ok:true,applied:true,precheck,assigned:assigned?{team:assigned.team,userId:assigned.assigned_to,name:assigned.assigned_name}:null,view:await buildView(env,user,ctx)};
+}
+
+/* ---------- leads board ---------- */
+/** The newest 100 leads this account may see, in the seven stage columns. Limited agents see only their own. */
+export async function getLeadBoard(env,user,{scope='all'}={}){
+ actor(user);if(!['all','mine'].includes(scope))issue('Choose all leads or leads assigned to you.');
+ const page=await listRecords(env,user,'leads',new URLSearchParams({pageSize:'100',page:'1',sort:'created_at',direction:'desc',scope}),{insights:false});
+ const ids=page.rows.map(row=>String(row.id));
+ const [stages,pending,members]=await Promise.all([
+  optional(env.OPS,"SELECT record_id,stage,revision FROM ops_record_stages WHERE module='leads' AND record_id IN (SELECT value FROM json_each(?))",[JSON.stringify(ids)]),
+  optional(env.OPS,"SELECT record_id FROM ops_stage_requests WHERE module='leads' AND status='pending' AND record_id IN (SELECT value FROM json_each(?))",[JSON.stringify(ids)]),
+  optional(env.OPS,'SELECT user_id,team,is_manager FROM ops_team_members WHERE user_id=?',[user.id])
+ ]);
+ const scopeInfo=teamScope(user,members||[]),manager=scopeInfo.admin||scopeInfo.managed.includes('sales');
+ const cards=page.rows.map(row=>{const saved=(stages||[]).find(item=>item.record_id===String(row.id)),stage=LEGACY_STAGES[saved?.stage]||saved?.stage||defaultStage('leads',row,{});
+  const owner=String(row.workflow_assigned_to||'');
+  return {id:String(row.id),name:String(row.name||row.customer_name||'Lead #'+row.id).slice(0,120),part:String(row.part_type||row.category||row.part_description||'').slice(0,120),vehicle:[row.year,row.make,row.model].filter(Boolean).join(' ').slice(0,80),owner:String(row.workflow_assigned_name||'').slice(0,120),ownerId:owner,stage,revision:saved?Number(saved.revision):0,pendingApproval:(pending||[]).some(item=>item.record_id===String(row.id)),canMove:manager||(scopeInfo.teams.includes('sales')&&(!owner||owner===user.id)),createdAt:row.created_at||null};});
+ return {stages:LEAD_STAGES,approvalStages:APPROVAL_STAGES,columns:LEAD_STAGES.map(stage=>({key:stage.key,label:stage.label,cards:cards.filter(card=>card.stage===stage.key)})),shown:cards.length,total:Number(page.total)||cards.length,limitedToAssigned:!!page.limitedToAssigned,scope:page.scope||scope,stagesReady:stages!==null,isManager:manager};
 }
 
 /* ---------- sales help side panel ---------- */

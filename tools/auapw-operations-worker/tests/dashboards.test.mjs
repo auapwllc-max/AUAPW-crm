@@ -9,7 +9,7 @@ import {
   LEAD_STAGES, ORDER_STAGES, RECORD_TAGS, SUGGESTION_NOTICE, chainPlan, containsCardNumber, mentionedDiscount, runPrechecks,
   getPipelineRecord, previewPrecheck, mutatePipeline, savePipelineTags, requestSuggestion, linkScheduledSuggestion,
   startPaidOrderChains, assignQueuedSteps, suggestionSnapshot, pipelineMeta, mutateTagOptions, tagOptions,
-  listStageRequests, decideStageRequest, APPROVAL_STAGES
+  listStageRequests, decideStageRequest, APPROVAL_STAGES, getLeadBoard
 } from '../src/pipeline.js';
 import { closeBusinessDay, dayReportText } from '../src/owner-alerts.js';
 import { saveWorkLimit, saveMemberAccess, workControls, withMemberAccess, getAgentResults, atLimit, requireAssistant } from '../src/team-controls.js';
@@ -277,4 +277,31 @@ test('sales help gives FAQs, rebuttals and part history for the customer’s que
   const limited = withMemberAccess(f.env, SALES_B);
   await saveMemberAccess(f.env, ADMIN, { requestId: rid(), userId: SALES_B.id, accessLevel: 'limited', assistantEnabled: true, expectedRevision: 0 }, { verifySession: live(ADMIN) });
   await rejects(getSalesHelp(f.env, limited, 'leads', 'lead-2'), 404);
+});
+
+test('the leads board shows visible leads in the seven stage columns, flags manager checks and respects Limited access', async t => {
+  const f = fixture(t); await teams(f); assignRecord(f, 'leads', 'lead-2', SALES_A.id);
+  await move(f, SALES_MGR, 'lead-1', 'contacted', 0);
+  const board = await getLeadBoard(f.env, withMemberAccess(f.env, SALES_MGR));
+  assert.deepEqual(board.columns.map(c => c.key), ['new', 'contacted', 'quote_sent', 'negotiating', 'payment_pending', 'won', 'lost']);
+  assert.deepEqual(board.columns.find(c => c.key === 'contacted').cards.map(c => c.id), ['lead-1']);
+  assert.deepEqual(board.columns.find(c => c.key === 'new').cards.map(c => c.id), ['lead-2']);
+  assert.equal(board.isManager, true); assert.equal(board.shown, 2);
+  assert.ok(board.columns.flatMap(c => c.cards).every(c => c.canMove));
+  const agentBoard = await getLeadBoard(f.env, withMemberAccess(f.env, SALES_A));
+  const lead1 = agentBoard.columns.flatMap(c => c.cards).find(c => c.id === 'lead-1');
+  assert.equal(lead1.revision, 1); assert.equal(agentBoard.isManager, false);
+  const lead2 = agentBoard.columns.flatMap(c => c.cards).find(c => c.id === 'lead-2');
+  assert.equal(lead2.canMove, true); assert.equal(lead2.ownerId, SALES_A.id);
+  const asked = await move(f, SALES_A, 'lead-2', 'negotiating', 0);
+  assert.equal(asked.applied, false);
+  const pending = await getLeadBoard(f.env, withMemberAccess(f.env, SALES_A));
+  assert.equal(pending.columns.flatMap(c => c.cards).find(c => c.id === 'lead-2').pendingApproval, true);
+  f.ops.prepare("INSERT INTO ops_record_stages(module,record_id,stage,team,revision,last_request_id,updated_by,created_at,updated_at) VALUES('leads','lead-1','follow_up','sales',2,'r','u','t','t') ON CONFLICT(module,record_id) DO UPDATE SET stage='follow_up'").run();
+  const legacy = await getLeadBoard(f.env, withMemberAccess(f.env, SALES_MGR));
+  assert.deepEqual(legacy.columns.find(c => c.key === 'negotiating').cards.map(c => c.id), ['lead-1']);
+  await saveMemberAccess(f.env, ADMIN, { requestId: rid(), userId: SALES_A.id, accessLevel: 'limited', assistantEnabled: true, expectedRevision: 0 }, { verifySession: live(ADMIN) });
+  const limited = await getLeadBoard(f.env, withMemberAccess(f.env, SALES_A));
+  assert.deepEqual(limited.columns.flatMap(c => c.cards).map(c => c.id), ['lead-2']); assert.equal(limited.limitedToAssigned, true);
+  await rejects(getLeadBoard(f.env, SALES_A, { scope: 'everyone' }), 400);
 });

@@ -12,13 +12,14 @@ function ovsCount(value){return value===null||value===undefined?'—':esc(String
 function ovsMetric(label,value,foot,ico='clock'){return `<div class="metric"><div class="metric-label">${esc(label)}${icon(ico)}</div><div class="metric-value">${ovsCount(value)}</div><div class="metric-foot">${esc(foot)}</div></div>`;}
 function ovsRecordRoute(module,id){return `records/${module==='orders'?'orders':'leads'}?recordId=${encodeURIComponent(id)}`;}
 function ovsStorageNotice(){return S.meta.oversight?.storageReady===false?`<div class="alert warning ovs-notice">${icon('database')}<p>Team assignments and work rules are not available yet. An administrator must apply the oversight migration to the operations database.</p></div>`:'';}
-function ovsTabs(active){const tabs=[['me','My work'],...(oversightCanViewTeam()?[['team','My team']]:[]),['rules','Work rules'],...(oversightCanManage()?[['teams','Team managers']]:[])];return `<nav class="ovs-tabs" aria-label="Team oversight">${tabs.map(([key,label])=>`<button type="button" class="btn ${key===active?'primary':''}" data-route="oversight/${key}"${key===active?' aria-current="page"':''}>${esc(label)}</button>`).join('')}</nav>`;}
+function ovsTabs(active){const tabs=[['me','My work'],['board','Leads board'],...(oversightCanViewTeam()?[['team','My team']]:[]),['rules','Work rules'],...(oversightCanManage()?[['teams','Team managers']]:[])];return `<nav class="ovs-tabs" aria-label="Team oversight">${tabs.map(([key,label])=>`<button type="button" class="btn ${key===active?'primary':''}" data-route="oversight/${key}"${key===active?' aria-current="page"':''}>${esc(label)}</button>`).join('')}</nav>`;}
 async function renderOversightWorkspace({view,requestId}){
  pauseOversightView();const epoch=OVS.epoch,current=()=>epoch===OVS.epoch&&requestId===S.request;
  if(!oversightAllowed()){$('#page').innerHTML=pageHeader('Workspace not available','Team oversight is not available for this account.');return;}
  if(view==='team')return renderOversightTeam(current);
  if(view==='teams')return renderOversightTeams(current);
  if(view==='rules')return renderOversightRules(current);
+ if(view==='board')return renderLeadBoard(current);
  return renderOversightMe(current);
 }
 /** Popat's sign-in work update: the person's own work, read through the same scoped endpoint as My work. */
@@ -127,4 +128,32 @@ function ovsBindTeamControls(current){
  const decide=(id,decision,el)=>async()=>{if(el.disabled)return;el.disabled=true;try{const r=await api('/api/pipeline/approvals/'+encodeURIComponent(id),{method:'POST',body:{requestId:crypto.randomUUID(),decision}});toast(decision==='decline'?'Declined. The lead stays where it was.':r.applied===false?'A work rule blocked the move, so it was not applied.':'Approved. The lead moved to Negotiating.',r.applied===false&&decision==='approve');}catch(error){toast(error.message||'The decision was not saved.',true);}again();};
  ovsAll('[data-ovs-approve]').forEach(el=>el.addEventListener('click',decide(el.dataset.ovsApprove,'approve',el)));
  ovsAll('[data-ovs-decline]').forEach(el=>el.addEventListener('click',decide(el.dataset.ovsDecline,'decline',el)));
+}
+
+/* Leads board: the seven stages as columns. A move runs the same pre-checks as the record panel, and a move to
+   Negotiating by an agent goes to a Sales manager first. */
+const BOARD={scope:'all',data:null,busy:false};
+async function renderLeadBoard(current){
+ const d=await api('/api/pipeline/board?scope='+encodeURIComponent(BOARD.scope));if(!current())return;BOARD.data=d;
+ const card=c=>`<article class="board-card"><button type="button" class="ovs-link" data-route="${esc(ovsRecordRoute('leads',c.id))}">${esc(c.name)}</button>${c.part||c.vehicle?`<small>${esc([c.vehicle,c.part].filter(Boolean).join(' · '))}</small>`:''}<small>${c.owner?'Owner: '+esc(c.owner):'Not assigned'}</small>${c.pendingApproval?'<span class="badge warn">Waiting for a manager</span>':''}${c.canMove?`<label class="sr-only" for="board-move-${esc(c.id)}">Move ${esc(c.name)}</label><select id="board-move-${esc(c.id)}" data-board-move="${esc(c.id)}"><option value="">Move to…</option>${d.stages.filter(s=>s.key!==c.stage).map(s=>`<option value="${esc(s.key)}">${esc(s.label)}${d.approvalStages.includes(s.key)&&!d.isManager?' (manager check)':''}</option>`).join('')}</select>`:''}</article>`;
+ const columns=d.columns.map(col=>`<section class="board-column" aria-label="${esc(col.label)}"><h2>${esc(col.label)} <span class="badge">${col.cards.length}</span></h2>${col.cards.map(card).join('')||'<p class="pipe-muted">No leads</p>'}</section>`).join('');
+ const filter=d.limitedToAssigned?'<p class="pipe-muted">You see the leads assigned to you.</p>':`<div class="row"><button type="button" class="btn small ${BOARD.scope==='all'?'primary':''}" data-board-scope="all">All leads</button><button type="button" class="btn small ${BOARD.scope==='mine'?'primary':''}" data-board-scope="mine">Assigned to me</button></div>`;
+ $('#page').innerHTML=pageHeader('Leads board',`The newest ${d.shown} of ${d.total} leads by stage. Moving a lead to Negotiating needs a Sales manager's check.`,'','SALES')+ovsTabs('board')+filter+(d.stagesReady?'':'<p class="pipe-muted">Stage storage is not set up yet, so every lead shows its starting stage.</p>')+`<div class="board-columns">${columns}</div>`;
+ ovsAll('[data-board-scope]').forEach(el=>el.addEventListener('click',()=>{BOARD.scope=el.dataset.boardScope;if(current())renderLeadBoard(current);}));
+ ovsAll('[data-board-move]').forEach(el=>el.addEventListener('change',()=>boardMove(el,current)));
+}
+async function boardMove(select,current){
+ const c=BOARD.data?.columns.flatMap(col=>col.cards).find(item=>item.id===select.dataset.boardMove),stage=select.value;if(!c||!stage||BOARD.busy)return;
+ const label=BOARD.data.stages.find(s=>s.key===stage)?.label||stage,path=`/api/pipeline/records/leads/${encodeURIComponent(c.id)}`;BOARD.busy=true;
+ try{
+  const check=await api(path+'/precheck?'+new URLSearchParams({action:'set_stage',stage}),{quiet:true});
+  if(check.allowed===false){toast(check.reason||'You cannot move this lead.',true);return;}
+  if(check.outcome==='block'){toast((check.findings||[]).map(f=>f.message).join(' ')||'A work rule blocks this move.',true);return;}
+  if(check.needsApproval&&check.pending){toast('A manager check for this lead is already waiting.');return;}
+  const warnings=(check.findings||[]).filter(f=>f.severity==='warning').map(f=>f.message);
+  if(!check.needsApproval&&warnings.length&&!window.confirm(`Move ${c.name} to ${label}?\n\n${warnings.join('\n')}`))return;
+  const result=await api('/api/pipeline/actions',{method:'POST',body:{action:'set_stage',requestId:crypto.randomUUID(),module:'leads',recordId:c.id,expectedRevision:c.revision,stage,acknowledgeWarnings:warnings.length>0}});
+  toast(result.approval?'Sent to the Sales managers. The lead moves when one approves.':`${c.name} moved to ${label}.`);
+ }catch(error){toast(error.message||'The lead was not moved.',true);}
+ finally{BOARD.busy=false;if(current())renderLeadBoard(current);}
 }

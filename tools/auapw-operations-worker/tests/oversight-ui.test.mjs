@@ -36,7 +36,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 
 test('the UI template injects oversight code, styles, routes, navigation and alert lifecycle hooks', () => {
   assert.match(template, /__OVERSIGHT_UI_STYLES__/); assert.match(template, /__OVERSIGHT_UI_CODE__/);
-  assert.match(template, /oversight\\\/\(me\|team\|teams\|rules\)/);
+  assert.match(template, /oversight\\\/\(me\|team\|teams\|rules\|board\)/);
   assert.match(template, /item\('oversight\/me','My work'/); assert.match(template, /item\('oversight\/rules','Work rules'/);
   assert.match(template, /S\.meta\.oversight\?\.canViewTeam\?item\('oversight\/team','My team'/);
   assert.match(template, /S\.meta\.oversight\?\.canManage\?item\('oversight\/teams','Team managers'/);
@@ -114,4 +114,21 @@ test('coaching for your own stage moves is handed to the team AI voice and never
   await box.timers.at(-1).fn(); await tick();
   assert.deepEqual(box.toasts.map(t => t.m), ['Check this stage move on lead 12', 'New lead #5'], 'without the voice module coaching still appears in words');
   assert.equal(box.oscillators.length, 2, 'new work still chimes once');
+});
+
+test('the leads board shows each stage column, escapes lead data and marks the manager check for agents', async () => {
+  const box = sandbox();
+  box.context.document.querySelectorAll = () => [];
+  box.context.api = async path => {
+    box.requests.push(path);
+    if (path === '/api/pipeline/board?scope=all') return { stages: [{ key: 'new', label: 'New' }, { key: 'negotiating', label: 'Negotiating' }], approvalStages: ['negotiating'], isManager: false, stagesReady: true, shown: 1, total: 1, limitedToAssigned: false,
+      columns: [{ key: 'new', label: 'New', cards: [{ id: 'L1', name: '<img src=x>', part: 'Engine', vehicle: '2015 Toyota Camry', owner: 'Fixture Agent', ownerId: 'agent-1', stage: 'new', revision: 0, pendingApproval: true, canMove: true }] }, { key: 'negotiating', label: 'Negotiating', cards: [] }] };
+    throw new Error('unexpected ' + path);
+  };
+  await box.context.renderOversightWorkspace({ view: 'board', requestId: 1 });
+  const html = box.page.innerHTML;
+  assert.doesNotMatch(html, /<img src=x>/); assert.match(html, /&lt;img src=x&gt;/);
+  assert.match(html, /Leads board/); assert.match(html, /board-column/); assert.match(html, /Waiting for a manager/);
+  assert.match(html, /Negotiating \(manager check\)/); assert.match(html, /No leads/);
+  assert.match(html, /data-board-scope="mine"/);
 });

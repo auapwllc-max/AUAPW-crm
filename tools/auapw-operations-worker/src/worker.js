@@ -26,7 +26,7 @@ import { workRoutingMeta, getWorkAvailability, getAvailabilityRequest, setWorkAv
 import { getCrmWorkspace, getCommunicationSettings, saveCommunicationSettings, mutateCrmFollowup, getCrmRequest } from './crm.js';
 import { oversightMeta, getMyWork, getTeamOverview, getTeamSettings, saveTeamSettings, listWorkRules, mutateWorkRule, getAlerts } from './oversight.js';
 import { inventoryMeta, getInventoryMakes, getInventoryModels, listInventoryParts, getInventoryProduct, saveInventoryProduct, getInventoryQueue, publishInventoryChanges, refreshInventoryIndex, continueInventoryIndex } from './inventory.js';
-import { pipelineMeta, getPipelineRecord, previewPrecheck, mutatePipeline, savePipelineTags, requestSuggestion, mutateTagOptions, listStageRequests, decideStageRequest, getSalesHelp, linkScheduledSuggestion, startPaidOrderChains, assignQueuedSteps } from './pipeline.js';
+import { pipelineMeta, getPipelineRecord, previewPrecheck, mutatePipeline, savePipelineTags, requestSuggestion, mutateTagOptions, listStageRequests, decideStageRequest, getSalesHelp, getLeadBoard, linkScheduledSuggestion, startPaidOrderChains, assignQueuedSteps } from './pipeline.js';
 import { assertCollaborationAccess, getRecordCollaboration, recordActivityInsights, mutateRecordCollaboration, getCollaborationReceipt, listHandoffs, getDepartmentSettings, saveDepartmentSettings, assignAvailableHandoffs } from './record-collaboration.js';
 import { handleLogisticsApi } from './logistics.js';
 import { backdropResponse } from './backdrops.js';
@@ -224,6 +224,7 @@ async function handleApi(request,env,ctx,url){
   if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON tag request.',415);
   return json(await savePipelineTags(env,user,await body(request,4096),{verifySession:liveSessionVerifier(env,request)}),200,headers);
  }
+ if(path==='/api/pipeline/board'){if(request.method!=='GET')return json({error:'The leads board is read with GET.'},405,headers);return json(await getLeadBoard(env,user,{scope:url.searchParams.get('scope')||'all'}),200,headers);}
  if(path==='/api/pipeline/approvals'){if(request.method!=='GET')return json({error:'Waiting lead moves are read with GET.'},405,headers);return json(await listStageRequests(env,user),200,headers);}
  const stageApproval=path.match(/^\/api\/pipeline\/approvals\/([a-f0-9-]{36})$/i);
  if(stageApproval){
