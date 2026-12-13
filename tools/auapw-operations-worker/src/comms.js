@@ -21,7 +21,9 @@ const GOOGLE_AUTH='https://accounts.google.com/o/oauth2/v2/auth',GOOGLE_TOKEN='h
 const GMAIL_API='https://gmail.googleapis.com/gmail/v1/users/me';
 export const JUSTCALL_API='https://api.justcall.io/v2.1';
 export const JUSTCALL_DIALER='https://app.justcall.io/dialer';
-export const COMMS_LIMITS=Object.freeze({gmailPerDay:200,smsPerDay:200,subject:200,body:10000,sms:1600,thread:25,calls:50,texts:50});
+export const COMMS_LIMITS=Object.freeze({gmailPerDay:200,smsPerDay:200,subject:200,body:10000,sms:1600,thread:25,calls:50,texts:50,bubble:4000,attachments:3,attachmentBytes:4*1024*1024,downloadBytes:20*1024*1024});
+/** File types teammates may attach. Anything else (programs, scripts, archives) is refused. */
+export const ATTACHMENT_TYPES=Object.freeze({pdf:'application/pdf',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',heic:'image/heic',txt:'text/plain',csv:'text/csv',doc:'application/msword',docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',xls:'application/vnd.ms-excel',xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
 const STORAGE='Gmail and JustCall storage is unavailable. Apply comms-schema.sql to the operations database.';
 const EMAIL=/^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/;
 
@@ -187,6 +189,24 @@ export function messageText(payload){
  const text=plain.length?plain.join('\n\n'):html.length?htmlToText(html.join('\n')):'';
  return text.replace(/\r\n/g,'\n').slice(0,20000);
 }
+/** Drops the quoted earlier conversation ("On Mon ... wrote:" and "> " lines) so a chat bubble shows only the new text. */
+export function stripQuoted(text){
+ const lines=String(text||'').replace(/\r\n/g,'\n').split('\n');let end=lines.length;
+ for(let i=0;i<lines.length;i++){
+  const line=lines[i].trim(),joined=(line+' '+String(lines[i+1]||'').trim()).trim();
+  if(/^-{2,}\s*(original message|forwarded message)/i.test(line)||/^_{5,}$/.test(line)||/^from:\s.+/i.test(line)&&/^(sent|date):/i.test(String(lines[i+1]||'').trim())){end=i;break;}
+  if(/^on\s.{4,200}wrote:$/i.test(line)||/^on\s.{4,300}wrote:$/i.test(joined)&&/^on\s/i.test(line)){end=i;break;}
+  if(/^>/.test(line)&&lines.slice(i).every(l=>!l.trim()||/^>/.test(l.trim()))){end=i;break;}
+ }
+ return lines.slice(0,end).join('\n').replace(/\n{3,}/g,'\n\n').trim();
+}
+/** Files attached to a Gmail message: name, type, size and Gmail's attachment id. */
+export function messageAttachments(payload){
+ const out=[];
+ const walk=(part,depth)=>{if(!part||depth>8||out.length>=20)return;if(part.filename&&part.body?.attachmentId&&/^[A-Za-z0-9_-]{10,2000}$/.test(part.body.attachmentId))out.push({id:part.body.attachmentId,name:fileName(part.filename)||'attachment',type:oneLine(part.mimeType,100).toLowerCase(),size:Number(part.body.size)||0});for(const child of part.parts||[])walk(child,depth+1);};
+ walk(payload,0);return out;
+}
+function fileName(name){return oneLine(name,160).replace(/[\\/:*?"<>|\u0000-\u001f]/g,'_').replace(/^\.+/,'').slice(0,120);}
 function summary(message,me){
  const payload=message.payload||{},from=header(payload,'From'),to=header(payload,'To');
  return {id:String(message.id||''),threadId:String(message.threadId||''),subject:header(payload,'Subject')||'(no subject)',from,to,messageId:header(payload,'Message-ID'),at:message.internalDate?iso(Number(message.internalDate)):'',snippet:unentity(message.snippet||'').slice(0,300),direction:addresses(from).includes(me)?'sent':'received',unread:Array.isArray(message.labelIds)&&message.labelIds.includes('UNREAD')};
@@ -199,28 +219,68 @@ export async function gmailThread(env,user,params){
  const q=`from:${contact} OR to:${contact} OR cc:${contact}`;
  const list=await gmail(token,'/messages?'+new URLSearchParams({q,maxResults:String(COMMS_LIMITS.thread)}));
  const ids=(list.messages||[]).map(m=>m.id).filter(id=>/^[A-Za-z0-9]{6,40}$/.test(id)).slice(0,COMMS_LIMITS.thread);
- const meta=new URLSearchParams({format:'metadata'});for(const h of ['Subject','From','To','Date','Message-ID'])meta.append('metadataHeaders',h);
- const messages=(await Promise.all(ids.map(id=>gmail(token,`/messages/${id}?${meta}`).catch(()=>null)))).filter(Boolean).map(m=>summary(m,me));
+ // Full messages so the conversation can show each email's own text, without the quoted history below it.
+ const messages=(await Promise.all(ids.map(id=>gmail(token,`/messages/${id}?format=full`).catch(()=>null)))).filter(Boolean).map(m=>{
+  const full=messageText(m.payload),own=stripQuoted(full)||full;
+  return {...summary(m,me),text:own.slice(0,COMMS_LIMITS.bubble),trimmed:own.length>COMMS_LIMITS.bubble||own.length<full.trim().length,attachments:messageAttachments(m.payload)};
+ });
  messages.sort((a,b)=>String(b.at).localeCompare(String(a.at)));
- return {contact,mailbox:me,messages};
+ const fromCustomer=messages.find(m=>m.direction==='received');
+ const name=(String(fromCustomer?.from||'').match(/^\s*"?([^"<]*?)"?\s*</)?.[1]||'').trim().slice(0,120);
+ return {contact,mailbox:me,name,counts:{received:messages.filter(m=>m.direction==='received').length,sent:messages.filter(m=>m.direction==='sent').length},messages};
 }
 export async function gmailMessage(env,user,id){
  actor(user);
  if(typeof id!=='string'||!/^[A-Za-z0-9]{6,40}$/.test(id))issue('Choose an email.');
  const {token,email:me}=await gmailAccess(env,user);
  const message=await gmail(token,`/messages/${id}?format=full`);
- return {...summary(message,me),text:messageText(message.payload)};
+ return {...summary(message,me),text:messageText(message.payload),attachments:messageAttachments(message.payload)};
+}
+/** Downloads one attachment from the teammate's own Gmail. Returns the bytes with a safe file name. */
+export async function gmailAttachment(env,user,params){
+ actor(user);
+ const message=String(params.get('message')||''),attachment=String(params.get('id')||'');
+ if(!/^[A-Za-z0-9]{6,40}$/.test(message)||!/^[A-Za-z0-9_-]{10,2000}$/.test(attachment))issue('Choose an attachment.');
+ const {token}=await gmailAccess(env,user);
+ const full=await gmail(token,`/messages/${message}?format=full`);
+ const meta=messageAttachments(full.payload).find(a=>a.id===attachment);
+ if(!meta)issue('That attachment is no longer in your Gmail.',404,'COMMS_GMAIL_NOT_FOUND');
+ if(meta.size>COMMS_LIMITS.downloadBytes)issue('That attachment is too large to open here. Open it in Gmail.',413,'COMMS_ATTACHMENT_TOO_LARGE');
+ const data=await gmail(token,`/messages/${message}/attachments/${attachment}`);
+ let bytes;try{bytes=fromB64url(data.data||'');}catch{issue('That attachment could not be read.',502,'COMMS_GMAIL_ERROR');}
+ const ext=(meta.name.match(/\.([A-Za-z0-9]{1,5})$/)?.[1]||'').toLowerCase();
+ return {bytes,name:meta.name,type:ATTACHMENT_TYPES[ext]&&ATTACHMENT_TYPES[ext]===meta.type?meta.type:'application/octet-stream'};
 }
 
 /* ---------- Gmail: send ---------- */
 function encodeHeader(value){return /^[\x20-\x7e]*$/.test(value)?value:`=?UTF-8?B?${btoa(String.fromCharCode(...enc.encode(value)))}?=`;}
 function wrap76(text){return text.replace(/.{1,76}/g,'$&\r\n');}
-export function buildMime({from,fromName,to,subject,text,inReplyTo}){
+function bytesToB64(bytes){let bin='';for(let i=0;i<bytes.length;i+=0x8000)bin+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(bin);}
+export function buildMime({from,fromName,to,subject,text,inReplyTo,attachments=[]}){
  const name=oneLine(fromName,100).replace(/["\\]/g,'');
- const lines=[`From: ${name?`${encodeHeader(name)} <${from}>`:from}`,`To: ${to}`,`Subject: ${encodeHeader(oneLine(subject,COMMS_LIMITS.subject))}`,'MIME-Version: 1.0','Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: base64'];
- if(inReplyTo)lines.push(`In-Reply-To: ${inReplyTo}`,`References: ${inReplyTo}`);
- let bin='';for(const b of enc.encode(text.replace(/\r?\n/g,'\r\n')))bin+=String.fromCharCode(b);
- return lines.join('\r\n')+'\r\n\r\n'+wrap76(btoa(bin));
+ const head=[`From: ${name?`${encodeHeader(name)} <${from}>`:from}`,`To: ${to}`,`Subject: ${encodeHeader(oneLine(subject,COMMS_LIMITS.subject))}`,'MIME-Version: 1.0'];
+ if(inReplyTo)head.push(`In-Reply-To: ${inReplyTo}`,`References: ${inReplyTo}`);
+ const textPart=['Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: base64','',wrap76(bytesToB64(enc.encode(text.replace(/\r?\n/g,'\r\n'))))].join('\r\n');
+ if(!attachments.length)return head.join('\r\n')+'\r\n'+textPart;
+ const boundary='auapw-'+random(18).replace(/[^A-Za-z0-9]/g,'x');
+ const parts=[textPart,...attachments.map(a=>{const n=encodeHeader(a.name).replace(/"/g,'');return [`Content-Type: ${a.type}; name="${n}"`,`Content-Disposition: attachment; filename="${n}"`,'Content-Transfer-Encoding: base64','',wrap76(bytesToB64(a.bytes))].join('\r\n');})];
+ return head.join('\r\n')+`\r\nContent-Type: multipart/mixed; boundary="${boundary}"\r\n\r\n`+parts.map(p=>`--${boundary}\r\n${p}`).join('\r\n')+`\r\n--${boundary}--\r\n`;
+}
+/** Checks files a teammate attached: at most 3, allowed types only, 4 MB together. */
+export function readAttachments(list){
+ if(list===undefined)return [];
+ if(!Array.isArray(list)||list.length>COMMS_LIMITS.attachments)issue(`Attach up to ${COMMS_LIMITS.attachments} files.`);
+ let total=0;
+ return list.map(item=>{
+  if(!item||typeof item!=='object'||Object.keys(item).some(k=>!['name','data'].includes(k)))issue('An attachment could not be read.');
+  const name=fileName(item.name),ext=(name.match(/\.([A-Za-z0-9]{1,5})$/)?.[1]||'').toLowerCase(),type=ATTACHMENT_TYPES[ext];
+  if(!name||!type)issue(`${name||'That file'} cannot be attached. Use PDF, photos, Word, Excel, CSV or text files.`,400,'COMMS_ATTACHMENT_TYPE');
+  if(typeof item.data!=='string'||!/^[A-Za-z0-9+/]*={0,2}$/.test(item.data))issue(`${name} could not be read.`);
+  let bytes;try{bytes=Uint8Array.from(atob(item.data),c=>c.charCodeAt(0));}catch{issue(`${name} could not be read.`);}
+  if(!bytes.length)issue(`${name} is empty.`);
+  total+=bytes.length;if(total>COMMS_LIMITS.attachmentBytes)issue('Attachments must be 4 MB or less in total. Send large files as a link.',413,'COMMS_ATTACHMENT_TOO_LARGE');
+  return {name,type,bytes};
+ });
 }
 async function logged(env,id){return first(env.OPS,'SELECT * FROM ops_comms_log WHERE request_id=?',[id]);}
 async function underLimit(env,user,channel,limit,label){
@@ -228,7 +288,7 @@ async function underLimit(env,user,channel,limit,label){
  if(Number(row?.n||0)>=limit)issue(`You reached the limit of ${limit} ${label} in 24 hours.`,429,'COMMS_DAILY_LIMIT');
 }
 export async function gmailSend(env,user,input){
- actor(user);fields(input,['requestId','to','subject','body','threadId','inReplyTo']);
+ actor(user);fields(input,['requestId','to','subject','body','threadId','inReplyTo','attachments']);
  const id=requestId(input.requestId),to=String(input.to||'').trim().toLowerCase(),subject=oneLine(input.subject,COMMS_LIMITS.subject),body=clean(input.body,COMMS_LIMITS.body+1);
  if(!validEmail(to))issue('Enter one valid customer email address.');
  if(!subject)issue('Enter a subject.');
@@ -239,13 +299,14 @@ export async function gmailSend(env,user,input){
  if(threadId&&!/^[A-Za-z0-9]{6,40}$/.test(threadId))issue('That conversation could not be found.');
  const inReplyTo=input.inReplyTo===undefined||input.inReplyTo===''?'':String(input.inReplyTo);
  if(inReplyTo&&!/^<[^<>\s]{3,250}>$/.test(inReplyTo))issue('That conversation could not be found.');
+ const attachments=readAttachments(input.attachments);
  const prior=await logged(env,id);if(prior)return {ok:true,duplicate:true,id:prior.provider_id};
  await underLimit(env,user,'gmail',COMMS_LIMITS.gmailPerDay,'Gmail messages');
  const {token,email:me}=await gmailAccess(env,user);
- const raw=b64url(enc.encode(buildMime({from:me,fromName:user.name,to,subject,text:body,inReplyTo})));
+ const raw=b64url(enc.encode(buildMime({from:me,fromName:user.name,to,subject,text:body,inReplyTo,attachments})));
  const sent=await gmail(token,'/messages/send',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(threadId?{raw,threadId}:{raw})});
  const providerId=String(sent.id||'').slice(0,200);
- await batch(env.OPS,[env.OPS.prepare('INSERT INTO ops_comms_log(id,request_id,channel,user_id,user_name,contact,subject,provider_id,created_at) VALUES(?,?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),id,'gmail',user.id,String(user.name||'').slice(0,200),to,subject,providerId,iso()),eventStatement(env,user,'gmail_sent','comms','',to.slice(0,80),`Email sent from Gmail: ${subject.slice(0,120)}`).statement]);
+ await batch(env.OPS,[env.OPS.prepare('INSERT INTO ops_comms_log(id,request_id,channel,user_id,user_name,contact,subject,provider_id,created_at) VALUES(?,?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),id,'gmail',user.id,String(user.name||'').slice(0,200),to,subject,providerId,iso()),eventStatement(env,user,'gmail_sent','comms','',to.slice(0,80),`Email sent from Gmail: ${subject.slice(0,120)}${attachments.length?` (${attachments.length} attachment${attachments.length>1?'s':''})`:''}`).statement]);
  return {ok:true,id:providerId,threadId:String(sent.threadId||'')};
 }
 

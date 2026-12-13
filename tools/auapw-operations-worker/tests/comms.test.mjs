@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { normalizePhone, validEmail, messageText, htmlToText, buildMime, mapCall, mapText, commsMeta, commsStatus, gmailConnectStart, gmailConnectFinish, gmailDisconnect, gmailThread, gmailMessage, gmailSend, justcallActivity, justcallSendText, GMAIL_SCOPES, b64url } from '../src/comms.js';
+import { normalizePhone, validEmail, messageText, htmlToText, buildMime, stripQuoted, messageAttachments, readAttachments, gmailAttachment, mapCall, mapText, commsMeta, commsStatus, gmailConnectStart, gmailConnectFinish, gmailDisconnect, gmailThread, gmailMessage, gmailSend, justcallActivity, justcallSendText, GMAIL_SCOPES, b64url } from '../src/comms.js';
 
 // Synthetic accounts, addresses and numbers only.
 const AGENT={id:'cm-agent',name:'Synthetic Agent',role:'sales',is_active:1,email:'agent@example.invalid'};
@@ -107,13 +107,19 @@ test('Gmail read and send use only the signed-in teammate\'s mailbox; sends are 
  const calls=fakeFetch(t,[
   [googleToken,(u,init)=>{assert.match(String(init.body),/refresh_token=rt-secret-1/);return {body:{access_token:'at-2'}};}],
   [u=>u.includes('/users/me/messages?'),u=>{assert.equal(new URL(u).searchParams.get('q'),'from:c@example.invalid OR to:c@example.invalid OR cc:c@example.invalid');return {body:{messages:[{id:'msg00001'},{id:'msg00002'},{id:'bad id!'}]}};}],
-  [u=>/\/messages\/msg0000[12]\?format=metadata/.test(u),u=>{const id=u.match(/msg0000\d/)[0];return {body:{id,threadId:'thr00001',internalDate:id==='msg00001'?'1765000000000':'1765100000000',labelIds:id==='msg00002'?['UNREAD']:[],snippet:'Hello &amp; welcome',payload:{headers:[{name:'Subject',value:'Engine quote'},{name:'From',value:id==='msg00001'?'Agent <agent@example.invalid>':'Customer <c@example.invalid>'},{name:'To',value:'x@example.invalid'},{name:'Message-ID',value:'<m1@mail.example>'}]}}};}],
+  [u=>/\/messages\/msg0000[12]\?format=full/.test(u),u=>{const id=u.match(/msg0000\d/)[0];return {body:{id,threadId:'thr00001',internalDate:id==='msg00001'?'1765000000000':'1765100000000',labelIds:id==='msg00002'?['UNREAD']:[],snippet:'Hello &amp; welcome',payload:{mimeType:'multipart/mixed',parts:[{mimeType:'text/plain',body:{data:enc(id==='msg00002'?'What warranty?\n\nOn Mon, Dec 1, 2026 at 9:00 AM Agent <agent@example.invalid> wrote:\n> Quote attached':'Your quote is ready.')}},...(id==='msg00002'?[{mimeType:'application/pdf',filename:'photo/../../x.pdf',body:{attachmentId:'ATTACH_ID_0001',size:12}}]:[])],headers:[{name:'Subject',value:'Engine quote'},{name:'From',value:id==='msg00001'?'Agent <agent@example.invalid>':'Customer <c@example.invalid>'},{name:'To',value:'x@example.invalid'},{name:'Message-ID',value:'<m1@mail.example>'}]}}};}],
+  [u=>u.includes('/attachments/ATTACH_ID_0001'),()=>({body:{data:enc('%PDF-1.4 test'),size:12}})],
   [u=>u.includes('/messages/msg00001?format=full'),()=>({body:{id:'msg00001',threadId:'thr00001',payload:{mimeType:'text/plain',headers:[{name:'Subject',value:'Engine quote'}],body:{data:enc('Your quote is ready.')}}}})],
   [u=>u.endsWith('/messages/send'),(u,init)=>{sent.push(JSON.parse(init.body));return {body:{id:'sent0001',threadId:'thr00001'}};}]
  ]);
  const thread=await gmailThread(env,AGENT,new URLSearchParams({email:'C@example.invalid'}));
  assert.equal(thread.messages.length,2);assert.equal(thread.messages[0].id,'msg00002','newest first');
- assert.equal(thread.messages[0].unread,true);assert.equal(thread.messages[1].direction,'sent');assert.equal(thread.messages[0].snippet,'Hello & welcome');
+ assert.equal(thread.messages[0].unread,true);assert.equal(thread.messages[0].text,'What warranty?','quoted history is dropped');assert.equal(thread.messages[0].trimmed,true);
+ assert.deepEqual(thread.counts,{received:1,sent:1});assert.equal(thread.name,'Customer');
+ assert.deepEqual(thread.messages[0].attachments,[{id:'ATTACH_ID_0001',name:'photo_.._.._x.pdf',type:'application/pdf',size:12}]);
+ const file=await gmailAttachment(env,AGENT,new URLSearchParams({message:'msg00002',id:'ATTACH_ID_0001'}));
+ assert.equal(file.type,'application/pdf');assert.equal(new TextDecoder().decode(file.bytes),'%PDF-1.4 test');
+ await rejects(gmailAttachment(env,AGENT,new URLSearchParams({message:'msg00002',id:'OTHER_ID_00001'})),404);assert.equal(thread.messages[1].direction,'sent');assert.equal(thread.messages[0].snippet,'Hello & welcome');
  assert.ok(calls.every(c=>!c.url.includes('bad')),'invalid ids are never requested');
  assert.equal((await gmailMessage(env,AGENT,'msg00001')).text,'Your quote is ready.');
  await rejects(gmailMessage(env,AGENT,'../etc'),400);
@@ -176,4 +182,38 @@ test('daily send limits stop runaway sending', async t => {
  for(let i=0;i<200;i++)insert.run('id'+i,'req'+i,AGENT.id,new Date().toISOString());
  fakeFetch(t,[]);
  await rejects(justcallSendText(env,AGENT,{requestId:'sms-limit-001',to:'+15555550100',body:'hi'}),429,'COMMS_DAILY_LIMIT');
+});
+
+test('quoted history, attachments and multipart email are handled safely', () => {
+ assert.equal(stripQuoted('Thanks!\n\nOn Tue, Dec 2, 2026 at 10:00 AM Sales <s@example.invalid>\nwrote:\n> old'),'Thanks!');
+ assert.equal(stripQuoted('Yes\n-----Original Message-----\nFrom: x'),'Yes');
+ assert.equal(stripQuoted('> only quoted'),'');
+ assert.equal(stripQuoted('Line one\nOn the truck now.'),'Line one\nOn the truck now.');
+ assert.deepEqual(messageAttachments({parts:[{filename:'a.pdf',mimeType:'application/pdf',body:{attachmentId:'bad id'}}]}),[]);
+ const files=readAttachments([{name:'quote.pdf',data:Buffer.from('%PDF').toString('base64')}]);
+ assert.equal(files[0].type,'application/pdf');
+ assert.throws(()=>readAttachments([{name:'run.exe',data:'AAAA'}]),/cannot be attached/);
+ assert.throws(()=>readAttachments([{name:'a.pdf',data:Buffer.alloc(4*1024*1024+1).toString('base64')}]),/4 MB/);
+ assert.throws(()=>readAttachments([1,2,3,4]),/up to 3/);
+ const mime=buildMime({from:'a@example.invalid',to:'b@example.invalid',subject:'Quote',text:'See attached',attachments:files});
+ const boundary=mime.match(/boundary="([^"]+)"/)[1];
+ assert.match(mime,new RegExp(`--${boundary}\\r\\nContent-Type: application/pdf; name="quote.pdf"\\r\\nContent-Disposition: attachment; filename="quote.pdf"`));
+ assert.ok(mime.trimEnd().endsWith(`--${boundary}--`));
+});
+
+test('only the CRM page may hand the microphone and a frame to JustCall\'s dialer; API responses stay locked down', async t => {
+  const { default: worker } = await import('../src/worker.js');
+  const f = fixture(t);
+  const page = await worker.fetch(new Request(ORIGIN + '/'), f.env, {});
+  assert.equal(page.status, 200);
+  const csp = page.headers.get('content-security-policy');
+  assert.match(csp, /frame-src https:\/\/app\.justcall\.io;/);
+  assert.match(csp, /frame-ancestors 'none'/); assert.doesNotMatch(csp, /script-src[^;]*unsafe/);
+  assert.equal(page.headers.get('permissions-policy'), 'camera=(),microphone=(self "https://app.justcall.io"),geolocation=()');
+  const api = await worker.fetch(new Request(ORIGIN + '/api/comms/status'), f.env, {});
+  assert.equal(api.headers.get('permissions-policy'), 'camera=(),microphone=(self),geolocation=()');
+  const ui = readFileSync(new URL('../src/comms-ui.js', import.meta.url), 'utf8');
+  assert.match(ui, /JC_ORIGIN='https:\/\/app\.justcall\.io'/);
+  assert.match(ui, /event\.origin!==JC_ORIGIN/, 'dialer messages are only trusted from JustCall');
+  assert.match(ui, /event\.source!==/, 'and only from our own dialer frame');
 });
