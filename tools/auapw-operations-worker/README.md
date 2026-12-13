@@ -451,3 +451,28 @@ a stale board gets a conflict instead of overwriting a newer move, Lost needs a
 reason, and Won runs the existing deal-close handoff to Buying and Support and
 cannot be moved back. Each move writes a `lead_stage_changed` activity event.
 Dollar totals per column wait for a quote amount on the lead record.
+
+## Team workspaces (dashboard build phase 3)
+
+Apply `order-flow-schema.sql` to the `OPS` database. Each order moves through
+three team queues in order: **Billing** (To invoice, Invoiced, Paid),
+**Buying & Shipping** (To source, Ready to ship, Shipped) and **Support** (To
+follow up, In progress, Closed). Marking the last stage hands the order to the
+next team and clears who had taken it.
+
+- A lead marked Won on the leads board starts in Billing automatically, linked
+  to its lead. Billing or a manager can also start an existing order there
+  (`POST /api/flow`).
+- `GET /api/teams/{billing|buying_shipping|support}/queue` shows three count
+  tiles and the queue. Managers and the administrator open every team; Sales
+  and Staff only the team saved for them. Limited access shows the orders
+  assigned to that person plus the ones nobody has taken yet.
+- `POST /api/flow/{id}/stage` moves an order within the team that holds it.
+  Shipped needs a carrier and tracking number; only Support records a dispute
+  or chargeback. `POST /api/flow/{id}/assign` lets a person take an untaken
+  order, and a manager assign it to someone on that team.
+- Record details for a lead or order include `orderFlow`: where it stands in
+  each of the three teams.
+
+Every change uses a revision check and writes an activity event. Source orders,
+payments and inventory are never changed.

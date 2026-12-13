@@ -69,7 +69,7 @@ test('a Limited team member sees only their team’s workspaces and their own as
  const audit=f.ops.prepare("SELECT actor_id,action,record_id,outcome FROM events WHERE action='portal_access_changed'").all();
  assert.deepEqual(audit.map(row=>({...row})),[{actor_id:ADMIN.id,action:'portal_access_changed',record_id:SALES.id,outcome:'limited'}]);
  f.setSession({user:SALES});const meta=(await f.call('/api/meta')).data;
- assert.deepEqual(moduleKeys(meta),['orders']);assert.equal(meta.portalAccess.team,'billing');assert.equal(meta.portalAccess.landing,'orders');
+ assert.deepEqual(moduleKeys(meta),['orders']);assert.equal(meta.portalAccess.team,'billing');assert.equal(meta.portalAccess.landing,'team/billing');
  for(const path of ['/api/records/leads','/api/records/tickets','/api/records/customers','/api/records/leads/own-lead?track=0'])assert.equal((await f.call(path)).response.status,403,path);
  const orders=(await f.call('/api/records/orders?scope=all')).data;
  assert.equal(orders.limitedToAssigned,true);assert.equal(orders.scope,'mine');assert.deepEqual(orders.rows.map(row=>row.id),['own-order']);
@@ -87,7 +87,7 @@ test('All access shows every record in the team’s workspaces but never another
 });
 
 test('each team lands on its own workspace',async t=>{
- const f=fixture(t,ADMIN);const expected={sales:'leads',billing:'orders',buying_shipping:'orders',support:'tickets',marketing:'overview',developer:'settings'};
+ const f=fixture(t,ADMIN);const expected={sales:'leads',billing:'team/billing',buying_shipping:'team/buying_shipping',support:'team/support',marketing:'overview',developer:'settings'};
  let revision=0;
  for(const [team,landing] of Object.entries(expected)){
   f.setSession({user:ADMIN});const saved=await save(f,OTHER.id,{team,expectedRevision:revision});assert.equal(saved.response.status,200,team);revision=saved.data.access.revision;

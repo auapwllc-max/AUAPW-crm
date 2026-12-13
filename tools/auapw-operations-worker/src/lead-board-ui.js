@@ -67,3 +67,65 @@ async function sendLeadStage(card, stage, lostReason) {
     if (owner === sessionIdentity() && request === S.request) { try { await renderLeadBoard(request); } catch { paintLeadBoard(); } }
   }
 }
+
+/* Team workspaces (build phase 3): Billing, Buying & Shipping and Support. */
+const TEAM_QUEUE = { owner: null, data: null, team: null, busy: null, pendingShip: null };
+function formatCents(cents, currency) { return Number.isFinite(cents) ? new Intl.NumberFormat('en-US', { style: 'currency', currency: currency || 'USD' }).format(cents / 100) : '—'; }
+async function renderTeamQueue(team, request) {
+  const allowed = (S.meta.teamWorkspaces || []).some(item => item.key === team);
+  if (!allowed) { $('#page').innerHTML = pageHeader('Team workspace not available', 'Your account is not on this team.') + empty('Team workspace not available', 'Choose a workspace from the navigation.'); return; }
+  const owner = sessionIdentity(); TEAM_QUEUE.owner = owner; TEAM_QUEUE.team = team;
+  const data = await api('/api/teams/' + encodeURIComponent(team) + '/queue');
+  if (request !== S.request || owner !== sessionIdentity()) return;
+  TEAM_QUEUE.data = data; paintTeamQueue();
+}
+function teamQueueRow(row, stages) {
+  const busy = TEAM_QUEUE.busy === row.id;
+  const move = row.canMove ? '<select data-flow-stage="' + esc(row.id) + '" aria-label="Stage for ' + esc(row.reference) + '"' + (busy ? ' disabled' : '') + '>'
+    + stages.map(stage => '<option value="' + esc(stage.key) + '"' + (stage.key === row.stage ? ' selected' : '') + '>' + (stage.key === row.stage ? '' : (stage.handoff ? 'Mark ' : 'Move to ')) + esc(stage.label) + '</option>').join('') + '</select>' : '';
+  const take = row.canTake ? '<button type="button" class="btn small" data-flow-take="' + esc(row.id) + '"' + (busy ? ' disabled' : '') + '>Take</button>' : '';
+  const dispute = TEAM_QUEUE.team === 'support' && row.canMove ? '<select data-flow-dispute="' + esc(row.id) + '" aria-label="Dispute for ' + esc(row.reference) + '">'
+    + [['none', 'No dispute'], ['dispute', 'Dispute'], ['chargeback', 'Chargeback']].map(([v, l]) => '<option value="' + v + '"' + (row.dispute === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>' : '';
+  const source = row.sourceModule === 'leads' ? '' : '<button type="button" class="record-cell" data-open-module="orders" data-open-id="' + esc(row.sourceId) + '">' + esc(row.reference) + '</button>';
+  return '<tr><th scope="row">' + (source || esc(row.reference)) + (row.detail ? '<div class="label-help">' + esc(row.detail) + '</div>' : '') + '</th><td>' + esc(row.customer || '—') + '</td><td>' + esc(row.stageLabel)
+    + (row.trackingNumber ? '<div class="label-help">' + esc(row.trackingCarrier + ' ' + row.trackingNumber) + '</div>' : '') + '</td><td>' + esc(formatCents(row.totalCents, row.currency)) + '</td><td>' + esc(row.assignedName || 'Not taken') + '</td><td>' + esc(datetime(row.createdAt)) + '</td><td>' + take + move + dispute + '</td></tr>';
+}
+function paintTeamQueue() {
+  const d = TEAM_QUEUE.data; if (!d) return;
+  const tiles = '<div class="team-tiles">' + d.tiles.map(tile => '<article><span>' + esc(tile.label) + '</span><strong>' + tile.count + '</strong></article>').join('') + '</div>';
+  const notes = [];
+  if (d.ready === false) notes.push('Team workspaces are not set up yet. An administrator needs to apply the team workspaces update.');
+  if (d.limitedToAssigned) notes.push('You see the orders assigned to you and the ones nobody has taken yet.');
+  const alert = notes.length ? '<div class="alert warning"><p>' + notes.map(esc).join('<br>') + '</p></div>' : '';
+  const table = d.rows.length ? '<div class="table-wrap team-queue"><table><thead><tr><th scope="col">Order</th><th scope="col">Customer</th><th scope="col">Stage</th><th scope="col">Total</th><th scope="col">Taken by</th><th scope="col">Created</th><th scope="col">Actions</th></tr></thead><tbody>'
+    + d.rows.map(row => teamQueueRow(row, d.stages)).join('') + '</tbody></table></div>' : empty('Nothing in this queue', 'Orders show up here when the team before you hands them on.');
+  const help = { billing: 'Won leads and orders waiting for an invoice or payment. Marking one Paid hands it to Buying & Shipping.', buying_shipping: 'Paid orders to source and ship. Marking one Shipped asks for tracking and hands it to Support.', support: 'Shipped orders to follow up. Record a dispute or chargeback here, and close the order when it is done.' }[d.team] || '';
+  $('#page').innerHTML = pageHeader(d.label, help, '', 'TEAM WORKSPACE') + tiles + alert + table;
+}
+function teamQueueRowById(id) { return TEAM_QUEUE.data?.rows.find(row => row.id === id) || null; }
+async function sendFlow(row, path, body, message) {
+  const owner = sessionIdentity(), request = S.request; TEAM_QUEUE.busy = row.id; paintTeamQueue();
+  try { await api('/api/flow/' + encodeURIComponent(row.id) + '/' + path, { method: 'POST', body: { requestId: crypto.randomUUID(), expectedRevision: row.revision, ...body } }); if (owner === sessionIdentity()) toast(message); }
+  catch (error) { if (owner === sessionIdentity()) toast(error.message || 'The order was not changed.', true); }
+  finally { TEAM_QUEUE.busy = null; if (owner === sessionIdentity() && request === S.request) { try { await renderTeamQueue(TEAM_QUEUE.team, request); } catch { paintTeamQueue(); } } }
+}
+async function handleFlowStageChange(select) {
+  const row = teamQueueRowById(select.dataset.flowStage); if (!row || TEAM_QUEUE.busy) return;
+  const stage = select.value, target = TEAM_QUEUE.data.stages.find(item => item.key === stage); if (!target || stage === row.stage) return;
+  if (TEAM_QUEUE.team === 'buying_shipping' && stage === 'shipped') {
+    select.value = row.stage; TEAM_QUEUE.pendingShip = row.id;
+    showModal('Add tracking', '<label for="flow-carrier">Carrier</label><input id="flow-carrier" maxlength="60" placeholder="For example: UPS"><label for="flow-tracking">Tracking number</label><input id="flow-tracking" maxlength="80">',
+      '<button type="button" class="btn" data-flow-ship="cancel">Cancel</button><button type="button" class="btn primary" data-flow-ship="save">Mark shipped</button>');
+    return;
+  }
+  if (target.handoff && !confirm('Mark this order ' + target.label + '? It moves to the next team.')) { select.value = row.stage; return; }
+  await sendFlow(row, 'stage', { stage }, target.handoff ? 'Handed to the next team.' : 'Moved to ' + target.label + '.');
+}
+async function handleFlowShipAction(action) {
+  const id = TEAM_QUEUE.pendingShip; if (action === 'cancel' || !id) { TEAM_QUEUE.pendingShip = null; closeModal(); return; }
+  const trackingCarrier = ($('#flow-carrier')?.value || '').trim(), trackingNumber = ($('#flow-tracking')?.value || '').trim();
+  if (!trackingCarrier || !trackingNumber) { toast('Add the carrier and tracking number.', true); return; }
+  const row = teamQueueRowById(id); TEAM_QUEUE.pendingShip = null; closeModal(); if (row) await sendFlow(row, 'stage', { stage: 'shipped', trackingCarrier, trackingNumber }, 'Marked shipped and handed to Support.');
+}
+async function handleFlowDisputeChange(select) { const row = teamQueueRowById(select.dataset.flowDispute); if (!row || TEAM_QUEUE.busy) return; await sendFlow(row, 'stage', { stage: row.stage, dispute: select.value }, 'Dispute status saved.'); }
+async function handleFlowTake(id) { const row = teamQueueRowById(id); if (!row || TEAM_QUEUE.busy) return; await sendFlow(row, 'assign', { assignedTo: S.user.id }, 'You took this order.'); }

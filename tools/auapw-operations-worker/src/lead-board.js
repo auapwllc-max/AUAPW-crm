@@ -4,6 +4,7 @@
 // lead in the staging database is never changed.
 import { rank, moduleFor, listRecords, readRecord, one, rows } from './data.js';
 import { mutateRecordCollaboration } from './record-collaboration.js';
+import { startFlowForWonLead } from './order-flow.js';
 
 export const LEAD_STAGES = Object.freeze([
  {key:'new',label:'New'},
@@ -92,5 +93,7 @@ export async function moveLeadStage(env,user,input,{verifySession}={}){
  let result;try{result=await env.OPS.batch([change,audit]);}catch{issue('The stage change could not be confirmed. Refresh the board to check it.',503,'LEAD_STAGE_UNAVAILABLE');}
  if(Number(result?.[0]?.meta?.changes)!==1)issue('Someone moved this lead while you were working. Refresh the board.',409,'LEAD_STAGE_CONFLICT');
  const saved=await one(env.OPS,'SELECT record_id,stage,lost_reason,revision,updated_by_name,updated_at FROM ops_lead_stages WHERE record_id=?',[value.recordId]);
- return {ok:true,eventId,from,lead:card(record,saved),handoff:handoff?{created:!handoff.alreadyHandedOff,departments:['buying','support']}:null};
+ // A won lead becomes an order in the Billing queue (phase 3).
+ const billing=value.stage==='won'?await startFlowForWonLead(env,user,value.recordId,value.requestId):false;
+ return {ok:true,eventId,from,lead:card(record,saved),handoff:handoff?{created:!handoff.alreadyHandedOff,departments:['buying','support']}:null,billing:value.stage==='won'?{queued:billing}:null};
 }

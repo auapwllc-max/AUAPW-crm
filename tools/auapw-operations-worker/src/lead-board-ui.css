@@ -9,3 +9,8 @@
 .lead-card select{width:100%}
 .lead-board-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 14px}
 .lead-board-empty{font-size:12.5px;opacity:.7;margin:0}
+.team-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:0 0 16px}
+.team-tiles article{border:1px solid var(--line);border-radius:14px;background:var(--paper);padding:14px}
+.team-tiles span{display:block;font-size:12.5px;opacity:.75}
+.team-tiles strong{font-size:24px}
+.team-queue td select,.team-queue td .btn{white-space:nowrap}

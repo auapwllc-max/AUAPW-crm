@@ -96,3 +96,15 @@ test('compiled leads board renders the seven stage columns with counts and a mov
   for(const label of ['New','Contacted','Quote sent','Negotiating','Payment pending','Won','Lost'])assert.match(html,new RegExp('<h2>'+label+'</h2>'));
   assert.match(html,/Fixture &lt;Buyer&gt;/);assert.doesNotMatch(html,/Fixture <Buyer>/);assert.match(html,/data-lead-stage="lead&lt;1&gt;"/);assert.match(html,/In Contacted/);assert.match(html,/Move to Won/);
 });
+
+test('compiled team workspace renders its three tiles and an escaped order queue with team actions',async()=>{
+  const {ui,node}=shell(),calls=[];ui.S.meta.teamWorkspaces=[{key:'billing',label:'Billing'}];
+  const stages=[{key:'to_invoice',label:'To invoice'},{key:'invoiced',label:'Invoiced'},{key:'paid',label:'Paid',handoff:true}];
+  const row={id:'7f0c0a4e-1111-4222-8333-444455556666',sourceModule:'orders',sourceId:'order<1>',reference:'Order <A1>',customer:'Fixture <Buyer>',detail:'',totalCents:12345,currency:'USD',team:'billing',stage:'to_invoice',stageLabel:'To invoice',assignedTo:'',assignedName:'',trackingCarrier:'',trackingNumber:'',dispute:'none',revision:1,createdAt:'2026-12-13T10:00:00Z',canMove:false,canTake:true};
+  ui.setApi(async path=>{calls.push(path);return {team:'billing',label:'Billing',stages,tiles:[{key:'to_invoice',label:'To invoice',count:1},{key:'invoiced',label:'Invoiced',count:0},{key:'paid',label:'Paid (handed on)',count:4}],rows:[row],total:1,page:1,pageSize:50,limitedToAssigned:true,ready:true};});
+  await ui.navigate('team/billing');const html=node('#page').innerHTML;
+  assert.deepEqual(calls,['/api/teams/billing/queue']);
+  assert.match(html,/Paid \(handed on\)<\/span><strong>4<\/strong>/);assert.match(html,/Order &lt;A1&gt;/);assert.match(html,/Fixture &lt;Buyer&gt;/);assert.match(html,/\$123\.45/);
+  assert.match(html,/data-flow-take=/);assert.doesNotMatch(html,/data-flow-stage=/);assert.match(html,/assigned to you and the ones nobody has taken/);
+  ui.S.meta.teamWorkspaces=[];await ui.navigate('team/billing');assert.match(node('#page').innerHTML,/not on this team/);assert.equal(calls.length,1);
+});

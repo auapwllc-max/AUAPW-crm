@@ -18,9 +18,9 @@ const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-
 
 export const PORTAL_TEAMS = Object.freeze([
  {key:'sales',label:'Sales',landing:'leads',modules:['leads','orders','customers','chats','contacts'],description:'Leads board, the customer conversation and the orders they won.'},
- {key:'billing',label:'Billing',landing:'orders',modules:['orders','disputes','refunds','returns'],description:'Won orders waiting for an invoice or payment, plus disputes and refunds.'},
- {key:'buying_shipping',label:'Buying & Shipping',landing:'orders',modules:['orders','suppliers','parts','returns'],description:'Paid orders to source and ship, suppliers and part details.'},
- {key:'support',label:'Support',landing:'tickets',modules:['tickets','orders','returns','disputes','chats','contacts','customers'],description:'Shipped orders, customer follow-up, disputes and returns.'},
+ {key:'billing',label:'Billing',landing:'team/billing',modules:['orders','disputes','refunds','returns'],description:'Won orders waiting for an invoice or payment, plus disputes and refunds.'},
+ {key:'buying_shipping',label:'Buying & Shipping',landing:'team/buying_shipping',modules:['orders','suppliers','parts','returns'],description:'Paid orders to source and ship, suppliers and part details.'},
+ {key:'support',label:'Support',landing:'team/support',modules:['tickets','orders','returns','disputes','chats','contacts','customers'],description:'Shipped orders, customer follow-up, disputes and returns.'},
  {key:'marketing',label:'Marketing',landing:'overview',modules:[],description:'Lead sources and reports only. No customer records.'},
  {key:'developer',label:'Developer',landing:'settings',modules:[],description:'System status and integration health. No customer records or money figures.'},
 ]);
@@ -36,6 +36,7 @@ const TEAM_ROLES = Object.freeze(['sales','staff']);
 
 function roleRank(user){return typeof user?.role==='string'&&Object.hasOwn(ROLE_RANK,user.role)&&user.is_active!==0&&user.is_active!==false?ROLE_RANK[user.role]:0;}
 function issue(message,status=400,code='PORTAL_ACCESS_INVALID'){const error=new Error(message);error.status=status;error.code=code;error.portalAccess=true;throw error;}
+// Returns the team with this key, or null.
 export function portalTeam(key){return PORTAL_TEAMS.find(team=>team.key===key)||null;}
 
 // Attaches the saved team settings to a signed-in user. A missing table means
@@ -54,6 +55,7 @@ export async function withPortalAccess(env,user){
  return {...base,portalTeam:row.team,accessLevel:row.access_level,assistantEnabled:Number(row.assistant_enabled)!==0,portalAccessReady:true};
 }
 
+// True when the user's saved team (or manager/admin role) includes this workspace.
 export function teamAllowsModule(user,key){
  const level=roleRank(user);
  if(level>=4)return true;
@@ -62,9 +64,13 @@ export function teamAllowsModule(user,key){
  if(!team)return !user?.portalTeam;
  return team.modules.includes(key);
 }
+// True for a Sales or Staff account with a saved team and Limited access.
 export function isLimitedTeamUser(user){return roleRank(user)>0&&roleRank(user)<3&&!!user?.portalTeam&&user.accessLevel!=='all';}
+// True when this workspace's records are narrowed to the user's assigned work.
 export function limitsToAssignedWork(user,key){return isLimitedTeamUser(user)&&ASSIGNED_WORK_MODULES.includes(key);}
+// True unless the administrator turned the assistant off for this user.
 export function assistantAllowed(user){return user?.assistantEnabled!==false;}
+// Throws ASSISTANT_DISABLED (403) when the assistant is off for this user.
 export function requireAssistant(user){if(!assistantAllowed(user))issue('The assistant is turned off for your account. Ask an administrator to turn it on.',403,'ASSISTANT_DISABLED');}
 export function landingFor(user){
  const team=user?.portalTeam?portalTeam(user.portalTeam):null;
