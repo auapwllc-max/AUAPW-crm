@@ -9,6 +9,7 @@ import { brandClean } from './assistant-scope.js';
 import { teamScope, isoTime, TEAM_LABELS } from './oversight.js';
 import { isManualRecordId } from './manual-records.js';
 import { atLimit, assistantAllowed } from './team-controls.js';
+import { salesTalkingPoints } from './knowledge.js';
 
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 export const CHAIN=Object.freeze(['sales','support','buying','shipping']);
@@ -429,6 +430,27 @@ export async function mutatePipeline(env,user,input,{verifySession}={}){
  if(!ctx.stageRow||ctx.stageRow.last_request_id!==requestId||Number(ctx.stageRow.revision)!==expected+1)issue('This record changed while saving. Reload and try again.',409,'PIPELINE_CONFLICT');
  const assigned=ctx.steps.find(step=>step.status==='assigned'&&step.last_request_id===requestId)||null;
  return {ok:true,applied:true,precheck,assigned:assigned?{team:assigned.team,userId:assigned.assigned_to,name:assigned.assigned_name}:null,view:await buildView(env,user,ctx)};
+}
+
+/* ---------- sales help side panel ---------- */
+const CAR_PART_URL='https://www.car-part.com/';
+/** Talking points for the customer's question, the Car-Part.com search to run by hand, and the offers the
+ * team saved from it grouped by grade. Nothing is fetched from Car-Part.com: its terms forbid automated access. */
+export async function getSalesHelp(env,user,module,id,{question=''}={}){
+ actor(user);module=moduleKey(module);id=recordKey(id);
+ if(typeof question!=='string'||question.length>300)issue('Keep the customer question to 300 characters.');
+ const record=await readRecord(env,user,module,id),ctx=await loadContext(env,user,module,id,record),f=ctx.facts;
+ const part=f.partType||f.partDescription||(f.items||[])[0]||'';
+ const [points,rows]=await Promise.all([
+  salesTalkingPoints(env,user,{text:`${question} ${part}`,make:f.make||'',partType:keyword(f.partType)||''}),
+  optional(env.OPS,"SELECT seller,price_cents,miles,grade,note,created_name,created_at FROM ops_part_prices WHERE module=? AND record_id=? AND status='active' ORDER BY price_cents,created_at LIMIT 50",[module,id])
+ ]);
+ const groups=new Map();
+ for(const row of rows||[]){const key=String(row.grade||'').trim()||'Not graded';if(!groups.has(key))groups.set(key,[]);groups.get(key).push({seller:String(row.seller).slice(0,120),priceCents:Number(row.price_cents),miles:row.miles===null?null:Number(row.miles),note:String(row.note||'').slice(0,300),savedBy:String(row.created_name||'').slice(0,120),savedAt:row.created_at});}
+ const search=[f.year,f.make,f.model,module==='leads'?(f.partType||f.partDescription):(f.items||[])[0]].filter(Boolean).join(' ').slice(0,160);
+ return {module,id,question,carPart:{url:CAR_PART_URL,search,note:'Opens Car-Part.com in a new tab. Search by hand and save the offers you find so the whole team sees availability.'},
+  availability:{ready:rows!==null,count:(rows||[]).length,lowCents:rows?.length?Number(rows[0].price_cents):null,groups:[...groups.entries()].map(([grade,offers])=>({grade,count:offers.length,lowCents:offers[0].priceCents,highCents:offers[offers.length-1].priceCents,offers:offers.slice(0,5)}))},
+  ...points};
 }
 
 /* ---------- manager check before Negotiating ---------- */

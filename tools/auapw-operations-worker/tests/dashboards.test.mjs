@@ -260,3 +260,21 @@ test('agents see their own results; team managers see their team’s; closed cou
   assert.equal((await getAgentResults(f.env, ADMIN, SALES_B.id)).closed.thisMonth.total, 0);
   await rejects(getAgentResults(f.env, ADMIN, SALES_MGR.id), 404);
 });
+
+test('sales help gives FAQs, rebuttals and part history for the customer’s question, the Car-Part.com search, and saved offers by grade', async t => {
+  const f = fixture(t); await teams(f); assignRecord(f, 'leads', 'lead-2', SALES_A.id);
+  const { getSalesHelp } = await import('../src/pipeline.js');
+  const add = (seller, cents, grade) => f.ops.prepare("INSERT INTO ops_part_prices(id,request_id,module,record_id,source,seller,price_cents,miles,grade,status,created_by,created_name,created_at) VALUES(?,?,'leads','lead-2','car-part.com',?,?,80000,?,'active','u','U',?)").run(rid(), rid(), seller, cents, grade, new Date().toISOString());
+  add('Yard One', 120000, 'A'); add('Yard Two', 90000, 'B'); add('Yard Three', 99000, 'A');
+  const help = await getSalesHelp(f.env, SALES_A, 'leads', 'lead-2', { question: 'Why is your transmission price higher than the junkyard?' });
+  assert.equal(help.carPart.url, 'https://www.car-part.com/'); assert.equal(help.carPart.search, '2012 Honda Civic Transmission');
+  assert.equal(help.availability.count, 3); assert.equal(help.availability.lowCents, 90000);
+  assert.deepEqual(help.availability.groups.map(g => [g.grade, g.count, g.lowCents, g.highCents]), [['B', 1, 90000, 90000], ['A', 2, 99000, 120000]]);
+  assert.ok(help.rebuttals.length > 0, 'sales rebuttals'); assert.ok(help.faqs.length > 0, 'FAQs'); assert.ok(Array.isArray(help.history));
+  assert.ok(help.rebuttals.every(item => item.title && typeof item.say === 'string'));
+  assert.ok(!JSON.stringify(help).includes(EMAIL), 'no customer contact details');
+  await rejects(getSalesHelp(f.env, SALES_A, 'leads', 'lead-2', { question: 'x'.repeat(301) }), 400);
+  const limited = withMemberAccess(f.env, SALES_B);
+  await saveMemberAccess(f.env, ADMIN, { requestId: rid(), userId: SALES_B.id, accessLevel: 'limited', assistantEnabled: true, expectedRevision: 0 }, { verifySession: live(ADMIN) });
+  await rejects(getSalesHelp(f.env, limited, 'leads', 'lead-2'), 404);
+});

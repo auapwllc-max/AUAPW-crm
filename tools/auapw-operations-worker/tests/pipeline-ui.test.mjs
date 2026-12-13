@@ -152,12 +152,12 @@ test('opening a record loads the pipeline, requests a suggestion once and polls 
   const fresh = view({ suggestion: { ...view().suggestion, ai: { status: 'not_requested' } } });
   const box = sandbox({ '/api/pipeline/records/leads/lead-1': () => fresh, '/api/pipeline/suggestions': () => ({ suggestion: view().suggestion }) });
   await box.context.loadPipelineRecord(box.state);
-  assert.deepEqual(box.requests.map(r => r.path), ['/api/pipeline/records/leads/lead-1', '/api/part-prices?module=leads&recordId=lead-1', '/api/pipeline/suggestions']);
+  assert.deepEqual(box.requests.map(r => r.path), ['/api/pipeline/records/leads/lead-1', '/api/part-prices?module=leads&recordId=lead-1', '/api/pipeline/records/leads/lead-1/help?q=', '/api/pipeline/suggestions']);
   assert.equal(box.timers.length, 1); assert.equal(box.timers[0].ms, 8000);
   box.context.clearPipelineSession();
   await box.timers[0].fn(); await tick();
-  assert.equal(box.requests.length, 3, 'signing out stops polling');
-  box.state.module = 'tickets'; await box.context.loadPipelineRecord(box.state); assert.equal(box.requests.length, 3);
+  assert.equal(box.requests.length, 4, 'signing out stops polling');
+  box.state.module = 'tickets'; await box.context.loadPipelineRecord(box.state); assert.equal(box.requests.length, 4);
 });
 
 test('the reassign picker keeps the chosen person across re-renders until the reassignment is saved', async () => {

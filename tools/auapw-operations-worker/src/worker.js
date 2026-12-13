@@ -26,7 +26,7 @@ import { workRoutingMeta, getWorkAvailability, getAvailabilityRequest, setWorkAv
 import { getCrmWorkspace, getCommunicationSettings, saveCommunicationSettings, mutateCrmFollowup, getCrmRequest } from './crm.js';
 import { oversightMeta, getMyWork, getTeamOverview, getTeamSettings, saveTeamSettings, listWorkRules, mutateWorkRule, getAlerts } from './oversight.js';
 import { inventoryMeta, getInventoryMakes, getInventoryModels, listInventoryParts, getInventoryProduct, saveInventoryProduct, getInventoryQueue, publishInventoryChanges, refreshInventoryIndex, continueInventoryIndex } from './inventory.js';
-import { pipelineMeta, getPipelineRecord, previewPrecheck, mutatePipeline, savePipelineTags, requestSuggestion, mutateTagOptions, listStageRequests, decideStageRequest, linkScheduledSuggestion, startPaidOrderChains, assignQueuedSteps } from './pipeline.js';
+import { pipelineMeta, getPipelineRecord, previewPrecheck, mutatePipeline, savePipelineTags, requestSuggestion, mutateTagOptions, listStageRequests, decideStageRequest, getSalesHelp, linkScheduledSuggestion, startPaidOrderChains, assignQueuedSteps } from './pipeline.js';
 import { assertCollaborationAccess, getRecordCollaboration, recordActivityInsights, mutateRecordCollaboration, getCollaborationReceipt, listHandoffs, getDepartmentSettings, saveDepartmentSettings, assignAvailableHandoffs } from './record-collaboration.js';
 import { handleLogisticsApi } from './logistics.js';
 import { backdropResponse } from './backdrops.js';
@@ -238,9 +238,10 @@ async function handleApi(request,env,ctx,url){
   if(result.job){if(result.job.requiresLiveSession){if(result.created&&typeof ctx?.waitUntil==='function')ctx.waitUntil(processJobs(env,{limit:1,jobId:result.job.id,verifySession:liveSessionVerifier(env,request),inferenceTimeoutMs:20000}).catch(()=>console.error(JSON.stringify({event:'pipeline_suggestion_processing_failed'}))));}else if(result.created)await dispatchJob(env,result.job.id);delete result.job;}
   return json(result,200,headers);
  }
- const pipelineRecord=path.match(/^\/api\/pipeline\/records\/(leads|orders)\/([^/]+)(\/precheck)?$/);
+ const pipelineRecord=path.match(/^\/api\/pipeline\/records\/(leads|orders)\/([^/]+)(\/precheck|\/help)?$/);
  if(pipelineRecord){
   if(request.method!=='GET')return json({error:'Pipeline record reads use GET.'},405,headers);let id;try{id=decodeURIComponent(pipelineRecord[2]);}catch{fail('Choose a valid record reference.');}
+  if(pipelineRecord[3]==='/help')return json(await getSalesHelp(env,user,pipelineRecord[1],id,{question:url.searchParams.get('q')||''}),200,headers);
   if(pipelineRecord[3])return json(await previewPrecheck(env,user,pipelineRecord[1],id,{stage:url.searchParams.get('stage')||undefined,action:url.searchParams.get('action')||'set_stage'}),200,headers);
   return json(await getPipelineRecord(env,user,pipelineRecord[1],id),200,headers);
  }
