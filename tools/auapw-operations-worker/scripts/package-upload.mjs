@@ -12,7 +12,7 @@ export const MODULE_NAMES = Object.freeze([
   'worker.js', 'ui.js', 'data.js', 'schema.js', 'staging-auth.js', 'clerk-auth.js', 'ai.js',
   'knowledge.js', 'knowledge-data.js', 'manual-records.js', 'reviews.js',
   'reviews-providers.js', 'review-links-page.js', 'team-users.js', 'chat.js', 'periods.js', 'dashboard-metrics.js', 'work-routing.js', 'crm.js', 'chat-providers.js', 'record-collaboration.js', 'oversight.js', 'pipeline.js', 'logistics.js', 'inventory.js',
-  'assistant-scope.js', 'backdrops.js', 'owner-alerts.js', 'mailer.js', 'invites.js', 'invite-page.js', 'finance.js', 'team-activity.js', 'team-chat.js','order-desk.js',
+  'assistant-scope.js', 'backdrops.js', 'owner-alerts.js', 'mailer.js', 'invites.js', 'invite-page.js', 'finance.js', 'team-activity.js', 'team-chat.js','order-desk.js','contact-badges.js',
 ]);
 
 // These authoring files generate ui.js and knowledge-data.js. Comparing only
@@ -33,7 +33,7 @@ export const SOURCE_INPUT_NAMES = Object.freeze([
   'src/inventory-ui.js', 'src/inventory-ui.css', 'inventory-schema.sql',
   'src/owner-alerts-ui.js', 'src/owner-alerts-ui.css', 'owner-alerts-schema.sql',
   'src/finance-ui.js', 'src/finance-ui.css', 'finance-schema.sql',
-  'src/team-chat-ui.js', 'src/team-chat-ui.css', 'team-chat-schema.sql','src/order-desk-ui.js','src/order-desk-ui.css','order-desk-schema.sql',
+  'src/team-chat-ui.js', 'src/team-chat-ui.css', 'team-chat-schema.sql','src/order-desk-ui.js','src/order-desk-ui.css','order-desk-schema.sql','src/contact-badges-ui.js','src/contact-badges-ui.css','contact-badges-schema.sql',
   '../../lib/knowledge-starters.ts', '../../lib/knowledge-policy.ts',
   'scripts/build.mjs', 'scripts/generate-knowledge.mjs', '../../docs/AUAPW_MASTER_REQUIREMENTS_INDEX.md',
 ]);

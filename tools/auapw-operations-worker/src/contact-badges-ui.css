@@ -1,0 +1,45 @@
+/* Contact badges page */
+.cb-space{display:grid;gap:20px}
+.cb-panel{background:linear-gradient(150deg,#1b2a36,#101b24 70%);border:1px solid #33495a;border-top-color:#4d6a7d;border-radius:16px;padding:22px 24px;box-shadow:0 14px 38px #0005}
+.cb-panel h2{margin:0;font-size:19px}
+.cb-panel-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:16px}
+.cb-panel-head p{margin:6px 0 0;color:#a9bccb;font-size:14px}
+.cb-count{font-size:13px;color:#9fdcf0;background:#12384a;border:1px solid #2b6b84;border-radius:999px;padding:4px 10px;white-space:nowrap}
+.cb-presets{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px}
+.cb-chip{border:1px solid #3e5a6c;background:#132331;color:#d7e9f3;border-radius:999px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}
+.cb-chip:hover,.cb-chip:focus-visible{border-color:#61dcff;color:#fff}
+.cb-form{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(220px,1fr);gap:22px;align-items:start}
+.cb-fields{display:grid;gap:16px}
+.cb-field{display:grid;gap:6px}
+.cb-field>span{font-weight:650;font-size:14px}
+.cb-field b{color:#ff9b9b;font-weight:700}
+.cb-field small,.cb-preview-label{color:#93a9b8;font-size:12.5px}
+.cb-field input[type=text]{width:100%;min-height:42px;padding:9px 12px;border-radius:10px;border:1px solid #3e5a6c;background:#0c161e;color:#eef6fb;font:inherit}
+.cb-field input[type=text]:focus{outline:2px solid #61dcff;outline-offset:1px;border-color:#61dcff}
+.cb-logo-pick{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.cb-upload{position:relative;overflow:hidden;cursor:pointer}
+.cb-upload input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.cb-upload:focus-within{outline:2px solid #61dcff;outline-offset:2px}
+.cb-check{display:flex;flex-direction:row;gap:10px;align-items:center;font-size:14px;font-weight:500;color:#d5e4ee;cursor:pointer}
+.cb-check input{width:18px;height:18px;min-width:18px;accent-color:#4dd0f4}
+.cb-preview{display:grid;gap:8px;position:sticky;top:12px}
+.cb-actions{grid-column:1/-1;display:flex;gap:10px;flex-wrap:wrap}
+.cb-form>.alert{grid-column:1/-1;margin:0}
+.cb-badge{display:flex;align-items:center;gap:13px;min-width:0;padding:12px 14px;border-radius:14px;border:1px solid #4a5f6d;border-top-color:#6f8796;background:linear-gradient(145deg,#26333c,#101a22 70%)}
+.cb-badge>span{min-width:0;display:grid}
+.cb-badge strong{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cb-badge small{color:#8fe3f7;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cb-logo{width:44px;height:44px;flex:none;border-radius:11px;object-fit:contain;background:#fff}
+.cb-logo-pick .cb-logo{width:52px;height:52px}
+.cb-initial{display:grid;place-items:center;background:linear-gradient(#1a607a,#123f52);color:#fff;font-weight:800;font-size:20px}
+.cb-list{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.cb-row{display:grid;grid-template-columns:minmax(0,1.4fr) auto auto;gap:14px;align-items:center;padding:8px;border-radius:14px;background:#0d1820;border:1px solid #23394a}
+.cb-tags{display:flex;gap:6px;flex-wrap:wrap}
+.cb-tag{font-size:12px;padding:3px 9px;border-radius:999px;background:#18303f;color:#bfe3f0;border:1px solid #2d4d60}
+.cb-public{background:#123826;color:#9cf0c0;border-color:#2c6a47}
+.cb-private{background:#33291a;color:#ffd391;border-color:#6d5426}
+.cb-row-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.cb-remove{color:#ffb4b4}
+.cb-empty{color:#a9bccb;margin:0}
+@media(max-width:1000px){.cb-row{grid-template-columns:minmax(0,1fr) auto}.cb-row-actions{grid-column:1/-1;justify-content:flex-start}}
+@media(max-width:720px){.cb-form{grid-template-columns:1fr}.cb-preview{position:static}.cb-panel{padding:18px}.cb-row{grid-template-columns:1fr}}
