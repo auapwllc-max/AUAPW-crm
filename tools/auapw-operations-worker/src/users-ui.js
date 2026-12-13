@@ -225,6 +225,7 @@ function teamAccessMarkup() {
 function landingRoute(landing) {
   if (!landing || landing === 'overview') return 'overview';
   if (landing === 'settings') return 'settings';
+  if (landing === 'leads' && getModule('leads')) return 'board/leads';
   return getModule(landing) ? 'records/' + landing : 'overview';
 }
 async function loadTeamAccess() {

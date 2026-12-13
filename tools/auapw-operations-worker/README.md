@@ -436,3 +436,18 @@ assistant can be turned off per person; background assistant jobs recheck the
 saved team, access level and assignment before they run. Only the administrator
 can change any of this (`GET`/`POST /api/admin/portal-access`), and every change
 writes a `portal_access_changed` activity event.
+
+## Leads board (dashboard build phase 2)
+
+Apply `lead-board-schema.sql` to the `OPS` database. The board (`#/board/leads`,
+`GET /api/leads/board`) shows the newest 100 leads a person can see in seven
+columns: New, Contacted, Quote sent, Negotiating, Payment pending, Won and Lost,
+with a count per column. A lead with no saved stage starts at New, or at Quote
+sent when its source status is `quoted`. Stages live in `ops_lead_stages`; the
+source lead is never changed.
+
+`POST /api/leads/stage` moves a lead. Only its owner or a manager can move it,
+a stale board gets a conflict instead of overwriting a newer move, Lost needs a
+reason, and Won runs the existing deal-close handoff to Buying and Support and
+cannot be moved back. Each move writes a `lead_stage_changed` activity event.
+Dollar totals per column wait for a quote amount on the lead record.

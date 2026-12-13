@@ -85,3 +85,14 @@ test('compiled record drawer exposes exact contextual assistant and collaboratio
   const {ui,node}=shell();ui.S.drawer={type:'record',module:'orders',id:'order/fixture&one',tab:'overview',data:{record:{id:'order/fixture&one',customer_name:'Fixture Customer',workflow_assigned_to:ui.S.user.id},activity:[],aiJobs:[]}};
   ui.renderRecordDrawer();const html=node('#drawer-host').innerHTML;assert.match(html,/data-collaboration-record="true" data-collaboration-module="orders" data-collaboration-id="order\/fixture&amp;one"/);assert.match(html,/assistant\/chat\?module=orders&amp;recordId=order%2Ffixture%26one/);assert.match(html,/Ask about this order/);
 });
+
+test('compiled leads board renders the seven stage columns with counts and a move menu per card',async()=>{
+  const {ui,node}=shell(),calls=[];
+  const stages=[['new','New'],['contacted','Contacted'],['quote_sent','Quote sent'],['negotiating','Negotiating'],['payment_pending','Payment pending'],['won','Won'],['lost','Lost']].map(([key,label])=>({key,label}));
+  const card={id:'lead<1>',name:'Fixture <Buyer>',part:'Engine',vehicle:'2015 Honda Civic',owner:'Fixture Staff',ownerId:'fixture-staff',stage:'contacted',lostReason:'',revision:2};
+  ui.setApi(async path=>{calls.push(path);return {stages,columns:stages.map(stage=>({key:stage.key,label:stage.label,count:stage.key==='contacted'?1:0,cards:stage.key==='contacted'?[card]:[]})),total:1,shown:1,limit:100,truncated:false,scope:'all',limitedToAssigned:false,stagesReady:true,canMove:true};});
+  await ui.navigate('board/leads');const html=node('#page').innerHTML;
+  assert.deepEqual(calls,['/api/leads/board']);
+  for(const label of ['New','Contacted','Quote sent','Negotiating','Payment pending','Won','Lost'])assert.match(html,new RegExp('<h2>'+label+'</h2>'));
+  assert.match(html,/Fixture &lt;Buyer&gt;/);assert.doesNotMatch(html,/Fixture <Buyer>/);assert.match(html,/data-lead-stage="lead&lt;1&gt;"/);assert.match(html,/In Contacted/);assert.match(html,/Move to Won/);
+});

@@ -11,7 +11,7 @@ import { validateDeploymentConfiguration } from './deployment-config.mjs';
 export const MODULE_NAMES = Object.freeze([
   'worker.js', 'ui.js', 'data.js', 'schema.js', 'staging-auth.js', 'clerk-auth.js', 'ai.js',
   'knowledge.js', 'knowledge-data.js', 'manual-records.js', 'reviews.js',
-  'reviews-providers.js', 'review-links-page.js', 'team-users.js', 'chat.js', 'periods.js', 'dashboard-metrics.js', 'work-routing.js', 'crm.js', 'chat-providers.js', 'record-collaboration.js', 'portal-access.js',
+  'reviews-providers.js', 'review-links-page.js', 'team-users.js', 'chat.js', 'periods.js', 'dashboard-metrics.js', 'work-routing.js', 'crm.js', 'chat-providers.js', 'record-collaboration.js', 'portal-access.js', 'lead-board.js',
 ]);
 
 // These authoring files generate ui.js and knowledge-data.js. Comparing only
@@ -23,7 +23,7 @@ export const SOURCE_INPUT_NAMES = Object.freeze([
   'src/availability-ui.js', 'src/availability-ui.css', 'routing-schema.sql',
   'src/crm-ui.js', 'src/crm-ui.css', 'crm-schema.sql',
   'src/collaboration-ui.js', 'src/collaboration-ui.css', 'collaboration-schema.sql',
-  'portal-access-schema.sql',
+  'portal-access-schema.sql', 'lead-board-schema.sql', 'src/lead-board-ui.js', 'src/lead-board-ui.css',
   '../../lib/knowledge-starters.ts', '../../lib/knowledge-policy.ts',
   'scripts/build.mjs', 'scripts/generate-knowledge.mjs', '../../docs/AUAPW_MASTER_REQUIREMENTS_INDEX.md',
 ]);
