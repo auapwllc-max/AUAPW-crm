@@ -186,3 +186,19 @@ test('without the assistant the day report still posts with the plain counts', a
   assert.doesNotMatch(body, /written by/); assert.match(body, /^Day report: Fixture Sales B, Dec 10/); assert.match(body, /records opened 1/);
   assert.match(dayReportText({ name: 'A', counts: {} }, '2026-12-10', { assistant: 'Sales Popat', text: 'Summary.' }), /written by Sales Popat\)\nSummary\./);
 });
+
+test('the assistant card shows availability from the offers the team saved and asks for a search when there are none', async t => {
+  const f = fixture(t); await teams(f); assignRecord(f, 'leads', 'lead-2', SALES_A.id);
+  let view = await getPipelineRecord(f.env, SALES_A, 'leads', 'lead-2');
+  assert.deepEqual(view.suggestion.availability, { count: 0, lowCents: null, offers: [] });
+  assert.match(view.suggestion.nextAction.text, /^Search Car-Part.com for this part/);
+  const add = (id, seller, cents, miles) => f.ops.prepare("INSERT INTO ops_part_prices(id,request_id,module,record_id,source,seller,price_cents,miles,grade,status,created_by,created_name,created_at) VALUES(?,?,'leads','lead-2','car-part.com',?,?,?,'A','active','u','U',?)").run(id, rid(), seller, cents, miles, new Date().toISOString());
+  add('p1', 'Yard One', 125000, 82000); add('p2', 'Yard Two', 98000, 110000);
+  view = await getPipelineRecord(f.env, SALES_A, 'leads', 'lead-2');
+  assert.equal(view.suggestion.availability.count, 2); assert.equal(view.suggestion.availability.lowCents, 98000); assert.equal(view.suggestion.availability.offers[0].seller, 'Yard Two');
+  assert.doesNotMatch(view.suggestion.nextAction.text, /Search Car-Part.com/);
+  await requestSuggestion(f.env, SALES_A, { requestId: rid(), module: 'leads', recordId: 'lead-2' }, { verifySession: live(SALES_A) });
+  const job = f.ops.prepare('SELECT input_json FROM ai_jobs ORDER BY created_at DESC LIMIT 1').get();
+  assert.match(job.input_json, /Supplier offers saved by the team: 2, lowest 980.00 USD with 110000 miles/);
+  assert.match(job.input_json, /never quote supplier prices to the customer/);
+});

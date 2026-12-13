@@ -232,6 +232,12 @@ async function priceHint(env,module,facts){
  const cents=values.map(row=>Number(row.unit_cents)).filter(Number.isFinite).sort((a,b)=>a-b),middle=Math.floor(cents.length/2);
  return {available:true,count:cents.length,lowCents:cents[0],medianCents:cents.length%2?cents[middle]:Math.round((cents[middle-1]+cents[middle])/2),highCents:cents[cents.length-1],currency:'USD',basis:`${cents.length} past paid order item${cents.length===1?'':'s'} matching “${basis}”`};
 }
+/** Supplier offers the team saved on this record (from Car-Part.com searches done by hand), lowest first. */
+async function savedOffers(env,module,id){
+ const rows=await optional(env.OPS,"SELECT seller,price_cents,miles,grade FROM ops_part_prices WHERE module=? AND record_id=? AND status='active' ORDER BY price_cents,created_at LIMIT 50",[module,id]);
+ if(rows===null)return null;
+ return {count:rows.length,lowCents:rows.length?Number(rows[0].price_cents):null,offers:rows.slice(0,3).map(row=>({seller:String(row.seller).slice(0,120),priceCents:Number(row.price_cents),miles:row.miles===null?null:Number(row.miles),grade:String(row.grade||'').slice(0,40)}))};
+}
 function firstLine(value){return String(value||'').split(/\r?\n/).map(line=>line.trim()).find(Boolean)?.slice(0,400)||'';}
 /** AI teams a suggestion card may use for this record and account: the owning team's assistant, then the module fallback. */
 function pipelineAiTeams(module,team,user){
@@ -253,7 +259,9 @@ async function suggestionJobVisible(env,user,ctx,job,{pipelineOwned=false}={}){
 }
 async function suggestionView(env,user,ctx){
  const missing=missingDetails(ctx.module,ctx.facts,ctx.stage),stageKey=ctx.stage||'none';
- const view={notice:SUGGESTION_NOTICE,stage:stageKey,stageRevision:ctx.revision,team:ctx.ownerTeam,missing,nextAction:{text:nextActionFor(ctx.module,ctx.stage,missing),source:'rules'},draft:{text:draftFor(ctx.module,ctx.stage),source:'template'},priceHint:await priceHint(env,ctx.module,ctx.facts),ai:{status:'not_requested',jobId:null}};
+ const offers=await savedOffers(env,ctx.module,ctx.id);
+ const view={notice:SUGGESTION_NOTICE,stage:stageKey,stageRevision:ctx.revision,team:ctx.ownerTeam,missing,nextAction:{text:nextActionFor(ctx.module,ctx.stage,missing),source:'rules'},draft:{text:draftFor(ctx.module,ctx.stage),source:'template'},priceHint:await priceHint(env,ctx.module,ctx.facts),availability:offers,ai:{status:'not_requested',jobId:null}};
+ if(offers&&!offers.count)view.nextAction={text:'Search Car-Part.com for this part and save the best offers so the team can see availability. '+view.nextAction.text,source:'rules'};
  const row=await optionalOne(env.OPS,'SELECT status,job_id FROM ops_record_suggestions WHERE module=? AND record_id=? AND stage=? AND stage_revision=?',[ctx.module,ctx.id,stageKey,ctx.revision]);
  if(!row)return view;
  view.ai={status:row.status==='linked'?'queued':row.status,jobId:row.job_id||null};
@@ -546,7 +554,9 @@ export async function requestSuggestion(env,user,input,{verifySession}={}){
  if(await budgetReached(env,p)){await save('budget','','','Daily AI limit reached; rule-based suggestion shown.');return finish({created:false,budget:true});}
  const aiTeam=aiTeamFor(module,ctx.ownerTeam,user);if(!aiTeam){await save('unavailable','','','No assistant team is available for this account.');return finish({created:false});}
  const stage=stageInfo(module,ctx.stage)?.label||'not started',missing=missingDetails(module,ctx.facts,ctx.stage);
- const instruction=`Pipeline stage: ${stage}. Responsible team: ${label(ctx.ownerTeam)}. Missing: ${missing.join('; ')||'nothing recorded'}. Give the single next best action for the ${label(ctx.ownerTeam)} team first in suggestions, and a one-line customer reply as the draft. Do not quote prices or payment details.`;
+ const offers=await savedOffers(env,module,id);
+ const supply=offers?.count?` Supplier offers saved by the team: ${offers.count}, lowest ${(offers.lowCents/100).toFixed(2)} USD${offers.offers[0].miles!==null?` with ${offers.offers[0].miles} miles`:''}. Use this to judge availability; never quote supplier prices to the customer.`:' No supplier offers have been saved yet: if sourcing is needed, the first step is a supplier search done by the agent.';
+ const instruction=`Pipeline stage: ${stage}. Responsible team: ${label(ctx.ownerTeam)}. Missing: ${missing.join('; ')||'nothing recorded'}.${supply} Give the single next best action for the ${label(ctx.ownerTeam)} team first in suggestions, and a one-line customer reply as the draft. Do not quote prices or payment details.`;
  const queued=await enqueueJob(env,{team:aiTeam,module,recordId:id,user,record:suggestionSnapshot(ctx),activity:[],instruction,automatic:false});
  await save('queued',queued.job.id,aiTeam,`Suggestion queued with the ${AI_TEAMS.find(item=>item.key===aiTeam)?.label||aiTeam}.`);
  return {...await finish({created:queued.created}),job:queued.job};
