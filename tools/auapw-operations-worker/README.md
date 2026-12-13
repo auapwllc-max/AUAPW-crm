@@ -435,3 +435,19 @@ Apply the additive `pipeline-schema.sql` to the existing **OPS** database after 
 - **AI suggestion — review before using**: when a record is opened, or a new lead is picked up by the scheduled scan, the card shows what is missing, the next best action, a one-line draft reply, and a price hint taken only from past paid orders. The AI part uses the existing assistant queue, pause switch and `AI_DAILY_BUDGET`, and is cached per record, stage and revision. Contact details, VIN, ZIP and payment values are never sent.
 - **Tabs**: Overview, Activity (notes and team messages), Emails (email drafts and email activity), Quote, and AUAPW assistant. There is no Files tab, because leads and orders have no attachment source.
 - **Endpoints**: `GET /api/pipeline/records/{leads|orders}/{id}`, `GET …/{id}/precheck?action=set_stage&stage=…`, `POST /api/pipeline/actions` (`set_stage`, `advance_step`, `reassign_step`; returns 409 with the pre-check when the change is not applied), `POST /api/pipeline/tags`, and `POST /api/pipeline/suggestions`.
+
+### Staff dashboards (Phase 3)
+
+Apply two OPS changes before releasing this build, in this order, after `pipeline-schema.sql`:
+
+1. `pipeline-stages-migration.sql` rebuilds `ops_record_stages` so its stage check accepts **Negotiating** and **Payment pending**. It copies every row, keeps revisions and indexes, and is safe to run again.
+2. `dashboards-schema.sql` is additive. It creates `ops_stage_requests` (manager checks), `ops_assignment_limits` (work limits) and `ops_member_access` (access level and assistant switch). Until it is applied, these features report that storage is not set up and everything else keeps working.
+
+- **Seven lead stages**: New, Contacted, Quote sent, Negotiating, Payment pending, Won, Lost. Leads saved at the retired Follow-up stage read as Negotiating; nothing is rewritten.
+- **Manager check before Negotiating**: a Sales agent's move to Negotiating becomes a request (`POST /api/pipeline/actions` returns 202 with `approval`). Sales managers and administrators see it in alerts, on My team and on the record, and approve or decline it (`GET /api/pipeline/approvals`, `POST /api/pipeline/approvals/{id}`). Any other stage change closes a pending request.
+- **Work limits**: team managers and administrators set the most open work an agent may hold (`POST /api/oversight/limits`). Automatic assignment and handoff routing skip agents at their limit.
+- **Access levels and assistant switch** (administrators, `POST /api/oversight/access`): a Limited Sales agent or staff member sees only the leads and orders assigned to them. Turning the assistant off stops the AI card, chat and suggestions for that person.
+- **Results** (`GET /api/oversight/results/{me|userId}`): closed, pending and in-progress work and profit for this and last month, on My work and per agent on My team.
+- **AI day reports**: at the close of each business day (Asia/Kolkata, first scheduled run after midnight) each agent's team assistant (Sales, Support, Buying or Shipping Popat) writes a short report of what they worked on, posted once to the Everyone team chat. Without the assistant the post still goes out with plain counts. Calls are not counted until the JustCall connection is added.
+- **Sales help panel** (`GET /api/pipeline/records/{module}/{id}/help?q=`): FAQs, sales rebuttals and part history from the knowledge library that match the customer's question and part, an Open Car-Part.com button with a copyable search, and availability from the supplier offers the team saved by hand, grouped by grade. The portal never fetches or stores data from Car-Part.com.
+- **Leads board** (Team oversight → Leads board, `GET /api/pipeline/board?scope=all|mine`): the newest 100 visible leads in the seven stage columns. A move runs the same pre-checks as the record panel, and a move to Negotiating by an agent is sent to a manager.
