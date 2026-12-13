@@ -25,7 +25,7 @@ import { workRoutingMeta, getWorkAvailability, getAvailabilityRequest, setWorkAv
 import { getCrmWorkspace, getCommunicationSettings, saveCommunicationSettings, mutateCrmFollowup, getCrmRequest } from './crm.js';
 import { oversightMeta, getMyWork, getTeamOverview, getTeamSettings, saveTeamSettings, listWorkRules, mutateWorkRule, getAlerts } from './oversight.js';
 import { inventoryMeta, getInventoryMakes, getInventoryModels, listInventoryParts, getInventoryProduct, saveInventoryProduct, getInventoryQueue, publishInventoryChanges, refreshInventoryIndex, continueInventoryIndex } from './inventory.js';
-import { pipelineMeta, getPipelineRecord, previewPrecheck, mutatePipeline, savePipelineTags, requestSuggestion, mutateTagOptions, linkScheduledSuggestion, startPaidOrderChains, assignQueuedSteps } from './pipeline.js';
+import { pipelineMeta, getPipelineRecord, previewPrecheck, mutatePipeline, savePipelineTags, requestSuggestion, mutateTagOptions, listStageRequests, decideStageRequest, linkScheduledSuggestion, startPaidOrderChains, assignQueuedSteps } from './pipeline.js';
 import { assertCollaborationAccess, getRecordCollaboration, recordActivityInsights, mutateRecordCollaboration, getCollaborationReceipt, listHandoffs, getDepartmentSettings, saveDepartmentSettings, assignAvailableHandoffs } from './record-collaboration.js';
 import { handleLogisticsApi } from './logistics.js';
 import { backdropResponse } from './backdrops.js';
@@ -198,7 +198,7 @@ async function handleApi(request,env,ctx,url){
   const result=await mutatePipeline(env,user,await body(request,4096),{verifySession:liveSessionVerifier(env,request)});
   // A warned or blocked move may complete a 3-warning escalation; it never delays or fails the response.
   if(['warning','block'].includes(result?.precheck?.outcome)){const task=onPrecheckRecorded(env,user).catch(()=>console.error(JSON.stringify({event:'owner_escalation_check_failed'})));if(typeof ctx?.waitUntil==='function')ctx.waitUntil(task);else await task;}
-  return json(result,result.applied===false?409:200,headers);
+  return json(result,result.applied===false?(result.approval?202:409):200,headers);
  }
  if(path==='/api/part-prices'){
   if(request.method==='GET')return json(await listPartPrices(env,user,url.searchParams.get('module'),url.searchParams.get('recordId')),200,headers);
@@ -213,6 +213,13 @@ async function handleApi(request,env,ctx,url){
   if(request.method!=='POST')return json({error:'Use the record tags to save changes.'},405,headers);
   if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON tag request.',415);
   return json(await savePipelineTags(env,user,await body(request,4096),{verifySession:liveSessionVerifier(env,request)}),200,headers);
+ }
+ if(path==='/api/pipeline/approvals'){if(request.method!=='GET')return json({error:'Waiting lead moves are read with GET.'},405,headers);return json(await listStageRequests(env,user),200,headers);}
+ const stageApproval=path.match(/^\/api\/pipeline\/approvals\/([a-f0-9-]{36})$/i);
+ if(stageApproval){
+  if(request.method!=='POST')return json({error:'Approve or decline with POST.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON decision.',415);
+  return json(await decideStageRequest(env,user,stageApproval[1],await body(request,1024),{verifySession:liveSessionVerifier(env,request)}),200,headers);
  }
  if(path==='/api/pipeline/suggestions'){
   if(request.method!=='POST')return json({error:'Open a lead or order to request a suggestion.'},405,headers);

@@ -14,7 +14,9 @@ export const CHAIN=Object.freeze(['sales','support','buying','shipping']);
 export const PIPELINE_MODULES=Object.freeze(['leads','orders']);
 export const LEAD_STAGES=Object.freeze([
  {key:'new',label:'New',team:'sales'},{key:'contacted',label:'Contacted',team:'sales'},{key:'quote_sent',label:'Quote sent',team:'sales'},
- {key:'follow_up',label:'Follow-up',team:'sales'},{key:'won',label:'Won',team:'sales'},{key:'lost',label:'Lost',team:'sales'}]);
+ {key:'negotiating',label:'Negotiating',team:'sales'},{key:'payment_pending',label:'Payment pending',team:'sales'},{key:'won',label:'Won',team:'sales'},{key:'lost',label:'Lost',team:'sales'}]);
+/** Leads saved at the retired Follow-up stage read as Negotiating. */
+const LEGACY_STAGES=Object.freeze({follow_up:'negotiating'});
 export const ORDER_STAGES=Object.freeze([
  {key:'paid',label:'Paid',team:'support'},{key:'support_confirming',label:'Support confirming',team:'support'},{key:'buying',label:'Buying/sourcing',team:'buying'},
  {key:'ready_to_ship',label:'Ready to ship',team:'shipping'},{key:'shipped',label:'Shipped',team:'shipping'},{key:'delivered',label:'Delivered',team:'shipping'}]);
@@ -132,16 +134,16 @@ export function missingDetails(module,facts={},stage=null){
  return missing;
 }
 const NEXT_ACTIONS={
- leads:{new:'Call or email the customer now and confirm the part and vehicle.',contacted:'Confirm the VIN and delivery ZIP, then prepare a quote.',quote_sent:'Follow up on the quote and answer questions. Send the payment link once the customer agrees.',follow_up:'Make the scheduled follow-up and record the outcome.',won:'Confirm the order details with the customer, then hand over to Buying.',lost:'Record why the lead was lost and close it.'},
+ leads:{new:'Call or email the customer now and confirm the part and vehicle.',contacted:'Confirm the VIN and delivery ZIP, then prepare a quote.',quote_sent:'Follow up on the quote and answer questions.',negotiating:'Agree the price and terms with the customer. Keep any discount within the approved limit.',payment_pending:'Send the payment link and confirm when the customer has paid.',won:'Confirm the order details with the customer, then hand over to Buying.',lost:'Record why the lead was lost and close it.'},
  orders:{none:'Wait for payment confirmation before working this order.',paid:'Confirm fitment and the delivery address with the customer.',support_confirming:'When the customer has confirmed the details, move the order to Buying/sourcing.',buying:'Source the part and confirm supplier cost and lead time.',ready_to_ship:'Book shipping and add the tracking number.',shipped:'Share tracking with the customer and watch the delivery.',delivered:'Confirm the customer received the part and close the order.'}
 };
 const DRAFTS={
- leads:{new:'Hi, thanks for your request. Could you confirm your VIN so we can check exact fitment?',contacted:'Thanks for confirming. Could you share your delivery ZIP code so we can include shipping in your quote?',quote_sent:'Just checking in on the quote we sent. Happy to answer any questions.',follow_up:'Following up on your part request. Is now a good time to go over the options?',won:'Thank you for your order. Our support team will confirm the details with you shortly.',lost:'Thanks for considering us. Let us know if we can help in the future.'},
+ leads:{new:'Hi, thanks for your request. Could you confirm your VIN so we can check exact fitment?',contacted:'Thanks for confirming. Could you share your delivery ZIP code so we can include shipping in your quote?',quote_sent:'Just checking in on the quote we sent. Happy to answer any questions.',negotiating:'Thanks for getting back to us. Here is what we can do on the price for your part.',payment_pending:'Here is your secure payment link. We will start on your order as soon as payment is confirmed.',won:'Thank you for your order. Our support team will confirm the details with you shortly.',lost:'Thanks for considering us. Let us know if we can help in the future.'},
  orders:{none:'Thank you for your order. We will be in touch once payment is confirmed.',paid:'Thank you for your order. Could you confirm the delivery address and vehicle details?',support_confirming:'Thanks for confirming. We are now sourcing your part.',buying:'Your part is being sourced. We will update you as soon as it is ready to ship.',ready_to_ship:'Your part is ready and will ship shortly. We will send tracking details.',shipped:'Your part has shipped. You can follow it with the tracking number we sent.',delivered:'Your part has been delivered. Please let us know if you need anything else.'}
 };
 export function nextActionFor(module,stage,missing=[]){
  const base=NEXT_ACTIONS[module][stage||'none']||NEXT_ACTIONS[module][module==='leads'?'new':'none'];
- if(module==='leads'&&missing.includes('VIN not received')&&['new','contacted','quote_sent'].includes(stage))return 'Request the VIN before quoting. '+base;
+ if(module==='leads'&&missing.includes('VIN not received')&&['new','contacted','quote_sent','negotiating'].includes(stage))return 'Request the VIN before quoting. '+base;
  return base;
 }
 export function draftFor(module,stage){return DRAFTS[module][stage||'none']||DRAFTS[module][module==='leads'?'new':'none'];}
@@ -196,7 +198,7 @@ async function loadContext(env,user,module,id,record){
   user.id==='system'?[]:all(env,'SELECT user_id,team,is_manager FROM ops_team_members WHERE user_id=?',[user.id]),
   recordFacts(env,module,id,record)
  ]);
- const stage=stageRow?.stage||defaultStage(module,record,facts),active=activeStep(steps);
+ const stage=LEGACY_STAGES[stageRow?.stage]||stageRow?.stage||defaultStage(module,record,facts),active=activeStep(steps);
  const ownerTeam=active?.team||(stage?stageInfo(module,stage).team:'sales');
  const ownerId=active?String(active.assigned_to||''):String(record?.workflow_assigned_to||'');
  return {module,id,record,stageRow,tagRow,steps,stage,revision:stageRow?Number(stageRow.revision):0,active,ownerTeam,ownerId,scope:teamScope(user,memberRows),facts,derived:!stageRow};
@@ -290,7 +292,8 @@ async function buildView(env,user,ctx,{suggestion=true}={}){
   assignment:await teamCard(env,ctx,staff),
   tags:{selected:Array.isArray(tags)?tags.filter(tag=>options.some(item=>item.key===tag)):[],revision:ctx.tagRow?Number(ctx.tagRow.revision):0,options,canManage:rank(user)>=3},
   vehicle:ctx.module==='leads'?{year:ctx.facts.year||'',make:ctx.facts.make||'',model:ctx.facts.model||'',part:ctx.facts.partType||ctx.facts.partDescription||''}:{items:(ctx.facts.items||[]).slice(0,5)},
-  suggestion:suggestion?await suggestionView(env,user,ctx):null
+  suggestion:suggestion?await suggestionView(env,user,ctx):null,
+  approval:ctx.module==='leads'?{pending:approvalView(await pendingRequest(env,ctx.module,ctx.id)),stages:APPROVAL_STAGES,needed:!perms.manager}:null
  };
 }
 export function pipelineMeta(user){return {canRead:rank(user)>=1,modules:[...PIPELINE_MODULES],leadStages:LEAD_STAGES,orderStages:ORDER_STAGES,tags:RECORD_TAGS,notice:SUGGESTION_NOTICE};}
@@ -380,6 +383,7 @@ export async function previewPrecheck(env,user,module,id,{stage,action='set_stag
  const record=await readRecord(env,user,module,id),ctx=await loadContext(env,user,module,id,record),perms=permissions(ctx,user);
  let change;try{change=resolveChange(ctx,perms,{action,stage});}catch(error){if(error?.pipeline&&[403,409].includes(error.status))return {allowed:false,reason:error.message,outcome:null,findings:[]};throw error;}
  const sources=await precheckSources(env,module,id);
+ if(needsApproval(ctx,perms,change))return {allowed:true,needsApproval:true,toStage:change.toStage,targetTeam:change.targetTeam,outcome:'pass',findings:[],pending:approvalView(await pendingRequest(env,module,id))};
  return {allowed:true,...change&&{toStage:change.toStage,targetTeam:change.targetTeam},...runPrechecks({module,fromStage:ctx.stage,toStage:change.toStage,ownerTeam:ctx.ownerTeam,targetTeam:change.targetTeam,facts:ctx.facts,...sources,canOverridePayment:perms.canOverridePayment})};
 }
 export async function mutatePipeline(env,user,input,{verifySession}={}){
@@ -393,7 +397,9 @@ export async function mutatePipeline(env,user,input,{verifySession}={}){
  const record=await readRecord(env,user,module,id);let ctx=await loadContext(env,user,module,id,record);
  if(ctx.stageRow&&ctx.stageRow.last_request_id===requestId&&Number(ctx.stageRow.revision)===expected+1)return {ok:true,applied:true,replayed:true,view:await buildView(env,user,ctx)};
  if(ctx.revision!==expected)issue('This record changed since you opened it. Reload and try again.',409,'PIPELINE_CONFLICT');
- const perms=permissions(ctx,user),change=resolveChange(ctx,perms,input),time=new Date().toISOString(),staff=await staffList(env).catch(()=>[]);
+ const perms=permissions(ctx,user),change=resolveChange(ctx,perms,input);
+ if(needsApproval(ctx,perms,change))return requestApproval(env,user,ctx,change,requestId);
+ const time=new Date().toISOString(),staff=await staffList(env).catch(()=>[]);
  let reassignTo=null,precheck=null,candidate=null;const acknowledged=input.acknowledgeWarnings===true;
  if(change.action==='reassign_step'){
   const member=await first(env,'SELECT user_id FROM ops_team_members WHERE user_id=? AND team=?',[input.userId,ctx.active.team]),person=staff.find(item=>item.id===input.userId&&Number(item.is_active)===1);
@@ -407,10 +413,71 @@ export async function mutatePipeline(env,user,input,{verifySession}={}){
   if(activated){const pick=await pickCandidate(env,activated.team,time,staff);if(pick)candidate={...pick,team:activated.team};}
  }
  try{await env.OPS.batch(changeStatements(env,user,ctx,change,{requestId,expected,time,precheck,acknowledged,candidate,reassignTo}));}catch(error){storage(error);}
+ // Any move of the lead replaces a manager check that was still waiting.
+ if(change.action==='set_stage')await env.OPS.prepare("UPDATE ops_stage_requests SET status='superseded',decided_at=? WHERE module=? AND record_id=? AND status='pending'").bind(time,module,id).run().catch(()=>{});
  ctx=await loadContext(env,user,module,id,record);
  if(!ctx.stageRow||ctx.stageRow.last_request_id!==requestId||Number(ctx.stageRow.revision)!==expected+1)issue('This record changed while saving. Reload and try again.',409,'PIPELINE_CONFLICT');
  const assigned=ctx.steps.find(step=>step.status==='assigned'&&step.last_request_id===requestId)||null;
  return {ok:true,applied:true,precheck,assigned:assigned?{team:assigned.team,userId:assigned.assigned_to,name:assigned.assigned_name}:null,view:await buildView(env,user,ctx)};
+}
+
+/* ---------- manager check before Negotiating ---------- */
+/** A Sales agent cannot move a lead to these stages alone: a Sales manager or an administrator approves first. */
+export const APPROVAL_STAGES=Object.freeze(['negotiating']);
+function needsApproval(ctx,perms,change){return ctx.module==='leads'&&change.action==='set_stage'&&APPROVAL_STAGES.includes(change.toStage)&&!perms.manager;}
+async function pendingRequest(env,module,id){return optionalOne(env.OPS,"SELECT * FROM ops_stage_requests WHERE module=? AND record_id=? AND status='pending'",[module,id]);}
+function approvalView(row){return row?{id:row.id,fromStage:row.from_stage,fromLabel:stageInfo('leads',row.from_stage)?.label||'Not started',toStage:row.to_stage,toLabel:stageInfo('leads',row.to_stage)?.label||row.to_stage,status:row.status,requestedBy:row.requested_by,requestedName:row.requested_name,requestedAt:row.created_at,decidedName:row.decided_name||null,decidedAt:row.decided_at||null}:null;}
+const APPROVAL_STORAGE='The manager check is not set up yet. Apply dashboards-schema.sql to the operations database.';
+async function requestApproval(env,user,ctx,change,requestId){
+ const existing=await pendingRequest(env,ctx.module,ctx.id);
+ if(existing)return {ok:false,applied:false,reason:existing.id===requestId?'needs_manager_approval':'approval_pending',approval:approvalView(existing)};
+ const time=new Date().toISOString(),to=stageInfo(ctx.module,change.toStage).label;
+ try{await env.OPS.batch([
+  env.OPS.prepare('INSERT INTO ops_stage_requests(id,module,record_id,from_stage,from_revision,to_stage,status,requested_by,requested_name,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(requestId,ctx.module,ctx.id,ctx.stage||'',ctx.revision,change.toStage,'pending',user.id,String(user.name||'').slice(0,200),time),
+  audit(env,user,'pipeline_stage_approval_requested',ctx.module,ctx.id,change.toStage,`Asked a Sales manager to approve moving this lead to ${to}.`,time,"EXISTS(SELECT 1 FROM ops_stage_requests WHERE id=? AND status='pending')",[requestId])
+ ]);}catch(error){
+  const again=await pendingRequest(env,ctx.module,ctx.id);if(again)return {ok:false,applied:false,reason:again.id===requestId?'needs_manager_approval':'approval_pending',approval:approvalView(again)};
+  issue(APPROVAL_STORAGE,503,'PIPELINE_STORAGE_UNAVAILABLE');
+ }
+ return {ok:false,applied:false,reason:'needs_manager_approval',approval:approvalView(await pendingRequest(env,ctx.module,ctx.id))};
+}
+async function approver(env,user){
+ actor(user);const rows=await optional(env.OPS,'SELECT user_id,team,is_manager FROM ops_team_members WHERE user_id=?',[user.id])||[],scope=teamScope(user,rows);
+ if(!scope.admin&&!scope.managed.includes('sales'))issue('Only a Sales manager or an administrator can approve lead moves.',403,'PIPELINE_FORBIDDEN');
+}
+/** Waiting lead moves for Sales managers and administrators, oldest first. */
+export async function listStageRequests(env,user){
+ await approver(env,user);
+ const rows=await optional(env.OPS,"SELECT * FROM ops_stage_requests WHERE status='pending' ORDER BY created_at,id LIMIT 100");
+ if(rows===null)return {ready:false,rows:[],notice:APPROVAL_STORAGE};
+ const ids=rows.map(row=>row.record_id).filter(id=>!isManualRecordId(id));
+ const leads=ids.length?await optional(env.READ,'SELECT id,make,model,year,part_type,category FROM parts_requests WHERE id IN (SELECT value FROM json_each(?))',[JSON.stringify(ids)])||[]:[];
+ return {ready:true,rows:rows.map(row=>{const lead=leads.find(item=>String(item.id)===String(row.record_id));return {...approvalView(row),recordId:row.record_id,part:lead?String(lead.part_type||lead.category||'').slice(0,80):'',vehicle:lead?[lead.year,lead.make,lead.model].filter(Boolean).join(' ').slice(0,80):''};})};
+}
+/** Approve (the move is applied as the approver, with any pre-check warnings acknowledged) or decline. */
+export async function decideStageRequest(env,user,id,input,{verifySession}={}){
+ fields(input,['requestId','decision']);const requestId=identifier(input.requestId);
+ if(!['approve','decline'].includes(input.decision))issue('Choose approve or decline.');
+ if(typeof id!=='string'||!UUID.test(id))issue('Choose a waiting lead move.');
+ await approver(env,user);await verify(user,verifySession);
+ const row=await optionalOne(env.OPS,'SELECT * FROM ops_stage_requests WHERE id=?',[id.toLowerCase()]);
+ if(!row)issue('That lead move was not found.',404,'PIPELINE_NOT_FOUND');
+ if(row.status!=='pending')return {ok:true,replayed:true,approval:approvalView(row)};
+ const time=new Date().toISOString(),name=String(user.name||'').slice(0,200);
+ const close=status=>env.OPS.batch([
+  env.OPS.prepare("UPDATE ops_stage_requests SET status=?,decided_by=?,decided_name=?,decided_at=? WHERE id=? AND status IN ('pending','superseded')").bind(status,user.id,name,time,row.id),
+  audit(env,user,'pipeline_stage_approval_decided',row.module,row.record_id,status,status==='approved'?'Approved the move to Negotiating.':'Declined the move to Negotiating.',time,'EXISTS(SELECT 1 FROM ops_stage_requests WHERE id=? AND status=?)',[row.id,status])
+ ]).catch(storage);
+ if(input.decision==='decline'){await close('declined');return {ok:true,applied:false,approval:approvalView(await optionalOne(env.OPS,'SELECT * FROM ops_stage_requests WHERE id=?',[row.id]))};}
+ const record=await readRecord(env,user,row.module,row.record_id),ctx=await loadContext(env,user,row.module,row.record_id,record);
+ if((ctx.stage||'')!==row.from_stage||ctx.revision!==Number(row.from_revision)){
+  await env.OPS.prepare("UPDATE ops_stage_requests SET status='superseded',decided_at=? WHERE id=? AND status='pending'").bind(time,row.id).run().catch(()=>{});
+  issue('This lead moved since the request was made, so the request was closed. Ask the agent to send it again if it is still needed.',409,'PIPELINE_CONFLICT');
+ }
+ const result=await mutatePipeline(env,user,{action:'set_stage',requestId,module:row.module,recordId:row.record_id,expectedRevision:ctx.revision,stage:row.to_stage,acknowledgeWarnings:true},{verifySession});
+ if(!result.applied)return {...result,approval:approvalView(row)};
+ await close('approved');
+ return {...result,approval:approvalView(await optionalOne(env.OPS,'SELECT * FROM ops_stage_requests WHERE id=?',[row.id]))};
 }
 
 /* ---------- tags ---------- */
