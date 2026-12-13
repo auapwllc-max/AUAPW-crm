@@ -193,3 +193,72 @@ async function handleApprovalDecision(id, decision) {
   catch (error) { if (owner === sessionIdentity()) toast(error.message || 'The decision was not saved.', true); }
   finally { OPERATIONS.busy = null; if (owner === sessionIdentity() && request === S.request) { try { await renderOperations(request); } catch { } } }
 }
+
+/* Team chat and end-of-day reports (build phase 6). */
+const TEAM_CHAT = { owner: null, data: null, busy: false, timer: null, preview: null };
+function teamChatTime(value) { try { return new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(value)); } catch { return ''; } }
+function teamChatHour(hour) { return new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', hour: 'numeric' }).format(new Date(Date.UTC(2000, 0, 1, hour))); }
+function teamChatReport(message) {
+  const r = message.report;
+  if (!r) return '<p class="team-chat-body">' + esc(message.body) + '</p>';
+  const tiles = [['Leads moved', r.leadMoves], ['Quotes sent', r.quotes], ['Won', r.won], ['Lost', r.lost], ['Orders moved', r.orderMoves], ['Handed on', r.handedOn], ['Follow-ups set', r.followUps], ['Notes', r.notes], ['Records opened', r.opened], ['Pending now', r.pending], ['In progress now', r.inProgress]];
+  return '<div class="team-chat-report"><p class="label-help">' + esc(teamChatTime(r.from) + ' to ' + teamChatTime(r.to)) + ' India time</p><div class="team-tiles">' + tiles.map(([label, value]) => '<article><span>' + esc(label) + '</span><strong>' + esc(String(value ?? 0)) + '</strong></article>').join('') + '</div><p class="label-help">Calls are not counted yet, because JustCall is not connected.</p></div>';
+}
+function teamChatMessage(message) {
+  const kind = message.kind === 'day_report' ? 'Day report' : message.kind === 'notice' ? 'Portal notice' : '';
+  return '<article class="team-chat-message team-chat-' + esc(message.kind) + '"><header><strong>' + esc(message.author.name) + '</strong>' + (kind ? ' <span class="badge">' + kind + '</span>' : '') + ' <time class="label-help">' + esc(teamChatTime(message.createdAt)) + '</time></header>' + (message.kind === 'day_report' ? teamChatReport(message) : '<p class="team-chat-body">' + esc(message.body) + '</p>') + '</article>';
+}
+function teamChatSettingsMarkup(d) {
+  if (!d.canManage) return '';
+  const s = d.settings;
+  return '<details class="team-chat-settings"><summary>Day report settings</summary><form id="team-chat-settings-form" class="row wrap"><label>Post reports at<select id="team-chat-hour">' + Array.from({ length: 24 }, (_, hour) => '<option value="' + hour + '"' + (hour === s.hour ? ' selected' : '') + '>' + esc(teamChatHour(hour)) + '</option>').join('') + '</select></label><label class="row"><input type="checkbox" id="team-chat-enabled"' + (s.enabled ? ' checked' : '') + '> Post day reports automatically</label><button type="submit" class="btn small">Save</button></form><p class="label-help">Times are India time. Each report covers the 24 hours before the report time.</p></details>';
+}
+async function renderTeamChat(request) {
+  const owner = sessionIdentity(); TEAM_CHAT.owner = owner; TEAM_CHAT.preview = null;
+  const d = await api('/api/team-chat'); if (request !== S.request || owner !== sessionIdentity()) return;
+  TEAM_CHAT.data = d;
+  const intro = d.settings.enabled ? 'Everyone on the team reads this chat. Each agent’s day report posts here at ' + teamChatHour(d.settings.hour) + ' India time.' : 'Everyone on the team reads this chat. Automatic day reports are turned off.';
+  const own = d.canReport ? '<button type="button" class="btn" id="team-chat-report-now">Post my day report now</button>' : '';
+  const feed = !d.ready ? empty('Team chat is not set up yet', 'An administrator needs to apply the team chat update.', 'info')
+    : d.rows.length ? '<div class="team-chat-feed" id="team-chat-feed">' + d.rows.map(teamChatMessage).join('') + '</div>' : empty('No messages yet', 'Write the first message to the team.', 'users');
+  const composer = d.ready ? '<form id="team-chat-form" class="team-chat-composer"><label class="sr-only" for="team-chat-input">Message to the team</label><textarea id="team-chat-input" maxlength="2000" rows="2" placeholder="Write to the whole team…" required></textarea><button type="submit" class="btn primary">Send</button></form>' : '';
+  $('#page').innerHTML = pageHeader('Team chat', intro, own, 'TEAM') + teamChatSettingsMarkup(d) + feed + composer + '<div id="team-chat-preview"></div>';
+  const feedEl = $('#team-chat-feed'); if (feedEl) feedEl.scrollTop = feedEl.scrollHeight;
+  const form = $('#team-chat-form'); if (form) form.onsubmit = event => { event.preventDefault(); handleTeamChatSend(); };
+  const report = $('#team-chat-report-now'); if (report) report.onclick = () => handleTeamChatReport();
+  const settings = $('#team-chat-settings-form'); if (settings) settings.onsubmit = event => { event.preventDefault(); handleTeamChatSettings(); };
+  clearTimeout(TEAM_CHAT.timer);
+  TEAM_CHAT.timer = setTimeout(() => { if (S.route === 'team-chat' && owner === sessionIdentity() && !TEAM_CHAT.busy && !TEAM_CHAT.preview && !($('#team-chat-input')?.value)) renderRoute({ silent: true }); }, 30000);
+  TEAM_CHAT.timer?.unref?.();
+}
+async function handleTeamChatSend() {
+  const input = $('#team-chat-input'), text = (input?.value || '').trim(); if (!text || TEAM_CHAT.busy) return;
+  const owner = sessionIdentity(), request = S.request; TEAM_CHAT.busy = true;
+  try { await api('/api/team-chat', { method: 'POST', body: { requestId: crypto.randomUUID(), body: text } }); if (owner === sessionIdentity() && input) input.value = ''; }
+  catch (error) { if (owner === sessionIdentity()) toast(error.message || 'The message was not sent.', true); TEAM_CHAT.busy = false; return; }
+  TEAM_CHAT.busy = false; if (owner === sessionIdentity() && request === S.request) { try { await renderTeamChat(request); } catch { } }
+}
+async function handleTeamChatReport() {
+  if (TEAM_CHAT.busy) return; const owner = sessionIdentity(), request = S.request;
+  if (!TEAM_CHAT.preview) {
+    TEAM_CHAT.busy = true;
+    try { const preview = await api('/api/day-reports/me'); if (owner !== sessionIdentity()) return; if (preview.alreadyPosted) { toast('Your day report for this day is already in the team chat.'); return; } TEAM_CHAT.preview = preview; }
+    catch (error) { if (owner === sessionIdentity()) toast(error.message || 'Your report could not be prepared.', true); return; }
+    finally { TEAM_CHAT.busy = false; }
+    const box = $('#team-chat-preview'); if (box) box.innerHTML = '<section class="card"><div class="card-body"><h2>Your day report so far</h2>' + teamChatReport({ report: TEAM_CHAT.preview.report, body: TEAM_CHAT.preview.body }) + '<p class="label-help">' + (TEAM_CHAT.preview.postsAutomatically ? 'If you post it now, the automatic report at ' + esc(teamChatHour(TEAM_CHAT.preview.reportHour)) + ' India time skips you for this day.' : 'Automatic reports are off, so this is the only report for this day.') + '</p><div class="row"><button type="button" class="btn primary" id="team-chat-report-confirm">Post to the team chat</button><button type="button" class="btn" id="team-chat-report-cancel">Cancel</button></div></div></section>';
+    const confirm = $('#team-chat-report-confirm'); if (confirm) confirm.onclick = () => handleTeamChatReport();
+    const cancel = $('#team-chat-report-cancel'); if (cancel) cancel.onclick = () => { TEAM_CHAT.preview = null; const el = $('#team-chat-preview'); if (el) el.innerHTML = ''; };
+    return;
+  }
+  TEAM_CHAT.busy = true;
+  try { const saved = await api('/api/day-reports/me', { method: 'POST', body: { requestId: crypto.randomUUID() } }); if (owner === sessionIdentity()) toast(saved.duplicate ? 'Your day report was already in the team chat.' : 'Your day report is in the team chat.'); }
+  catch (error) { if (owner === sessionIdentity()) toast(error.message || 'Your report was not posted.', true); }
+  finally { TEAM_CHAT.busy = false; TEAM_CHAT.preview = null; if (owner === sessionIdentity() && request === S.request) { try { await renderTeamChat(request); } catch { } } }
+}
+async function handleTeamChatSettings() {
+  if (TEAM_CHAT.busy || !TEAM_CHAT.data) return; const owner = sessionIdentity(), request = S.request; TEAM_CHAT.busy = true;
+  const hour = Number($('#team-chat-hour')?.value), enabled = !!$('#team-chat-enabled')?.checked;
+  try { await api('/api/day-reports/settings', { method: 'POST', body: { enabled, hour, expectedRevision: TEAM_CHAT.data.settings.revision } }); if (owner === sessionIdentity()) toast(enabled ? 'Day reports will post at ' + teamChatHour(hour) + ' India time.' : 'Automatic day reports are off.'); }
+  catch (error) { if (owner === sessionIdentity()) toast(error.message || 'The settings were not saved.', true); }
+  finally { TEAM_CHAT.busy = false; if (owner === sessionIdentity() && request === S.request) { try { await renderTeamChat(request); } catch { } } }
+}

@@ -513,3 +513,14 @@ every agent's page and the list at `GET /api/agents`. In the portal these are
   finish work or the limit is raised. No limit is set until a manager sets one,
   and a manager can still assign by hand past it. The table
   (`ops_assignment_limits`) is in `portal-access-schema.sql`.
+
+## Team chat and end-of-day reports (dashboard build phase 6)
+
+Apply `team-chat-schema.sql` to the operations database (OPS) after `order-flow-schema.sql`. Until it is applied, the Team chat page says it is not set up and no reports are posted.
+
+- **Team chat** (`#/admin/team-chat`, `GET`/`POST /api/team-chat`): one chat that everyone signed in reads and writes. Each message carries a request reference, so a resend is never posted twice.
+- **Day reports**: at the report time (default 9 PM India time) the scheduler queues a `day-reports` job, which posts one report per active Sales or Staff agent into the team chat. A report covers the 24 hours before the report time: leads moved, quotes sent, won, lost, orders moved and handed on, follow-ups set, notes, records opened, and open work now (pending and in progress). Agents with no recorded portal activity are listed together in one notice. A day is claimed in `ops_day_report_runs`, so reports post once even if the scheduler runs again; a report more than three hours late is skipped rather than posted at an odd time.
+- **Post my report now** (`GET`/`POST /api/day-reports/me`): an agent can preview and post their own report early. The automatic report then skips them for that day.
+- **Settings** (`POST /api/day-reports/settings`): managers and the administrator set the report hour (India time) and can turn automatic reports off, from the Team chat page. Saves use a revision check and are recorded in the activity log.
+- **Calls are not counted.** The JustCall API is not connected, so reports say so instead of showing a call count. Connecting the JustCall API is a separate step.
+- **Assistant access**: the assistant on/off switch per person (phase 1) already applies to the assistant chat and record analysis, and assistant actions re-check the person's team and assignment before running.

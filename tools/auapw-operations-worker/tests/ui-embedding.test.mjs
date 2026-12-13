@@ -108,3 +108,15 @@ test('compiled team workspace renders its three tiles and an escaped order queue
   assert.match(html,/data-flow-take=/);assert.doesNotMatch(html,/data-flow-stage=/);assert.match(html,/assigned to you and the ones nobody has taken/);
   ui.S.meta.teamWorkspaces=[];await ui.navigate('team/billing');assert.match(node('#page').innerHTML,/not on this team/);assert.equal(calls.length,1);
 });
+
+test('compiled team chat renders escaped messages, a day report card and the agent’s report button',async()=>{
+  const {ui,node}=shell(),calls=[];ui.S.meta.capabilities={teamChat:true};
+  ui.buildNav();assert.match(node('#primary-nav').innerHTML,/data-route="team-chat"/);
+  const report={from:'2026-12-12T15:30:00.000Z',to:'2026-12-13T15:30:00.000Z',leadMoves:3,quotes:2,won:1,lost:0,orderMoves:0,handedOn:0,followUps:1,notes:4,opened:9,pending:2,inProgress:5,calls:null};
+  const rows=[{id:'m1',kind:'message',author:{id:'a',name:'Fixture <Agent>'},body:'Hello <team>',reportDate:null,report:null,createdAt:'2026-12-13T10:00:00Z'},{id:'m2',kind:'day_report',author:{id:'b',name:'Fixture Staff'},body:'Day report',reportDate:'2026-12-13',report,createdAt:'2026-12-13T15:30:00Z'}];
+  ui.setApi(async path=>{calls.push(path);return {ready:true,rows,hasMore:false,settings:{enabled:true,hour:21,revision:1},canManage:false,canReport:true,timezone:'Asia/Kolkata'};});
+  await ui.navigate('team-chat');const html=node('#page').innerHTML;
+  assert.deepEqual(calls,['/api/team-chat']);assert.match(html,/Fixture &lt;Agent&gt;/);assert.match(html,/Hello &lt;team&gt;/);assert.doesNotMatch(html,/Hello <team>/);
+  assert.match(html,/Quotes sent<\/span><strong>2<\/strong>/);assert.match(html,/In progress now<\/span><strong>5<\/strong>/);assert.match(html,/JustCall is not connected/);
+  assert.match(html,/Post my day report now/);assert.doesNotMatch(html,/Day report settings/);assert.match(html,/9 PM India time/);
+});

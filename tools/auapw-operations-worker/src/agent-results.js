@@ -30,6 +30,16 @@ async function workCounts(env,agent){
  const count=(list,keys)=>list.filter(row=>keys.includes(row.stage)).reduce((sum,row)=>sum+Number(row.n),0);
  return {pending:count(leads,['new','contacted'])+count(flow,FIRST_STAGES),inProgress:count(leads,['quote_sent','negotiating','payment_pending'])+count(flow,MIDDLE_STAGES)};
 }
+// Pending and in-progress counts for every agent at once, for the day reports.
+export async function openWorkByAgent(env){
+ const leads=await optional(rows(env.OPS,"SELECT s.assigned_to AS agent,COALESCE(l.stage,'new') AS stage,count(*) AS n FROM record_state s LEFT JOIN ops_lead_stages l ON l.record_id=s.record_id WHERE s.module='leads' AND s.assigned_to<>'' GROUP BY s.assigned_to,COALESCE(l.stage,'new')"))
+  ??await rows(env.OPS,"SELECT assigned_to AS agent,'new' AS stage,count(*) AS n FROM record_state WHERE module='leads' AND assigned_to<>'' GROUP BY assigned_to");
+ const flow=await optional(rows(env.OPS,"SELECT assigned_to AS agent,stage,count(*) AS n FROM ops_order_flow WHERE assigned_to<>'' AND team<>'done' GROUP BY assigned_to,stage"))||[];
+ const totals=new Map(),add=(agent,key,n)=>{const entry=totals.get(agent)||{pending:0,inProgress:0};entry[key]+=Number(n);totals.set(agent,entry);};
+ for(const row of leads){if(['new','contacted'].includes(row.stage))add(row.agent,'pending',row.n);else if(['quote_sent','negotiating','payment_pending'].includes(row.stage))add(row.agent,'inProgress',row.n);}
+ for(const row of flow){if(FIRST_STAGES.includes(row.stage))add(row.agent,'pending',row.n);else if(MIDDLE_STAGES.includes(row.stage))add(row.agent,'inProgress',row.n);}
+ return totals;
+}
 async function closedIn(env,agent,from,to){
  const row=await one(env.OPS,"SELECT sum(action='lead_stage_changed' AND outcome='won') AS won,sum(action='order_handed_on') AS handed FROM events WHERE actor_id=? AND created_at>=? AND created_at<?",[agent.id,from,to]);
  return {wonLeads:Number(row?.won||0),ordersHandedOn:Number(row?.handed||0),total:Number(row?.won||0)+Number(row?.handed||0)};
