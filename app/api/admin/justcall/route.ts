@@ -1,6 +1,6 @@
 import { isSameOriginRequest } from '@/lib/request-origin'
 import { getAdminSession } from '@/lib/admin-auth'
-import { JustCallApiError, sendSms, sendSmsSchema, syncContactSchema, syncContactToJustCall } from '@/lib/justcall-api'
+import { JustCallApiError, analyticsRangeSchema, getAccountAnalytics, sendSms, sendSmsSchema, syncContactSchema, syncContactToJustCall } from '@/lib/justcall-api'
 import { readLiveCalls, readPhoneTimeline } from '@/lib/justcall-store'
 import { readEmailHistory, sendEmailSchema, sendStaffEmail } from '@/lib/staff-email'
 
@@ -11,12 +11,17 @@ const fail = (error: unknown) => {
   return Response.json({ error: error instanceof JustCallApiError || (status && status < 500) ? (error as Error).message : 'JustCall data is unavailable.' }, { status: status && status >= 400 && status < 600 ? status : 503, headers })
 }
 
-/** GET ?view=live for the live board, or ?phone=... for one contact's call and text history. */
+/** GET ?view=live for the live board, ?view=analytics&from=&to= for JustCall account analytics, or ?phone=... for one contact's call and text history. */
 export async function GET(request: Request) {
   try {
     if (!await getAdminSession()) return Response.json({ error: 'Unauthorized' }, { status: 401, headers })
     const url = new URL(request.url)
     if (url.searchParams.get('view') === 'live') return Response.json(await readLiveCalls(), { headers })
+    if (url.searchParams.get('view') === 'analytics') {
+      const range = analyticsRangeSchema.safeParse({ from: url.searchParams.get('from') ?? '', to: url.searchParams.get('to') ?? '' })
+      if (!range.success) return Response.json({ error: range.error.issues[0]?.message || 'Invalid date range.' }, { status: 400, headers })
+      return Response.json(await getAccountAnalytics(range.data), { headers })
+    }
     const email = url.searchParams.get('email')
     if (email) return Response.json(await readEmailHistory(email.slice(0, 200)), { headers })
     const phone = url.searchParams.get('phone')

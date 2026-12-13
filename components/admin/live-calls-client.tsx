@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { PhoneCall, RefreshCw } from 'lucide-react'
+import { JustCallAnalytics } from '@/components/admin/justcall-analytics'
 
 type Live = { call_id: string; direction: string | null; contact_number: string | null; contact_name: string | null; agent_name: string | null; live_state: string; updated_at: string; line_name: string | null }
 type Today = { agent_id: string | null; agent_name: string | null; calls: number; missed: number; talk_seconds: number }
@@ -52,6 +53,7 @@ export function LiveCallsClient() {
             <tbody>{board.today.map(row => <tr key={row.agent_id ?? 'none'} className="border-b border-border"><td className="p-2">{row.agent_name ?? 'Unassigned'}</td><td className="p-2">{row.calls}</td><td className="p-2">{row.missed}</td><td className="p-2">{Math.floor(row.talk_seconds / 60)} min</td></tr>)}</tbody></table>
         ) : null}
       </section>
+      <JustCallAnalytics />
       {board ? <p className="text-xs text-muted-foreground">{board.note}</p> : null}
     </div>
   )

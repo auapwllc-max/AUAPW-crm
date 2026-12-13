@@ -30,3 +30,7 @@ Tests: `node --test scripts/justcall.test.cjs` (mocked; no real JustCall account
 - Run `pnpm migrate:justcall` again to add the `justcall_alerts_sent` and `crm_staff_emails` tables.
 - **Sales Dialer** (`/staff/dialer`, sales agents only): each agent sees only customers assigned to them (same assignment scope as the sales portal), with call, text and email history. Texts go out from `JUSTCALL_DIALER_LINE`; agents cannot choose another line. Calls use the phone's `tel:` link.
 - **Admin monitoring** is the Live calls page; **routing** is the existing Availability & assignment page. JustCall's own phone-system routing is set in JustCall, not through its API.
+
+## Account analytics
+
+The admin **Live calls** page also shows JustCall account analytics (`GET /v2.1/calls/analytics/account`): total, incoming and outgoing calls, answer and connect rates, missed and voicemail counts, the 30-second SLA rate, and average talk, ring, queue and handle times. It uses the same `JUSTCALL_API_KEY` and `JUSTCALL_API_SECRET`. The CRM asks for one month at most per request, which is JustCall's limit for a single range, and JustCall refreshes the figures about every 15 minutes. Only the admin session can read it (`/api/admin/justcall?view=analytics&from=YYYY-MM-DD&to=YYYY-MM-DD`).

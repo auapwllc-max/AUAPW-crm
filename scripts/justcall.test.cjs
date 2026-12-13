@@ -289,3 +289,18 @@ test('alert candidates exclude already-alerted events before the limit, and the 
   assert.match(page, /getAssignedWorkspace\(query, page\)/); assert.match(page, /hasMore\.customers/)
   assert.match(view, /Next page/); assert.match(view, /name="q"/)
 })
+
+test('account analytics validates the range, sends the JustCall query, and passes on only known numeric fields', async () => {
+  assert.equal(api.analyticsRangeSchema.safeParse({ from: '2026-12-01', to: '2026-12-31' }).success, true)
+  for (const bad of [{ from: '2026-12-10', to: '2026-12-01' }, { from: '2026-01-01', to: '2026-03-01' }, { from: '2026-02-30', to: '2026-03-01' }, { from: 'x', to: '2026-03-01' }]) assert.equal(api.analyticsRangeSchema.safeParse(bad).success, false, JSON.stringify(bad))
+  const seen = []
+  const fetcher = async (url, init) => { seen.push([String(url), init]); return { ok: true, status: 200, json: async () => ({ summary: { total_calls: 150, sla_rate_30sec: 95, evil: 9, avg_talk_time: 'x', avg_ring_time: Infinity } }) } }
+  const out = await api.getAccountAnalytics({ from: '2026-12-01', to: '2026-12-07' }, { env: { JUSTCALL_API_KEY: 'k', JUSTCALL_API_SECRET: 's' }, fetcher })
+  assert.deepEqual(out.summary, { total_calls: 150, sla_rate_30sec: 95 })
+  assert.equal(seen[0][0], 'https://api.justcall.io/v2.1/calls/analytics/account?from_date=2026-12-01&to_date=2026-12-07')
+  assert.equal(seen[0][1].headers.Authorization, 'k:s'); assert.equal(seen[0][1].redirect, 'error')
+  await assert.rejects(api.getAccountAnalytics({ from: '2026-12-01', to: '2026-12-07' }, { env: { JUSTCALL_API_KEY: 'k', JUSTCALL_API_SECRET: 's' }, fetcher: async () => ({ ok: false, status: 403, json: async () => ({ message: 'secret detail' }) }) }), e => e.status === 403 && !/secret detail/.test(e.message))
+  await assert.rejects(api.getAccountAnalytics({ from: '2026-12-01', to: '2026-12-07' }, { env: {}, fetcher }), e => e.status === 503)
+  const route = require('node:fs').readFileSync('app/api/admin/justcall/route.ts', 'utf8')
+  assert.match(route, /view'\) === 'analytics'/); assert.ok(route.indexOf('getAdminSession()') < route.indexOf("'analytics'"))
+})
