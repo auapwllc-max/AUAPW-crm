@@ -38,9 +38,9 @@ export function composeAlert(events: AlertEvent[]) {
  *  and released again if the text fails, so a retry sends it and a repeat never duplicates it. */
 export async function runAlertSweep(client: Queryable, deps: { env?: Env; send?: typeof sendSms } = {}) {
   const env = deps.env || process.env, send = deps.send || sendSms
-  const line = env.JUSTCALL_AI_LINE?.trim(), to = env.JUSTCALL_ALERT_TO?.trim()
-  if (!line || !to) return { status: 'disabled' as const, reason: 'Set JUSTCALL_AI_LINE and JUSTCALL_ALERT_TO to turn on alerts.' }
-  if (!E164.test(line) || !E164.test(to)) return { status: 'disabled' as const, reason: 'JUSTCALL_AI_LINE and JUSTCALL_ALERT_TO must be in +15551234567 format.' }
+  const line = env.JUSTCALL_AI_LINE?.trim(), recipients = [...new Set((env.JUSTCALL_ALERT_TO || '').split(',').map(v => v.trim()).filter(Boolean))].slice(0, 5)
+  if (!line || !recipients.length) return { status: 'disabled' as const, reason: 'Set JUSTCALL_AI_LINE and JUSTCALL_ALERT_TO to turn on alerts.' }
+  if (!E164.test(line) || !recipients.every(v => E164.test(v))) return { status: 'disabled' as const, reason: 'JUSTCALL_AI_LINE and every JUSTCALL_ALERT_TO number (comma separated, up to 5) must be in +15551234567 format.' }
   const lookback = Math.min(168, Math.max(1, Number.parseInt(env.JUSTCALL_ALERT_LOOKBACK_HOURS || '24', 10) || 24))
   const found = await findAlertEvents(client, lookback)
   if (!found.length) return { status: 'quiet' as const, alerted: 0 }
@@ -48,11 +48,13 @@ export async function runAlertSweep(client: Queryable, deps: { env?: Env; send?:
   const claimedKeys = new Set(claimed.rows.map(r => String(r.alert_key)))
   const fresh = found.filter(e => claimedKeys.has(e.key))
   if (!fresh.length) return { status: 'quiet' as const, alerted: 0 }
-  try {
-    await send({ action: 'send_sms', justcallNumber: line, contactNumber: to, body: composeAlert(fresh) }, { env })
-  } catch (error) {
+  const body = composeAlert(fresh), results = await Promise.allSettled(recipients.map(to => send({ action: 'send_sms', justcallNumber: line, contactNumber: to, body }, { env })))
+  const delivered = results.filter(r => r.status === 'fulfilled').length
+  // If no recipient got the text, release the events so the next run retries. If any did, keep them claimed so that person is not texted twice.
+  if (!delivered) {
     await client.query('DELETE FROM public.justcall_alerts_sent WHERE alert_key = ANY($1::text[])', [fresh.map(e => e.key)])
-    return { status: 'send_failed' as const, alerted: 0, error: error instanceof Error ? error.message : 'Text could not be sent.' }
+    const first = results.find(r => r.status === 'rejected') as PromiseRejectedResult | undefined
+    return { status: 'send_failed' as const, alerted: 0, error: first?.reason instanceof Error ? first.reason.message : 'Text could not be sent.' }
   }
-  return { status: 'sent' as const, alerted: fresh.length }
+  return { status: 'sent' as const, alerted: fresh.length, recipients: delivered, failedRecipients: recipients.length - delivered }
 }

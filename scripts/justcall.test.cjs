@@ -264,3 +264,16 @@ test('alert sweep looks back past the quiet period so a text just before a sweep
   const routes = ['app/api/admin/justcall/route.ts', 'app/api/staff/dialer/route.ts'].map(f => require('node:fs').readFileSync(f, 'utf8'))
   routes.forEach(r => assert.match(r, /raw\.length > 64000/))
 })
+
+test('AI alerts go to every listed number and only retry when nobody received them', async () => {
+  const two = { ...env, JUSTCALL_ALERT_TO: '+15550001111, +15550002222,+15550001111' }
+  const sent = [], db = fakeDb(calls, texts)
+  const result = await alerts.runAlertSweep(db, { env: two, send: async i => { sent.push(i.contactNumber); return { id: '1' } } })
+  assert.deepEqual(sent, ['+15550001111', '+15550002222']); assert.equal(result.recipients, 2)
+  const partial = fakeDb(calls, texts)
+  const half = await alerts.runAlertSweep(partial, { env: two, send: async i => { if (i.contactNumber.endsWith('2222')) throw new Error('x'); return { id: '1' } } })
+  assert.deepEqual([half.status, half.recipients, half.failedRecipients], ['sent', 1, 1]); assert.equal(partial.claimed.size, 3)
+  const none = fakeDb(calls, texts)
+  assert.equal((await alerts.runAlertSweep(none, { env: two, send: async () => { throw new Error('x') } })).status, 'send_failed'); assert.equal(none.claimed.size, 0)
+  assert.equal((await alerts.runAlertSweep(fakeDb(calls, texts), { env: { ...env, JUSTCALL_ALERT_TO: '+15550001111,bad' } })).status, 'disabled')
+})

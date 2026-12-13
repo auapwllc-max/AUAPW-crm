@@ -25,7 +25,7 @@ Tests: `node --test scripts/justcall.test.cjs` (mocked; no real JustCall account
 
 ## AI alert line and staff email
 
-- **AI alerts** (`/api/cron/justcall-alerts`, daily in `vercel.json`): texts the owner from the AI line about missed calls, voicemails and texts with no reply after 15 minutes. Off unless `JUSTCALL_AI_LINE` and `JUSTCALL_ALERT_TO` are set (+15551234567 format). Each event is alerted once. Hourly or faster checks need a Vercel plan that allows it; change the schedule in `vercel.json`.
+- **AI alerts** (`/api/cron/justcall-alerts`, daily in `vercel.json`): texts the owner from the AI line about missed calls, voicemails and texts with no reply after 15 minutes. Off unless `JUSTCALL_AI_LINE` and `JUSTCALL_ALERT_TO` are set (+15551234567 format; ALERT_TO may list up to 5 comma-separated numbers). Each event is alerted once. Hourly or faster checks need a Vercel plan that allows it; change the schedule in `vercel.json`.
 - **Staff email**: send and history box on a contact that has an email, sent through Resend (`RESEND_API_KEY`), replies go to the staff member's address. Inbox reading (Gmail) is not built.
 - Run `pnpm migrate:justcall` again to add the `justcall_alerts_sent` and `crm_staff_emails` tables.
 - **Sales Dialer** (`/staff/dialer`, sales agents only): each agent sees only customers assigned to them (same assignment scope as the sales portal), with call, text and email history. Texts go out from `JUSTCALL_DIALER_LINE`; agents cannot choose another line. Calls use the phone's `tel:` link.
