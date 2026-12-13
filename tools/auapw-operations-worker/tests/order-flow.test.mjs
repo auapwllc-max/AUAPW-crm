@@ -123,3 +123,21 @@ test('an untaken team order goes to the available agent on that team',async t=>{
  assert.equal(f.ops.prepare("SELECT count(*) AS n FROM events WHERE action='order_auto_assigned'").get().n,1);
  f.setSession({user:MANAGER});const ops=(await f.call('/api/operations')).data;assert.equal(ops.alerts.ordersNotTaken,0);assert.equal(ops.queues[0].stages[0].count,1);
 });
+
+test('managers set a work limit, and an agent at their limit is skipped until it is raised',async t=>{
+ const f=fixture(t);await setTeam(f,OTHER.id,'billing');
+ const limit=(maxOpen,expectedRevision=0,user=MANAGER)=>{f.setSession({user});return f.call('/api/assignment-limits',{method:'POST',body:{requestId:crypto.randomUUID(),userId:OTHER.id,maxOpen,expectedRevision}});};
+ assert.equal((await limit(1,0,SALES)).response.status,403);
+ f.setSession({user:SALES});assert.equal((await f.call('/api/assignment-limits')).response.status,403);
+ assert.equal((await limit(1)).data.maxOpen,1);
+ f.setSession({user:MANAGER});const listed=(await f.call('/api/assignment-limits')).data.rows.find(row=>row.id===OTHER.id);
+ assert.equal(listed.maxOpen,1);assert.equal(listed.openWork,2);
+ const lease=new Date(Date.now()+300000).toISOString();
+ f.ops.prepare("INSERT INTO ops_work_availability(user_id,user_role,available,revision,last_request_id,heartbeat_at,lease_expires_at,updated_at) VALUES(?,'staff',1,1,'fixture',?,?,?)").run(OTHER.id,new Date().toISOString(),lease,new Date().toISOString());
+ await winLead(f);assert.equal(f.ops.prepare('SELECT assigned_to FROM ops_order_flow').get().assigned_to,'');
+ assert.equal((await limit(5,1)).data.maxOpen,5);
+ assert.equal(f.ops.prepare('SELECT assigned_to FROM ops_order_flow').get().assigned_to,OTHER.id);
+ assert.equal((await limit(3,1)).response.status,409);
+ assert.equal((await limit(null,2)).data.maxOpen,null);
+ assert.equal(f.ops.prepare("SELECT count(*) AS n FROM events WHERE action='assignment_limit_changed'").get().n,3);
+});

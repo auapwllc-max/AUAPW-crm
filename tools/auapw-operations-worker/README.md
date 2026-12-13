@@ -505,3 +505,11 @@ every agent's page and the list at `GET /api/agents`. In the portal these are
   queues go to the available agent on that team with the fewest open orders.
   Both run on the existing routing passes: presence heartbeats, the 15-minute
   schedule, and right after an order enters or moves between queues.
+- **Work limits:** managers and the administrator set the most open leads and
+  orders automatic assignment gives each agent (`GET`/`POST
+  /api/assignment-limits`, **Work limits** on the Operations page). Open work
+  counts assigned leads that aren't won or lost, unfinished assigned orders and
+  orders held in a team queue. An agent at their limit is skipped until they
+  finish work or the limit is raised. No limit is set until a manager sets one,
+  and a manager can still assign by hand past it. The table
+  (`ops_assignment_limits`) is in `portal-access-schema.sql`.

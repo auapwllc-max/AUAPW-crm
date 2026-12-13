@@ -156,7 +156,8 @@ const OPERATIONS = { owner: null, busy: null };
 async function renderOperations(request) {
   if (!['manager', 'admin'].includes(S.user?.role)) { $('#page').innerHTML = pageHeader('Operations', 'Only managers and the administrator can open this page.') + empty('Operations not available', 'Choose a workspace from the navigation.'); return; }
   const owner = sessionIdentity(); OPERATIONS.owner = owner;
-  const d = await api('/api/operations'); if (request !== S.request || owner !== sessionIdentity()) return;
+  const [d, limits] = await Promise.all([api('/api/operations'), api('/api/assignment-limits').catch(() => null)]); if (request !== S.request || owner !== sessionIdentity()) return;
+  OPERATIONS.limits = limits;
   const tiles = [['Lead moves waiting for you', d.alerts.approvalsWaiting], ['Orders nobody has taken', d.alerts.ordersNotTaken], ['Open disputes and chargebacks', d.alerts.openDisputes]];
   const approvals = d.approvals.length ? '<div class="table-wrap"><table><thead><tr><th scope="col">Lead</th><th scope="col">Move</th><th scope="col">Asked by</th><th scope="col">Decision</th></tr></thead><tbody>'
     + d.approvals.map(row => '<tr><th scope="row"><button type="button" class="record-cell" data-open-module="leads" data-open-id="' + esc(row.recordId) + '">' + esc(row.lead) + '</button>' + (row.part ? '<div class="label-help">' + esc(row.part) + '</div>' : '') + '</th><td>' + esc(row.from + ' to ' + row.to) + '</td><td>' + esc(row.requestedBy) + '<div class="label-help">' + esc(datetime(row.requestedAt)) + '</div></td><td>'
@@ -167,7 +168,24 @@ async function renderOperations(request) {
   $('#page').innerHTML = pageHeader('Operations', 'What needs action now across leads and the team queues.', '', 'MANAGERS')
     + '<div class="team-tiles">' + tiles.map(([label, value]) => '<article><span>' + esc(label) + '</span><strong>' + value + '</strong></article>').join('') + '</div>'
     + '<h2>Waiting for your approval</h2>' + approvals + '<h2>Team queues</h2>' + queues + (leads ? '<h2>Leads by stage</h2>' + leads : '')
-    + '<p class="label-help">' + d.notes.map(esc).join(' ') + '</p>';
+    + operationsLimitsMarkup(limits) + '<p class="label-help">' + d.notes.map(esc).join(' ') + '</p>';
+}
+function operationsLimitsMarkup(limits) {
+  if (!limits) return '<h2>Work limits</h2><p class="label-help">Work limits could not be loaded.</p>';
+  if (!limits.ready) return '<h2>Work limits</h2><p class="label-help">Work limits are not set up yet. An administrator needs to apply the team access update.</p>';
+  const rows = limits.rows.map(row => '<tr><th scope="row">' + esc(row.name) + '</th><td>' + (row.openWork ?? '—') + '</td><td><label class="sr-only" for="limit-' + esc(row.id) + '">Limit for ' + esc(row.name) + '</label><input type="number" min="1" max="500" id="limit-' + esc(row.id) + '" data-limit-input="' + esc(row.id) + '" value="' + (row.maxOpen ?? '') + '" placeholder="No limit"></td><td><button type="button" class="btn small" data-limit-save="' + esc(row.id) + '">Save</button></td></tr>').join('');
+  return '<h2>Work limits</h2><p class="label-help">The most open leads and orders automatic assignment gives each agent. Leave it empty for no limit.</p>'
+    + (rows ? '<div class="table-wrap"><table><thead><tr><th scope="col">Agent</th><th scope="col">Open now</th><th scope="col">Limit</th><th scope="col"><span class="sr-only">Save</span></th></tr></thead><tbody>' + rows + '</tbody></table></div>' : '<p class="label-help">No agents yet.</p>');
+}
+async function handleLimitSave(userId) {
+  const row = OPERATIONS.limits?.rows.find(item => item.id === userId); if (!row || OPERATIONS.busy) return;
+  const field = [...document.querySelectorAll('[data-limit-input]')].find(el => el.dataset.limitInput === userId);
+  const text = (field?.value || '').trim(), maxOpen = text === '' ? null : Number(text);
+  if (maxOpen !== null && (!Number.isInteger(maxOpen) || maxOpen < 1 || maxOpen > 500)) { toast('Enter a limit from 1 to 500, or leave it empty for no limit.', true); return; }
+  const owner = sessionIdentity(), request = S.request; OPERATIONS.busy = userId;
+  try { await api('/api/assignment-limits', { method: 'POST', body: { requestId: crypto.randomUUID(), userId, maxOpen, expectedRevision: row.revision } }); if (owner === sessionIdentity()) toast(maxOpen === null ? 'Limit removed for ' + row.name + '.' : 'Limit saved: ' + maxOpen + ' open items for ' + row.name + '.'); }
+  catch (error) { if (owner === sessionIdentity()) toast(error.message || 'The limit was not saved.', true); }
+  finally { OPERATIONS.busy = null; if (owner === sessionIdentity() && request === S.request) { try { await renderOperations(request); } catch { } } }
 }
 async function handleApprovalDecision(id, decision) {
   if (OPERATIONS.busy) return; const owner = sessionIdentity(), request = S.request; OPERATIONS.busy = id;

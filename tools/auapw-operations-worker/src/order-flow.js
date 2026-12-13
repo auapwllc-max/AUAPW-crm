@@ -5,6 +5,7 @@
 // the team that holds the order can move it, and only within its own stages.
 // Rows live in OPS and point at a won lead or an existing order.
 import { rank, rows, one, readRecord } from './data.js';
+import { underLimitSql } from './assignment-limits.js';
 
 export const FLOW_TEAMS = Object.freeze([
  {key:'billing',label:'Billing',stages:[{key:'to_invoice',label:'To invoice'},{key:'invoiced',label:'Invoiced'},{key:'paid',label:'Paid',handoff:true}],next:'buying_shipping'},
@@ -179,10 +180,11 @@ export async function assignAvailableFlowOrders(env,{limit=5}={}){
  for(const item of open){
   if(summary.assigned>=limit)break;
   let person;
-  try{person=await one(env.OPS,`SELECT a.user_id,(SELECT count(*) FROM ops_order_flow f WHERE f.assigned_to=a.user_id AND f.team<>'done') AS load
+  const pick=extra=>one(env.OPS,`SELECT a.user_id,(SELECT count(*) FROM ops_order_flow f WHERE f.assigned_to=a.user_id AND f.team<>'done') AS load
    FROM ops_work_availability a JOIN ops_portal_access p ON p.user_id=a.user_id JOIN ops_work_routing_config c ON c.id=1
-   WHERE c.enabled=1 AND a.available=1 AND a.lease_expires_at>? AND p.team=? ORDER BY load,a.last_assigned_sequence,a.user_id LIMIT 1`,[new Date().toISOString(),item.team]);}
-  catch(error){if(/no such table/i.test(String(error?.message||'')))return {...summary,ready:false};throw error;}
+   WHERE c.enabled=1 AND a.available=1 AND a.lease_expires_at>? AND p.team=?${extra} ORDER BY load,a.last_assigned_sequence,a.user_id LIMIT 1`,[new Date().toISOString(),item.team]);
+  try{person=await pick(' AND '+underLimitSql('a.user_id'));}
+  catch(error){if(!/no such table/i.test(String(error?.message||'')))throw error;try{person=await pick('');}catch(again){if(/no such table/i.test(String(again?.message||'')))return {...summary,ready:false};throw again;}}
   if(!person)continue;
   const staff=await one(env.READ,"SELECT id,name,role,is_active FROM users WHERE id=? AND role IN ('sales','staff')",[person.user_id]);
   if(!staff||Number(staff.is_active)!==1)continue;

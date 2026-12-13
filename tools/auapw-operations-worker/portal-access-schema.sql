@@ -11,3 +11,13 @@ CREATE TABLE IF NOT EXISTS ops_portal_access (
  updated_by TEXT NOT NULL,
  updated_at TEXT NOT NULL
 );
+
+-- Most open leads and orders automatic assignment gives one agent at a time.
+-- Managers and the administrator set it; no row means no limit.
+CREATE TABLE IF NOT EXISTS ops_assignment_limits (
+ user_id TEXT PRIMARY KEY,
+ max_open INTEGER NOT NULL CHECK(max_open BETWEEN 1 AND 500),
+ revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 2147483647),
+ updated_by TEXT NOT NULL,
+ updated_at TEXT NOT NULL
+);
