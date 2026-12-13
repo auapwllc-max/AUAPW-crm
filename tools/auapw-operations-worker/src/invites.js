@@ -3,7 +3,8 @@
 // The link token is random (256 bits), shown once, kept only as a SHA-256 hash, and expires in 7 days.
 import { hashTemporaryPassword, validateTemporaryPassword } from './team-users.js';
 import { sendEmail, emailConfigured, validEmail } from './mailer.js';
-import { inviteOptions, saveInviteOptions, readInviteOptions } from './access-plan.js';
+import { inviteOptions, saveInviteOptions, readInviteOptions, saveInvitePhone, readInvitePhone } from './access-plan.js';
+import { normalizePhone } from './comms.js';
 
 export const INVITE_DASHBOARDS=Object.freeze([
  {value:'sales',label:'Sales agent',role:'sales',teams:['sales'],departments:[],finance:false,description:'Leads, quotes, customers, email and calls.'},
@@ -23,7 +24,7 @@ async function q(db,sql,params=[],mode='all'){try{const s=db.prepare(sql).bind(.
 const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
 async function sha256(text){return hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))));}
 function tokenValue(value){if(typeof value!=='string'||!/^[a-f0-9]{64}$/.test(value))issue('This invitation link is not valid. Ask your administrator for a new one.',404,'INVITE_NOT_FOUND');return value;}
-function view(row){const d=DASH.get(row.dashboard);const expired=row.status==='pending'&&Date.parse(row.expires_at)<Date.now();return {id:row.id,name:row.name,email:row.email,dashboard:row.dashboard,dashboardLabel:d?.label||row.dashboard,status:expired?'expired':row.status,emailStatus:row.email_status,createdAt:row.created_at,createdByName:row.created_by_name,expiresAt:row.expires_at,acceptedAt:row.accepted_at||null};}
+function view(row){const d=DASH.get(row.dashboard);const expired=row.status==='pending'&&Date.parse(row.expires_at)<Date.now();return {id:row.id,name:row.name,email:row.email,phone:row.phone||'',dashboard:row.dashboard,dashboardLabel:d?.label||row.dashboard,status:expired?'expired':row.status,emailStatus:row.email_status,createdAt:row.created_at,createdByName:row.created_by_name,expiresAt:row.expires_at,acceptedAt:row.accepted_at||null};}
 
 export function inviteLink(origin,token){return `${String(origin).replace(/\/+$/,'')}/invite#${token}`;}
 function inviteMessage(name,dashboard,link,expiresAt){
@@ -31,7 +32,9 @@ function inviteMessage(name,dashboard,link,expiresAt){
 }
 
 export async function listInvites(env,user){
- admin(user);const rows=await q(ops(env),'SELECT * FROM ops_user_invites ORDER BY created_at DESC LIMIT 200');
+ admin(user);let rows;
+ try{rows=await ops(env).prepare('SELECT i.*,c.phone FROM ops_user_invites i LEFT JOIN ops_invite_contacts c ON c.invite_id=i.id ORDER BY i.created_at DESC LIMIT 200').all().then(r=>r.results||[]);}
+ catch{rows=await q(ops(env),'SELECT * FROM ops_user_invites ORDER BY created_at DESC LIMIT 200');}
  return {rows:rows.map(view),dashboards:INVITE_DASHBOARDS.map(({value,label,description})=>({value,label,description})),email:{configured:emailConfigured(env)}};
 }
 
@@ -44,8 +47,11 @@ async function issueToken(env,user,row,origin){
 
 export async function createInvite(env,user,input,{origin}){
  admin(user);
- if(!input||typeof input!=='object'||Object.keys(input).some(k=>!['requestId','name','email','dashboard','assistant','dialer','jobTitle'].includes(k)))issue('The invitation form contains unsupported fields.');
+ if(!input||typeof input!=='object'||Object.keys(input).some(k=>!['requestId','name','email','phone','dashboard','assistant','dialer','jobTitle'].includes(k)))issue('The invitation form contains unsupported fields.');
  const options=inviteOptions(input);
+ // An optional phone number is saved to the person's account. The email stays required: it is how they sign in and where the link goes.
+ const phone=input.phone===undefined||input.phone===''?'':normalizePhone(input.phone);
+ if(input.phone!==undefined&&input.phone!==''&&(typeof input.phone!=='string'||!phone))issue('Enter the phone number with country code, for example +1 555 555 0100, or leave it empty.');
  if(typeof input.requestId!=='string'||!UUID.test(input.requestId))issue('Start a new invitation form.');
  const name=typeof input.name==='string'?input.name.trim():'',email=typeof input.email==='string'?input.email.trim().toLowerCase():'';
  if(name.length<2||name.length>120||/[\u0000-\u001f\u007f<>]/.test(name))issue('Enter a name between 2 and 120 characters.');
@@ -57,10 +63,12 @@ export async function createInvite(env,user,input,{origin}){
  if(await q(identity(env),'SELECT id FROM users WHERE lower(trim(email))=? LIMIT 1',[email],'first'))issue('An account already uses this email. That person can sign in now; no invitation was sent.',409,'INVITE_EMAIL_EXISTS');
  const open=await q(db,"SELECT id FROM ops_user_invites WHERE email=? AND status='pending' AND expires_at>?",[email,new Date().toISOString()],'first');
  if(open)issue('This person already has an open invitation. Use Resend to send a new link.',409,'INVITE_ALREADY_OPEN');
+ if(phone){try{await db.prepare('SELECT 1 FROM ops_invite_contacts LIMIT 1').first();}catch{issue('Apply access-plan-schema.sql again before adding a phone number to an invitation.',503,'INVITE_STORAGE_UNAVAILABLE');}}
  if(!options.assistant||!options.dialer){try{await db.prepare('SELECT 1 FROM ops_invite_options LIMIT 1').first();}catch{issue('Apply access-plan-schema.sql before switching the assistant or dialer off on an invitation.',503,'INVITE_STORAGE_UNAVAILABLE');}}
  const id=crypto.randomUUID(),now=new Date().toISOString(),placeholder=await sha256('pending:'+id);
  await q(db,"INSERT INTO ops_user_invites(id,request_id,token_hash,email,name,dashboard,status,email_status,created_by,created_by_name,created_at,expires_at) VALUES(?,?,?,?,?,?,'pending','not_sent',?,?,?,?)",[id,requestId,placeholder,email,name,input.dashboard,user.id,String(user.name||'').slice(0,200),now,now],'run');
  await saveInviteOptions(env,id,options);
+ await saveInvitePhone(env,id,phone);
  const row=await q(db,'SELECT * FROM ops_user_invites WHERE id=?',[id],'first');
  const sent=await issueToken(env,user,row,origin);
  await q(db,"INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,outcome,detail,created_at) VALUES(?,?,?,?,'user_invited','users',?,?,?,?)",[crypto.randomUUID(),user.id,String(user.name||'').slice(0,200),user.role,id,sent.email.status,`Invited ${DASH.get(input.dashboard).label}`,now],'run');
@@ -104,9 +112,10 @@ export async function acceptInvite(env,input){
  const claim=await q(ops(env),"UPDATE ops_user_invites SET status='accepted',accepted_at=?,user_id=? WHERE id=? AND status='pending' AND token_hash=?",[now,userId,row.id,row.token_hash],'run');
  if(Number(claim?.meta?.changes)===0)issue('This invitation was already used. Sign in instead.',409,'INVITE_NOT_FOUND');
  const passwordHash=await hashTemporaryPassword(input.password),sourceTime=now.replace('T',' ').slice(0,19);
+ const invitePhone=await readInvitePhone(env,row.id).catch(()=>'');
  try{
   await db.batch([
-   db.prepare("INSERT INTO users (id,email,password_hash,name,phone,role,password_changed_at,phone_verified_at,is_active,must_change_password,totp_enabled) SELECT ?,?,?,?,'',?,?,NULL,1,0,0 WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(trim(email))=?)").bind(userId,row.email,passwordHash,row.name,dashboard.role,sourceTime,row.email),
+   db.prepare("INSERT INTO users (id,email,password_hash,name,phone,role,password_changed_at,phone_verified_at,is_active,must_change_password,totp_enabled) SELECT ?,?,?,?,?,?,?,NULL,1,0,0 WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(trim(email))=?)").bind(userId,row.email,passwordHash,row.name,invitePhone,dashboard.role,sourceTime,row.email),
    db.prepare("INSERT INTO audit_log (id,user_id,user_name,action,entity,entity_id,detail) SELECT ?,?,?,'create','user',?,? FROM users WHERE id=? AND changes()=1").bind(crypto.randomUUID(),row.created_by,String(row.created_by_name||'Administrator').slice(0,200),userId,`${row.email} ${dashboard.role} (invitation)`,userId),
   ]);
  }catch{

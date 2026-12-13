@@ -354,7 +354,7 @@ async function finVoidInvoice(id,reason){
 /* ---------- team invitations on Team & users (administrators) ---------- */
 function finInviteAllowed(){return S.user?.role==='admin'&&(typeof getModule!=='function'||!!getModule('users'));}
 function finInviteFormState(){
- if(!FIN.inviteForm||FIN.inviteForm.owner!==FIN.owner)FIN.inviteForm={owner:FIN.owner,requestId:finRequestId(),values:{name:'',email:'',dashboard:'',jobTitle:'',assistant:true,dialer:true},error:'',saving:false,suggestion:null};
+ if(!FIN.inviteForm||FIN.inviteForm.owner!==FIN.owner)FIN.inviteForm={owner:FIN.owner,requestId:finRequestId(),values:{name:'',email:'',phone:'',dashboard:'',jobTitle:'',assistant:true,dialer:true},error:'',saving:false,suggestion:null};
  return FIN.inviteForm;
 }
 function finInviteResultMarkup(){
@@ -372,7 +372,7 @@ function finInviteRows(){
  return `<div class="table-wrap fin-table"><table><thead><tr><th scope="col">Person</th><th scope="col">Dashboard</th><th scope="col">Status</th><th scope="col">Email</th><th scope="col">Invited</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows.map(row=>{
   const resend=['pending','expired'].includes(row.status)?`<button type="button" class="btn small" data-fin="invite-resend" data-id="${esc(row.id)}">${icon('refresh')}Resend</button>`:'';
   const cancel=row.status==='pending'?`<button type="button" class="btn small ${FIN.inviteConfirm===row.id?'danger':'ghost'}" data-fin="invite-revoke" data-id="${esc(row.id)}">${FIN.inviteConfirm===row.id?'Confirm cancel':'Cancel'}</button>`:'';
-  return `<tr><td><strong>${esc(row.name)}</strong><small>${esc(row.email)}</small></td><td>${esc(row.dashboardLabel||human(row.dashboard))}</td><td>${finPill(FIN_INVITE_STATUS,row.status)}</td><td>${esc(FIN_INVITE_EMAIL[row.emailStatus]||human(row.emailStatus||''))}</td><td>${esc(finDate(row.createdAt))}<small>${esc(row.status==='accepted'?'Joined '+finDate(row.acceptedAt):row.status==='pending'?'Expires '+finDate(row.expiresAt):row.createdByName||'')}</small></td><td><div class="row fin-row-actions">${resend}${cancel}</div></td></tr>`;}).join('')}</tbody></table></div>`;
+  return `<tr><td><strong>${esc(row.name)}</strong><small>${esc(row.email)}${row.phone?' · '+esc(row.phone):''}</small></td><td>${esc(row.dashboardLabel||human(row.dashboard))}</td><td>${finPill(FIN_INVITE_STATUS,row.status)}</td><td>${esc(FIN_INVITE_EMAIL[row.emailStatus]||human(row.emailStatus||''))}</td><td>${esc(finDate(row.createdAt))}<small>${esc(row.status==='accepted'?'Joined '+finDate(row.acceptedAt):row.status==='pending'?'Expires '+finDate(row.expiresAt):row.createdByName||'')}</small></td><td><div class="row fin-row-actions">${resend}${cancel}</div></td></tr>`;}).join('')}</tbody></table></div>`;
 }
 function finInviteCardInner(){
  if(!FIN.invites)return `<div class="card-header"><h2>Invite by email</h2></div><div class="loading"><span class="spinner"></span>Loading invitations…</div>`;
@@ -384,6 +384,7 @@ function finInviteCardInner(){
   <form data-fin-form="invite" class="stack" novalidate autocomplete="off"><div class="form-grid">
    <label for="fin-invite-name">Full name<input id="fin-invite-name" name="name" data-fin-invite="name" maxlength="120" required value="${esc(v.name)}"></label>
    <label for="fin-invite-email">Email<input id="fin-invite-email" name="email" data-fin-invite="email" type="email" maxlength="254" required value="${esc(v.email)}"></label>
+   <label for="fin-invite-phone">Phone (optional)<input id="fin-invite-phone" name="phone" data-fin-invite="phone" type="tel" maxlength="30" value="${esc(v.phone||'')}" placeholder="+1 555 555 0100"></label>
   </div><div class="form-grid"><label for="fin-invite-jobTitle">Job title (optional)<input id="fin-invite-jobTitle" name="jobTitle" data-fin-invite="jobTitle" maxlength="120" value="${esc(v.jobTitle||'')}" placeholder="For example: parts sales agent"></label><div class="fin-suggest"><button type="button" class="btn" data-fin="invite-suggest" ${form.suggestion?.busy?'disabled':''}>${form.suggestion?.busy?'<span class="spinner"></span>Suggesting':icon('info')+'Suggest with AI'}</button>${form.suggestion?.text?`<p class="label-help" role="status">${esc(form.suggestion.text)}</p>`:''}</div></div><fieldset class="fin-dashboards"><legend>Dashboard</legend><div class="fin-dash-grid">${dashboards.map(d=>`<label class="fin-dash${v.dashboard===d.value?' is-on':''}"><input type="radio" name="dashboard" value="${esc(d.value)}" data-fin-invite="dashboard"${v.dashboard===d.value?' checked':''} required><span><strong>${esc(d.label)}</strong><small>${esc(d.description)}</small></span></label>`).join('')}</div></fieldset>
   <fieldset class="fin-invite-options"><legend>Access</legend><p class="label-help">Everyone you invite starts on Limited access: their own team's work and their own results. Only you can give someone All access later.</p><label class="check"><input type="checkbox" name="assistant" data-fin-invite="assistant"${v.assistant!==false?' checked':''}> Popat assistant on</label><label class="check"><input type="checkbox" name="dialer" data-fin-invite="dialer"${v.dialer!==false?' checked':''}> JustCall Sales Dialer on</label></fieldset>
   <div role="alert">${form.error?`<div class="alert error">${icon('info')}<p>${esc(form.error)}</p></div>`:''}</div>
@@ -408,8 +409,9 @@ function finInviteValues(values){
  if(name.length<2||name.length>120)finIssue('Enter a name between 2 and 120 characters.','name');
  if(!finEmailValid(email))finIssue('Enter a valid email address.','email');
  if(!(FIN.invites?.dashboards||[]).some(d=>d.value===values.dashboard))finIssue('Choose the dashboard: Sales agent, Support agent, Finance agent or Buying & Shipping.','dashboard');
+ const phone=String(values.phone||'').trim();if(phone&&(!/^\+?[\d\s().-]{7,20}$/.test(phone)||phone.replace(/\D/g,'').length<10))finIssue('Enter the phone number with country code, for example +1 555 555 0100, or leave it empty.','phone');
  const jobTitle=String(values.jobTitle||'').trim();if(jobTitle.length>120)finIssue('Keep the job title under 120 characters.','jobTitle');
- return {name,email,dashboard:values.dashboard,jobTitle,assistant:values.assistant!==false,dialer:values.dialer!==false};
+ return {name,email,...(phone?{phone}:{}),dashboard:values.dashboard,jobTitle,assistant:values.assistant!==false,dialer:values.dialer!==false};
 }
 async function finSubmitInvite(){
  const form=finInviteFormState();if(form.saving||FIN.inviteBusy)return null;
@@ -653,7 +655,7 @@ function finBind(){
   if(kind==='invoice')await finSubmitInvoice();
   else if(kind==='payment'){const data=new FormData(form);await finRecordPayment(form.dataset.id,{method:String(data.get('method')||''),amount:String(data.get('amount')||''),reference:String(data.get('reference')||''),receivedAt:String(data.get('receivedAt')||''),note:String(data.get('note')||'')});}
   else if(kind==='void'){const data=new FormData(form);await finVoidInvoice(form.dataset.id,String(data.get('reason')||''));}
-  else if(kind==='invite'){const data=new FormData(form),state=finInviteFormState();state.values={name:String(data.get('name')||''),email:String(data.get('email')||''),dashboard:String(data.get('dashboard')||''),jobTitle:String(data.get('jobTitle')||''),assistant:data.get('assistant')==='on',dialer:data.get('dialer')==='on'};await finSubmitInvite();}
+  else if(kind==='invite'){const data=new FormData(form),state=finInviteFormState();state.values={name:String(data.get('name')||''),email:String(data.get('email')||''),phone:String(data.get('phone')||''),dashboard:String(data.get('dashboard')||''),jobTitle:String(data.get('jobTitle')||''),assistant:data.get('assistant')==='on',dialer:data.get('dialer')==='on'};await finSubmitInvite();}
   else if(kind==='email'){const c=finComposeState();for(const key of ['to','subject','body']){const field=form.querySelector(`[data-fin-mail="${key}"]`);if(field)c.values[key]=field.value;}await finSendEmail();}
  });
 }

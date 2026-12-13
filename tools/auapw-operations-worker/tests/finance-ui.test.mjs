@@ -262,7 +262,7 @@ test('administrators get an Invite by email card above the user tools; the one-t
   const post = posts(calls).find(([path]) => path === '/api/invites');
   // Assistant and Sales Dialer stay on unless the administrator switches them off on the form.
   assert.deepEqual(post[1].body, { requestId, name: 'New Agent', email: 'new@example.invalid', dashboard: 'finance', jobTitle: '', assistant: true, dialer: true });
-  assert.match(card, /starts on Limited access|start[s]? on Limited access/); assert.match(card, /data-fin="invite-suggest"/);
+  assert.match(card, /starts on Limited access|start[s]? on Limited access/); assert.match(card, /data-fin="invite-suggest"/); assert.match(card, /id="fin-invite-phone"[^>]*type="tel"/);
   const after = $('[data-fin-invites]').innerHTML;
   assert.match(after, /Email sending isn't connected yet/); assert.match(after, /shown only now/);
   assert.ok(after.includes(`value="${created.link}" data-fin-invite-link`)); assert.match(after, /readonly/); assert.match(after, /data-fin="invite-copy"/);

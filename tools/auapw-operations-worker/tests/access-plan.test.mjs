@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { dialerAllowed, listDialerAccess, saveDialerAccess, suggestInvite, ruleSuggestion, phoneOnOwnRecords } from '../src/access-plan.js';
-import { createInvite, acceptInvite } from '../src/invites.js';
+import { createInvite, acceptInvite, listInvites } from '../src/invites.js';
 import { commsStatus, justcallSendText, justcallActivity, commsMeta, normalizePhone } from '../src/comms.js';
 
 // Synthetic accounts, addresses and numbers only.
@@ -155,4 +155,25 @@ test('a Limited agent sees call and text history only for numbers on their own r
   assert.equal((await justcallActivity(f.env, limited, new URLSearchParams({ phone: '+1 555 555 0123' }))).phone, '+15555550123');
   await rejects(justcallActivity(f.env, limited, new URLSearchParams({ phone: '+1 555 555 0199' })), 403, 'COMMS_FORBIDDEN');
   await rejects(justcallSendText(f.env, limited, { requestId: crypto.randomUUID(), to: '+15555550199', body: 'Hello' }), 403, 'COMMS_FORBIDDEN');
+});
+
+test('an invitation can carry a phone number, which is saved to the new account; the email still signs in', async t => {
+  const f = fixture(t);
+  await rejects(createInvite(f.env, ADMIN, { requestId: crypto.randomUUID(), name: 'Phone Agent', email: 'phone@example.invalid', phone: 'call me', dashboard: 'sales' }, { origin: ORIGIN }), 400);
+  const made = await createInvite(f.env, ADMIN, { requestId: crypto.randomUUID(), name: 'Phone Agent', email: 'phone@example.invalid', phone: '(555) 555-0142', dashboard: 'sales' }, { origin: ORIGIN });
+  assert.equal(made.email.status, 'not_configured', 'no email secrets in the test, so nothing is sent');
+  assert.match(made.link, /\/invite#[a-f0-9]{64}$/, 'the one-time link is returned to copy');
+  assert.equal((await listInvites(f.env, ADMIN)).rows.find(r => r.id === made.invite.id).phone, '+15555550142');
+  await acceptInvite(f.env, { token: made.link.split('#')[1], password: 'Gearbox-Orbit-58' });
+  const account = f.identity.prepare("SELECT email,phone,role FROM users WHERE email='phone@example.invalid'").get();
+  assert.deepEqual({ ...account }, { email: 'phone@example.invalid', phone: '+15555550142', role: 'sales' });
+  const plain = await createInvite(f.env, ADMIN, { requestId: crypto.randomUUID(), name: 'Mail Agent', email: 'mail@example.invalid', dashboard: 'support' }, { origin: ORIGIN });
+  await acceptInvite(f.env, { token: plain.link.split('#')[1], password: 'Gearbox-Orbit-58' });
+  assert.equal(f.identity.prepare("SELECT phone FROM users WHERE email='mail@example.invalid'").get().phone, '', 'no phone given keeps it empty');
+});
+
+test('a phone number on an invitation needs the schema first, so it is never lost', async t => {
+  const f = fixture(t, { schema: false });
+  await rejects(createInvite(f.env, ADMIN, { requestId: crypto.randomUUID(), name: 'Phone Agent', email: 'phone@example.invalid', phone: '+15555550142', dashboard: 'sales' }, { origin: ORIGIN }), 503, 'INVITE_STORAGE_UNAVAILABLE');
+  assert.equal(f.ops.prepare('SELECT COUNT(*) AS n FROM ops_user_invites').get().n, 0);
 });

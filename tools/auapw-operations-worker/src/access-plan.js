@@ -101,6 +101,17 @@ export async function suggestInvite(env,user,input){
  return answer('','none','No clear match. Pick the dashboard yourself.');
 }
 
+/** Saves the invitation's phone number (+E.164). Requires the table, since the number would otherwise be lost. */
+export async function saveInvitePhone(env,inviteId,phone){
+ if(!phone)return;
+ try{await env.OPS.prepare('INSERT OR REPLACE INTO ops_invite_contacts(invite_id,phone,created_at) VALUES(?,?,?)').bind(inviteId,phone,new Date().toISOString()).run();}
+ catch(error){if(missingTable(error))issue('Apply access-plan-schema.sql again before adding a phone number to an invitation.',503,'ACCESS_PLAN_UNAVAILABLE');throw error;}
+}
+/** The invitation's phone number, or '' when none was given or the table is not set up. */
+export async function readInvitePhone(env,inviteId){
+ try{return (await env.OPS.prepare('SELECT phone FROM ops_invite_contacts WHERE invite_id=?').bind(inviteId).first())?.phone||'';}
+ catch(error){if(missingTable(error))return '';throw error;}
+}
 /** Reads the optional invitation choices. Missing values keep today's behaviour: assistant and dialer on. */
 export function inviteOptions(input){
  const out={assistant:true,dialer:true,jobTitle:''};
