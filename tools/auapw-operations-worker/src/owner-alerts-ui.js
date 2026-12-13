@@ -2,7 +2,7 @@
    (SMS delivery state, report preview, escalations and send history), the System health check and
    the per-agent Shift reports for managers. Values of secrets and phone numbers never reach the page. */
 const OWN={epoch:0,busy:false};
-const OWN_VIEWS=[['alerts','Owner alerts'],['health','System health'],['shifts','Shift reports']];
+const OWN_VIEWS=[['daily','Daily report'],['alerts','Owner alerts'],['health','System health'],['shifts','Shift reports']];
 const OWN_TEAMS={sales:'Sales',support:'Support',buying:'Buying',shipping:'Shipping'};
 const OWN_KINDS={report:'Scheduled report',escalation:'Urgent escalation',test:'Sent by you'};
 const OWN_REASONS={'':'',not_configured:'Secrets missing',timeout:'Timed out',network:'Network error',provider_error:'JustCall error',daily_limit:'Daily limit reached',escalation_daily_limit:'Escalation limit reached',min_gap:'Too soon after the last SMS'};
@@ -49,6 +49,7 @@ async function renderOwnerWorkspace({view,params,requestId}){
  if(view==='shifts')return renderOwnerShifts(current,params);
  if(!ownerCanManage()){$('#page').innerHTML=pageHeader('Not available','Owner alerts and the system health check are for administrators.','','OWNER TOOLS');return;}
  if(view==='health')return renderOwnerHealth(current);
+ if(view==='daily')return renderOwnerDaily(current,params);
  return renderOwnerAlerts(current);
 }
 function ownReportTiles(r){
@@ -101,15 +102,42 @@ async function renderOwnerShifts(current,params){
  $('[data-own-day]')?.addEventListener('submit',event=>{event.preventDefault();const value=event.target.elements.day.value;if(value)navigate('owner/shifts?day='+encodeURIComponent(value));});
 }
 
+
+/* ---------- Daily report: Admin Popat's morning report to the owner, and the phone report setup ---------- */
+const OWN_SEND={sent:['Sent','good'],failed:['Failed','bad'],skipped:['Not sent','warn'],pending:['Waiting','blue']};
+const OWN_SEND_REASON={'':'',not_configured:'Not set up',late:'Too late in the day',timeout:'Timed out',network:'Network error',provider_error:'Provider error'};
+function ownSendState(value,reason){const [label,kind]=OWN_SEND[value]||[human(value||''),''];return ownState(label+(reason&&OWN_SEND_REASON[reason]!==undefined&&OWN_SEND_REASON[reason]?' · '+OWN_SEND_REASON[reason]:''),kind);}
+function ownHourLabel(hour){const h=Number(hour)||0;return `${h%12||12}:00 ${h<12?'AM':'PM'}`;}
+function ownDayLabel(day){try{return new Date(day+'T00:00:00Z').toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric',timeZone:'UTC'});}catch{return day;}}
+function ownSecretList(secrets){return Object.entries(secrets||{}).map(([name,state])=>`<li><code>${esc(name)}</code>${ownState(state==='configured'?'Configured':'Missing',state==='configured'?'good':'warn')}</li>`).join('');}
+async function renderOwnerDaily(current,params){
+ const day=params?.get('day')||'';
+ const [d,shown]=await Promise.all([api('/api/owner/daily'),day?api('/api/owner/daily/report?day='+encodeURIComponent(day)).catch(error=>({error:error.message})):api('/api/owner/daily/preview').catch(error=>({error:error.message}))]);if(!current())return;
+ const s=d.settings||{},dl=d.delivery||{};
+ const hours=Array.from({length:24},(_,h)=>`<option value="${h}" ${h===s.hour?'selected':''}>${esc(ownHourLabel(h))}</option>`).join('');
+ const history=(d.reports||[]).map(r=>`<tr><th scope="row"><button type="button" class="btn link" data-route="owner/daily?day=${esc(r.day)}">${esc(ownDayLabel(r.day))}</button><span>${esc(r.writtenBy||'')}</span></th><td>${ownSendState(r.sms,r.smsReason)}</td><td>${ownSendState(r.email,'')}</td><td>${esc(ownTime(r.at))}</td></tr>`).join('');
+ const report=shown&&!shown.error?shown:null;
+ const title=day?`Report for ${ownDayLabel(day)}`:'Yesterday, built just now';
+ $('#page').innerHTML=pageHeader('Daily report','Every morning Admin Popat sends you yesterday’s money, sales, team results, calls, problems and CRM changes. Call Popat’s line for a spoken report of today.','','OWNER TOOLS')+ownTabs('daily')+ownNotice(d.notice)
+ +`<section class="card own-hero"><div class="own-hero-state"><span class="own-hero-light" aria-hidden="true"></span><div><div class="eyebrow">Morning report</div><h2>${s.enabled?`Every day at ${esc(ownHourLabel(s.hour))} India time`:'Turned off'}</h2><p>${s.enabled?'Covers the business day before. Kept here, texted to you and emailed when those are set up.':'No daily report is built or sent.'}</p></div></div><div class="own-hero-actions"><label class="own-switch-row"><span class="switch"><input type="checkbox" data-own-daily="enabled" ${s.enabled?'checked':''} aria-label="Daily report"><span></span></span><span><strong>Daily report</strong><small>${s.enabled?'On':'Off'}</small></span></label><label class="own-hour">Send at<select data-own-daily="hour" aria-label="Send time, India time">${hours}</select></label><button type="button" class="btn" data-own-daily="send">${icon('mail')}Send yesterday’s report now</button></div></section>`
+ +`<div class="own-grid"><section class="card own-card own-preview"><div class="own-card-head"><h2>${esc(title)}</h2></div>${report?`<p class="own-help">${esc(report.notice||('Written by '+(report.report?.writtenBy||'Admin Popat')))}</p><figure class="own-sms"><figcaption>Text to your phone · ${esc(String((report.sms||'').length))} characters</figcaption><pre>${esc(report.sms||'')}</pre></figure><figure class="own-sms"><figcaption>Full report</figcaption><pre>${esc(report.text||'')}</pre></figure>`:ownNotice(shown?.error||'The report is unavailable.')}</section>`
+ +`<section class="card own-card"><h2>How it reaches you</h2><h3>Text (JustCall) ${ownState(dl.sms?.ready?'Ready':'Not set up',dl.sms?.ready?'good':'warn')}</h3><ul class="own-list">${ownSecretList(dl.sms?.secrets)}</ul><h3>Email (optional) ${ownState(dl.email?.ready?'Ready':'Not set up',dl.email?.ready?'good':'')}</h3><ul class="own-list">${ownSecretList(dl.email?.secrets)}</ul><h3>Phone report ${ownState(dl.voice?.ready?'Ready':'Not set up',dl.voice?.ready?'good':'warn')}</h3><ul class="own-list">${ownSecretList(dl.voice?.secrets)}</ul><p class="own-help">Phone reports need JustCall’s AI Voice Agent on Popat’s line, with a “before call” custom action that calls <code>${esc(location.origin+(dl.voice?.path||'/voice/owner-briefing'))}?phone={CallerNumber}</code> with the header <code>Authorization: Bearer</code> and the OWNER_VOICE_TOKEN value. Only your number gets a report${dl.voice?.pinRequired?', and only after your PIN':''}. Values are never shown here.</p></section></div>`
+ +`<section class="card own-card"><h2>Past reports</h2>${history?`<div class="own-table"><table><thead><tr><th>Day</th><th>Text</th><th>Email</th><th>Built</th></tr></thead><tbody>${history}</tbody></table></div>`:empty('No reports yet','The first report is built at the time you chose.','activity')}</section>`;
+ const save=async change=>{try{const result=await api('/api/owner/daily/settings',{method:'POST',body:{expectedRevision:Number(s.revision)||0,...change}});toast(result.settings.enabled?`Daily report on, at ${ownHourLabel(result.settings.hour)} India time.`:'Daily report turned off.');}catch(e){toast(e.message,true);}finally{if(current())renderOwnerDaily(current,params);}};
+ $('[data-own-daily="enabled"]')?.addEventListener('change',event=>save({enabled:event.target.checked}));
+ $('[data-own-daily="hour"]')?.addEventListener('change',event=>save({hour:Number(event.target.value)}));
+ $('[data-own-daily="send"]')?.addEventListener('click',async event=>{const button=event.currentTarget;if(button.disabled)return;button.disabled=true;try{const r=await api('/api/owner/daily/send-now',{method:'POST',body:{}});toast(r.sms==='sent'?'Report sent to your phone.':r.email==='sent'?'Report emailed to you.':'Report saved here. Text and email are not set up yet.');}catch(e){toast(e.message,true);}finally{if(current())renderOwnerDaily(current,params);}});
+}
+
 /* ---------- routing hooks (wrap the shell's router without editing it) ---------- */
 const ownBaseNormalizeRoute=normalizeRoute,ownBaseBuildNav=buildNav,ownBaseNavigate=navigate,ownBaseRenderRoute=renderRoute;
-normalizeRoute=function(route){const {path,query}=splitRoute(route);if(path==='owner')return 'owner/alerts'+(query?'?'+query:'');if(/^owner\/(alerts|health|shifts)$/.test(path))return path+(query?'?'+query:'');if(path==='admin/owner-alerts')return 'owner/alerts';if(path==='admin/health')return 'owner/health';if(path==='admin/shift-reports')return 'owner/shifts'+(query?'?'+query:'');return ownBaseNormalizeRoute(route);};
+normalizeRoute=function(route){const {path,query}=splitRoute(route);if(path==='owner')return 'owner/alerts'+(query?'?'+query:'');if(/^owner\/(daily|alerts|health|shifts)$/.test(path))return path+(query?'?'+query:'');if(path==='admin/owner-alerts')return 'owner/alerts';if(path==='admin/owner-report')return 'owner/daily'+(query?'?'+query:'');if(path==='admin/health')return 'owner/health';if(path==='admin/shift-reports')return 'owner/shifts'+(query?'?'+query:'');return ownBaseNormalizeRoute(route);};
 buildNav=function(){
  const result=ownBaseBuildNav.apply(this,arguments),nav=$('#primary-nav');
  if(nav&&S.user){
   let inner=String(nav.innerHTML||'');const item=(route,label,ico)=>`<button type="button" class="nav-item" data-route="${route}">${icon(ico)}${label}</button>`;
   let html='';if(ownerCanViewShifts()&&!inner.includes('data-route="owner/shifts"'))html+=item('owner/shifts','Shift reports','activity');
-  if(ownerCanManage()&&!inner.includes('data-route="owner/alerts"'))html+=item('owner/alerts','Owner alerts','mail')+item('owner/health','System health','shield');
+  if(ownerCanManage()&&!inner.includes('data-route="owner/alerts"'))html+=item('owner/daily','Daily report','activity')+item('owner/alerts','Owner alerts','mail')+item('owner/health','System health','shield');
   if(html){const at=inner.indexOf('data-route="settings"'),start=at<0?-1:inner.lastIndexOf('<button',at);nav.innerHTML=start<0?inner+html:inner.slice(0,start)+html+inner.slice(start);}
  }
  renderOwnerAwayToggle();return result;
