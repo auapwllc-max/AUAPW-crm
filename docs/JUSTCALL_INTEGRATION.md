@@ -5,7 +5,7 @@ Adds live webhook intake, call and text history, SMS sending and contact push to
 ## Setup
 1. `pnpm migrate:justcall` (creates `justcall_webhook_events`, `justcall_calls`, `justcall_messages`; no CRM record is changed).
 2. Keep `JUSTCALL_API_KEY` and `JUSTCALL_API_SECRET` set. The API secret also verifies webhook signatures.
-3. In JustCall, open APIs and Webhooks, then Webhook Settings, and subscribe `https://<domain>/api/webhooks/justcall` to the call events (`call.incoming`, `call.answered`, `call.missed`, `call.voicemail`, `call.completed`, `call.updated`, `jc.call_ai_generated`) and SMS events (`sms.sent`, `sms.received`, `sms.status_updated`). Optionally set `JUSTCALL_WEBHOOK_URL` to that exact URL.
+3. In JustCall, open APIs and Webhooks, then Webhook Settings, and subscribe `https://www.auapw.com/api/webhooks/justcall` to the call events (`call.incoming`, `call.answered`, `call.missed`, `call.voicemail`, `call.completed`, `call.updated`, `jc.call_ai_generated`) and SMS events (`sms.sent`, `sms.received`, `sms.status_updated`). Optionally set `JUSTCALL_WEBHOOK_URL` to that exact URL.
 
 ## Behavior
 - `POST /api/webhooks/justcall` verifies `HMAC-SHA256(secret, "{secret}|{urlencode(webhook_url)}|{type}|{timestamp}")` in constant time, de-duplicates on `request_id` inside one transaction with the data write, and returns 503 on storage failure so JustCall retries. A finished call is never moved back to ringing by a late event.

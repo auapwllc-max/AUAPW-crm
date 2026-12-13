@@ -13,7 +13,7 @@ const MODULES = [
   { href: '/admin/chats', title: 'Customer conversations', description: 'Review messages and follow up with customers.' },
   { href: '/admin/team', title: 'Team directory', description: 'Manage staff directory records. Directory entries do not grant portal access.' },
   // Preview link for the development workspace (Vercel preview URL provided)
-  { href: 'https://allusedautopartswarehousecom-git-vercel-agent-48175f-teamauapw.vercel.app/admin/development', title: 'Development (preview)', description: 'Preview workspace for development, site & settings.' },
+  { href: '/admin/development', title: 'Development (preview)', description: 'Preview workspace for development, site & settings.' },
 ] as const
 
 export function OperationsCenter({ checks }: { checks: EnvCheck[] }) {

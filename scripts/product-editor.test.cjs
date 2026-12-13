@@ -187,7 +187,7 @@ test('the actual XML feed reflects published gallery, condition, availability an
   assert.equal(response.status, 200)
   const xml = await response.text()
   assert.match(xml, /<g:condition>new<\/g:condition>/); assert.match(xml, /<g:availability>out_of_stock<\/g:availability>/)
-  assert.match(xml, /<g:image_link>https:\/\/www\.allusedautopartswarehouse\.com\/uploads\/headlight.webp<\/g:image_link>/)
+  assert.match(xml, /<g:image_link>https:\/\/www\.auapw\.com\/uploads\/headlight.webp<\/g:image_link>/)
   assert.match(xml, /<g:additional_image_link>https:\/\/images.example.test\/headlight-side.jpg<\/g:additional_image_link>/)
   assert.match(xml, /<g:custom_label_1>headlight<\/g:custom_label_1>/)
   assert.doesNotMatch(xml, /Motor Vehicle Engine Parts/)

@@ -6,7 +6,9 @@ export function isTrustedRequestOrigin(request: Request): boolean {
   const trusted = new Set(
     [
       requestOrigin,
-      'https://allusedautopartswarehouse.com',
+      'https://auapw.com',
+      'https://www.auapw.com',
+      'https://allusedautopartswarehouse.com', // kept so an admin still signed in on the old address is not locked out
       'https://www.allusedautopartswarehouse.com',
       process.env.AUAPW_PUBLIC_URL,
       process.env.BETTER_AUTH_URL,
