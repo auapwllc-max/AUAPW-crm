@@ -13,7 +13,7 @@
 // number is refused before it is sent.
 import { rank, eventStatement } from './data.js';
 import { containsCardNumber } from './pipeline.js';
-import { dialerAllowed } from './access-plan.js';
+import { dialerAllowed, phoneOnOwnRecords } from './access-plan.js';
 
 export const GMAIL_SCOPES=Object.freeze(['https://www.googleapis.com/auth/gmail.send','https://www.googleapis.com/auth/gmail.readonly']);
 export const GMAIL_STATE_COOKIE='__Host-auapw_gmail_oauth';
@@ -335,6 +335,8 @@ export function mapText(t){
 export async function justcallActivity(env,user,params){
  actor(user);needJustCall(env);
  const phone=normalizePhone(params.get('phone'));if(!phone)issue('Enter the customer phone number with country code, for example +1 555 555 0100.');
+ // Limited agents see call and text history only for customers on their own records (access plan).
+ if(!await phoneOnOwnRecords(env,user,phone,normalizePhone))issue('This number is not on any of your assigned leads, orders or customers, so its calls and texts are not shown.',403,'COMMS_FORBIDDEN');
  const [calls,texts]=await Promise.allSettled([
   justcall(env,'/calls?'+new URLSearchParams({contact_number:phone.slice(1),per_page:String(COMMS_LIMITS.calls),order:'desc',sort:'datetime'})),
   justcall(env,'/texts?'+new URLSearchParams({contact_number:phone,per_page:String(COMMS_LIMITS.texts),order:'desc',sort:'datetime'}))
@@ -384,6 +386,7 @@ export async function justcallSendText(env,user,input){
  if(!await dialerAllowed(env,user))issue('The administrator has switched off your Sales Dialer, so texts can\'t be sent from your account.',403,'COMMS_FORBIDDEN');
  const id=requestId(input.requestId),to=normalizePhone(input.to),body=clean(input.body,COMMS_LIMITS.sms+1);
  if(!to)issue('Enter the customer phone number with country code.');
+ if(!await phoneOnOwnRecords(env,user,to,normalizePhone))issue('This number is not on any of your assigned leads, orders or customers, so you can\'t text it from here.',403,'COMMS_FORBIDDEN');
  if(!body)issue('Write the text message.');
  if(body.length>COMMS_LIMITS.sms)issue(`Keep the text under ${COMMS_LIMITS.sms} characters.`);
  if(containsCardNumber([body]))issue('Never send card numbers by text. Send the payment link instead.',400,'COMMS_CARD_NUMBER');

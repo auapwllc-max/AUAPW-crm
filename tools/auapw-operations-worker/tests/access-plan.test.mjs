@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { dialerAllowed, listDialerAccess, saveDialerAccess, suggestInvite, ruleSuggestion } from '../src/access-plan.js';
+import { dialerAllowed, listDialerAccess, saveDialerAccess, suggestInvite, ruleSuggestion, phoneOnOwnRecords } from '../src/access-plan.js';
 import { createInvite, acceptInvite } from '../src/invites.js';
-import { commsStatus, justcallSendText, justcallActivity, commsMeta } from '../src/comms.js';
+import { commsStatus, justcallSendText, justcallActivity, commsMeta, normalizePhone } from '../src/comms.js';
 
 // Synthetic accounts, addresses and numbers only.
 const ADMIN = { id: 'ap-admin', name: 'Fixture Admin', role: 'admin', email: 'admin@example.invalid', is_active: 1 };
@@ -35,6 +35,7 @@ function fixture(t, { schema = true, extra = {} } = {}) {
   if (schema) files.push('access-plan-schema.sql', 'dashboards-schema.sql');
   for (const file of files) ops.exec(readFileSync(new URL('../' + file, import.meta.url), 'utf8'));
   identity.exec("CREATE TABLE users(id TEXT PRIMARY KEY,email TEXT,password_hash TEXT,name TEXT,phone TEXT,role TEXT,password_changed_at TEXT,phone_verified_at TEXT,is_active INTEGER,must_change_password INTEGER,totp_enabled INTEGER); CREATE TABLE audit_log(id TEXT,user_id TEXT,user_name TEXT,action TEXT,entity TEXT,entity_id TEXT,detail TEXT);");
+  identity.exec('CREATE TABLE parts_requests(id TEXT PRIMARY KEY,phone TEXT); CREATE TABLE orders(id TEXT PRIMARY KEY,phone TEXT); CREATE TABLE tickets(id TEXT PRIMARY KEY,phone TEXT); CREATE TABLE chat_conversations(id TEXT PRIMARY KEY,phone TEXT); CREATE TABLE contact_messages(id TEXT PRIMARY KEY,phone TEXT);');
   for (const u of [ADMIN, MANAGER, AGENT]) identity.prepare('INSERT INTO users(id,email,name,role,is_active) VALUES(?,?,?,?,1)').run(u.id, u.email, u.name, u.role);
   const db = wrap(identity);
   return { ops, identity, env: { OPS: wrap(ops), READ: db, IDENTITY: db, ...extra } };
@@ -135,4 +136,23 @@ test('Limited access covers customers, tickets, live chats, contact enquiries an
   }
   assert.equal(await limitedTo(limited, 'parts'), false, 'workspaces without a person attached keep their role rules');
   assert.equal(await limitedTo({ ...MANAGER, loadAccess: limited.loadAccess }, 'customers'), false, 'managers and the administrator always see everything');
+});
+
+test('a Limited agent sees call and text history only for numbers on their own records', async t => {
+  const f = fixture(t, { extra: JC });
+  f.ops.exec(readFileSync(new URL('../manual-records-schema.sql', import.meta.url), 'utf8'));
+  f.identity.prepare("INSERT INTO parts_requests(id,phone) VALUES('lead-mine','(555) 555-0123'),('lead-other','555 555 0199')").run();
+  f.ops.prepare("INSERT INTO record_state(module,record_id,status,assigned_to,updated_at) VALUES('leads','lead-mine','new',?,?)").run(AGENT.id, new Date().toISOString());
+  const access = level => ({ ...AGENT, loadAccess: async () => ({ accessLevel: level, assistantEnabled: true }) });
+  const limited = access('limited');
+  assert.equal(await phoneOnOwnRecords(f.env, limited, '+15555550123', normalizePhone), true, 'a number on their own lead');
+  assert.equal(await phoneOnOwnRecords(f.env, limited, '+15555550199', normalizePhone), false, 'a number on someone else\'s lead');
+  assert.equal(await phoneOnOwnRecords(f.env, access('all'), '+15555550199', normalizePhone), true, 'All access is not limited');
+  assert.equal(await phoneOnOwnRecords(f.env, { ...MANAGER, loadAccess: limited.loadAccess }, '+15555550199', normalizePhone), true, 'managers are never limited');
+  assert.equal(await phoneOnOwnRecords(f.env, AGENT, '+15555550199', normalizePhone), true, 'no access lookup keeps today\'s behaviour');
+  const original = globalThis.fetch; t.after(() => { globalThis.fetch = original; });
+  globalThis.fetch = async () => new Response(JSON.stringify({ data: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  assert.equal((await justcallActivity(f.env, limited, new URLSearchParams({ phone: '+1 555 555 0123' }))).phone, '+15555550123');
+  await rejects(justcallActivity(f.env, limited, new URLSearchParams({ phone: '+1 555 555 0199' })), 403, 'COMMS_FORBIDDEN');
+  await rejects(justcallSendText(f.env, limited, { requestId: crypto.randomUUID(), to: '+15555550199', body: 'Hello' }), 403, 'COMMS_FORBIDDEN');
 });

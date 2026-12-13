@@ -121,3 +121,43 @@ export async function readInviteOptions(env,inviteId){
  catch(error){if(!missingTable(error))throw error;}
  return {assistant:true,dialer:true,saved:false};
 }
+
+/* ---------- Call and text history for Limited agents ---------- */
+
+// Record workspaces that hold a customer phone number, and their source tables.
+const PHONE_TABLES=Object.freeze({leads:'parts_requests',orders:'orders',tickets:'tickets',chats:'chat_conversations',contacts:'contact_messages',customers:'users'});
+const PHONE_MODULES=Object.freeze(Object.keys(PHONE_TABLES));
+
+/**
+ * True when a Limited agent may see JustCall history for this number: the number must be on a lead, order,
+ * ticket, live chat, contact enquiry or customer assigned to them (or held in their team queue). Agents with
+ * All access, managers and the administrator are not limited. `normalize` turns any stored number into +E.164.
+ */
+export async function phoneOnOwnRecords(env,user,phone,normalize){
+ if(typeof user?.loadAccess!=='function'||['manager','admin'].includes(user.role))return true;
+ if((await user.loadAccess()).accessLevel!=='limited')return true;
+ if(!phone)return false;
+ const marks=PHONE_MODULES.map(()=>'?').join(',');
+ let assigned;
+ try{assigned=(await env.OPS.prepare(`SELECT module,record_id FROM record_state WHERE assigned_to=? AND module IN (${marks}) LIMIT 5001`).bind(String(user.id),...PHONE_MODULES).all()).results||[];}
+ catch{issue('Your assigned records could not be checked. Try again in a moment.',503,'ACCESS_PLAN_UNAVAILABLE');}
+ try{assigned=assigned.concat((await env.OPS.prepare(`SELECT module,record_id FROM ops_handoff_steps WHERE assigned_to=? AND status='assigned' AND module IN (${marks}) LIMIT 5001`).bind(String(user.id),...PHONE_MODULES).all()).results||[]);}
+ catch(error){if(!missingTable(error))issue('Your assigned records could not be checked. Try again in a moment.',503,'ACCESS_PLAN_UNAVAILABLE');}
+ const byModule=new Map();
+ for(const row of assigned){const id=String(row.record_id);if(!byModule.has(row.module))byModule.set(row.module,new Set());byModule.get(row.module).add(id);}
+ const matches=list=>list.some(value=>normalize(value)===phone);
+ for(const [module,ids] of byModule){
+  const all=[...ids],manual=all.filter(id=>/^manual-(lead|order):/i.test(id)),source=all.filter(id=>!/^manual-(lead|order):/i.test(id));
+  if(source.length){
+   const where=module==='customers'?"AND role='customer'":'';
+   const found=(await env.READ.prepare(`SELECT phone FROM "${PHONE_TABLES[module]}" WHERE id IN (SELECT value FROM json_each(?)) ${where}`).bind(JSON.stringify(source)).all()).results||[];
+   if(matches(found.map(r=>r.phone)))return true;
+  }
+  if(manual.length){
+   let found=[];
+   try{found=(await env.OPS.prepare("SELECT json_extract(record_json,'$.phone') AS phone FROM ops_manual_records WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(manual)).all()).results||[];}catch(error){if(!missingTable(error))throw error;}
+   if(matches(found.map(r=>r.phone)))return true;
+  }
+ }
+ return false;
+}
