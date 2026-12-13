@@ -48,7 +48,7 @@ export async function workControls(env, userIds) {
   const map = new Map();
   for (const id of JSON.parse(ids)) {
     const limit = limits?.find(row => row.user_id === id), work = open?.find(row => row.user_id === id), level = access?.find(row => row.user_id === id);
-    map.set(id, { maxOpen: limit ? Number(limit.max_open) : null, limitRevision: limit ? Number(limit.revision) : 0, openWork: work ? Number(work.open_work) : null, accessLevel: level?.access_level || 'all', assistantEnabled: level ? Number(level.assistant_enabled) === 1 : true, accessRevision: level ? Number(level.revision) : 0 });
+    map.set(id, { maxOpen: limit ? Number(limit.max_open) : null, limitRevision: limit ? Number(limit.revision) : 0, openWork: work ? Number(work.open_work) : null, accessLevel: level?.access_level || (access ? DEFAULT_ACCESS : 'all'), assistantEnabled: level ? Number(level.assistant_enabled) === 1 : true, accessRevision: level ? Number(level.revision) : 0 });
   }
   return { ready: limits !== null && access !== null, byUser: map };
 }
@@ -77,12 +77,15 @@ export async function saveWorkLimit(env, user, input, { verifySession } = {}) {
 }
 
 /* ---------- access level and assistant switch ---------- */
+/** Agents (sales and staff roles) with no saved access level see only their own work: Limited. An administrator can
+ * switch any person to All on My team. Until dashboards-schema.sql is applied everyone keeps All. */
+export const DEFAULT_ACCESS = 'limited';
 /** Gives the signed-in user a lazy access lookup, read only when a record or assistant route needs it (so a
- * refused request still makes no database call). Missing storage or no row means All with the assistant on. */
+ * refused request still makes no database call). Missing storage means All; no saved row means DEFAULT_ACCESS. The assistant is on unless switched off. */
 export function withMemberAccess(env, user) {
   if (!user?.id || rank(user) >= 3) return user;
   let pending = null;
-  return { ...user, loadAccess() { return pending ??= optional(env.OPS, 'SELECT access_level,assistant_enabled FROM ops_member_access WHERE user_id=?', [user.id]).then(rows => { const row = rows?.[0]; return row ? { accessLevel: row.access_level === 'limited' ? 'limited' : 'all', assistantEnabled: Number(row.assistant_enabled) === 1 } : { accessLevel: 'all', assistantEnabled: true }; }); } };
+  return { ...user, loadAccess() { return pending ??= optional(env.OPS, 'SELECT access_level,assistant_enabled FROM ops_member_access WHERE user_id=?', [user.id]).then(rows => { const row = rows?.[0]; return row ? { accessLevel: row.access_level === 'limited' ? 'limited' : 'all', assistantEnabled: Number(row.assistant_enabled) === 1 } : { accessLevel: rows ? DEFAULT_ACCESS : 'all', assistantEnabled: true }; }); } };
 }
 export async function assistantAllowed(user) { return typeof user?.loadAccess === 'function' ? (await user.loadAccess()).assistantEnabled : true; }
 export async function requireAssistant(user) { if (!(await assistantAllowed(user))) { const error = new Error('Your assistant is turned off. An administrator can turn it on in My team.'); error.status = 403; error.code = 'OVERSIGHT_ASSISTANT_OFF'; error.oversight = true; throw error; } }
