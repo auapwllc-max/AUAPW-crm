@@ -64,8 +64,10 @@ CREATE INDEX IF NOT EXISTS justcall_messages_phone_idx ON public.justcall_messag
 -- Alerts already texted to the owner from the AI line, so a repeat run never texts the same event twice.
 CREATE TABLE IF NOT EXISTS public.justcall_alerts_sent (
   alert_key TEXT PRIMARY KEY,
-  sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  delivered_at TIMESTAMPTZ
 );
+ALTER TABLE public.justcall_alerts_sent ADD COLUMN IF NOT EXISTS delivered_at TIMESTAMPTZ;
 
 -- Email sent by staff from a lead or order screen. Replies are not read; this is a send log.
 CREATE TABLE IF NOT EXISTS public.crm_staff_emails (
@@ -76,6 +78,10 @@ CREATE TABLE IF NOT EXISTS public.crm_staff_emails (
   body TEXT NOT NULL,
   sent_by TEXT NOT NULL,
   provider_id TEXT,
+  send_key TEXT,
   sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE public.crm_staff_emails ADD COLUMN IF NOT EXISTS send_key TEXT;
+-- One history row per logical send, so a retry after a lost response is not logged twice.
+CREATE UNIQUE INDEX IF NOT EXISTS crm_staff_emails_send_key_idx ON public.crm_staff_emails(send_key);
 CREATE INDEX IF NOT EXISTS crm_staff_emails_to_idx ON public.crm_staff_emails(to_key, sent_at DESC);

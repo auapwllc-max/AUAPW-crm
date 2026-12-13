@@ -21,12 +21,12 @@ export const emailKey = (address: string) => address.trim().toLowerCase()
 export async function sendStaffEmail(input: z.infer<typeof sendEmailSchema>, staff: { email: string }, deps: { client?: Queryable; send?: typeof sendReactEmail } = {}) {
   const client = deps.client || (pool as unknown as Queryable), send = deps.send || sendReactEmail
   const react = createElement('div', null, input.body.split(/\r?\n/).map((line, index) => createElement(Text, { key: index, style: { margin: '0 0 8px', whiteSpace: 'pre-wrap' } }, line || ' ')))
-  const result = await send({ to: input.to, subject: input.subject, react, replyTo: staff.email, tags: [{ name: 'kind', value: 'staff_email' }], logErrors: false,
-    // The key is scoped to one logical send (requestId), so a retry of the same draft cannot email the customer twice, while a deliberate new send of identical text still goes out.
-    idempotencyKey: `staff-email-${createHash('sha256').update(JSON.stringify([staff.email.toLowerCase(), input.requestId, emailKey(input.to), input.subject, input.body])).digest('hex').slice(0, 48)}` })
+  // The key is scoped to one logical send (requestId), so a retry of the same draft cannot email the customer twice, while a deliberate new send of identical text still goes out.
+  const sendKey = `staff-email-${createHash('sha256').update(JSON.stringify([staff.email.toLowerCase(), input.requestId, emailKey(input.to), input.subject, input.body])).digest('hex').slice(0, 48)}`
+  const result = await send({ to: input.to, subject: input.subject, react, replyTo: staff.email, tags: [{ name: 'kind', value: 'staff_email' }], logErrors: false, idempotencyKey: sendKey })
   if (!result.ok) throw Object.assign(new Error(result.error === 'RESEND_API_KEY is not set in Vercel' ? 'Email sending is not set up yet (RESEND_API_KEY).' : 'The email was not sent.'), { status: 502 })
   // The email is already accepted by the provider. A history failure must not look like a failed send.
-  try { await client.query('INSERT INTO public.crm_staff_emails(to_email,to_key,subject,body,sent_by,provider_id) VALUES($1,$2,$3,$4,$5,$6)', [input.to, emailKey(input.to), input.subject, input.body, staff.email, result.providerId ?? null]) }
+  try { await client.query('INSERT INTO public.crm_staff_emails(to_email,to_key,subject,body,sent_by,provider_id,send_key) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (send_key) DO NOTHING', [input.to, emailKey(input.to), input.subject, input.body, staff.email, result.providerId ?? null, sendKey]) }
   catch { return { id: result.providerId ?? null, logged: false } }
   return { id: result.providerId ?? null, logged: true }
 }

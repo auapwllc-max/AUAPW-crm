@@ -2,6 +2,8 @@ import { sendSms } from '@/lib/justcall-api'
 
 type Queryable = { query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[]; rowCount?: number | null }> }
 type Env = Record<string, string | undefined>
+/** A claim only holds an event for this long. If a sweep dies before its text is confirmed, the next sweep after the lease picks the event up again. */
+const CLAIM_MINUTES = 15
 const E164 = /^\+[1-9]\d{6,14}$/
 export type AlertEvent = { key: string; kind: 'missed' | 'voicemail' | 'unanswered_text'; who: string }
 
@@ -11,14 +13,14 @@ export async function findAlertEvents(client: Queryable, lookbackHours: number, 
     `SELECT call_id, contact_name, contact_number, call_type, voicemail_transcription FROM public.justcall_calls
      WHERE live_state='ended' AND coalesce(started_at,created_at) > NOW() - make_interval(hours => $1::int)
        AND (call_type='missed' OR call_type='voicemail' OR voicemail_transcription IS NOT NULL)
-       AND NOT EXISTS (SELECT 1 FROM public.justcall_alerts_sent x WHERE x.alert_key = 'call:' || justcall_calls.call_id)
+       AND NOT EXISTS (SELECT 1 FROM public.justcall_alerts_sent x WHERE x.alert_key = 'call:' || justcall_calls.call_id AND (x.delivered_at IS NOT NULL OR x.sent_at > NOW() - make_interval(mins => ${CLAIM_MINUTES})))
      ORDER BY coalesce(started_at,created_at) DESC LIMIT 500`, [lookbackHours])
   const texts = await client.query(
     `SELECT m.message_key, m.contact_name, m.contact_number FROM public.justcall_messages m
      WHERE m.medium='sms' AND lower(coalesce(m.direction,'')) IN ('incoming','inbound')
        AND m.sent_at > NOW() - make_interval(mins => $1::int * 60 + $2::int) AND m.sent_at < NOW() - make_interval(mins => $2::int)
        AND NOT EXISTS (SELECT 1 FROM public.justcall_messages o WHERE o.phone_key=m.phone_key AND lower(coalesce(o.direction,'')) IN ('outgoing','outbound') AND o.sent_at > m.sent_at)
-       AND NOT EXISTS (SELECT 1 FROM public.justcall_alerts_sent x WHERE x.alert_key = 'text:' || m.message_key)
+       AND NOT EXISTS (SELECT 1 FROM public.justcall_alerts_sent x WHERE x.alert_key = 'text:' || m.message_key AND (x.delivered_at IS NOT NULL OR x.sent_at > NOW() - make_interval(mins => ${CLAIM_MINUTES})))
      ORDER BY m.sent_at DESC LIMIT 500`, [lookbackHours, quietMinutes])
   const label = (name: unknown, number: unknown) => String(name || number || 'unknown caller').slice(0, 40)
   return [
@@ -36,8 +38,8 @@ export function composeAlert(events: AlertEvent[]) {
 }
 
 /** Texts the owner from the AI line about new missed calls, voicemails and unanswered texts.
- *  Disabled unless JUSTCALL_AI_LINE and JUSTCALL_ALERT_TO are set. Each event is claimed once before sending
- *  and released again if the text fails, so a retry sends it and a repeat never duplicates it. */
+ *  Disabled unless JUSTCALL_AI_LINE and JUSTCALL_ALERT_TO are set. Each event is claimed for a short lease before sending,
+ *  marked delivered once a text is accepted, and released if every text fails. A sweep that dies mid-send leaves only an expiring claim, so the next sweep retries it. */
 export async function runAlertSweep(client: Queryable, deps: { env?: Env; send?: typeof sendSms } = {}) {
   const env = deps.env || process.env, send = deps.send || sendSms
   const line = env.JUSTCALL_AI_LINE?.trim(), recipients = [...new Set((env.JUSTCALL_ALERT_TO || '').split(',').map(v => v.trim()).filter(Boolean))].slice(0, 5)
@@ -46,7 +48,10 @@ export async function runAlertSweep(client: Queryable, deps: { env?: Env; send?:
   const lookback = Math.min(168, Math.max(1, Number.parseInt(env.JUSTCALL_ALERT_LOOKBACK_HOURS || '24', 10) || 24))
   const found = await findAlertEvents(client, lookback)
   if (!found.length) return { status: 'quiet' as const, alerted: 0 }
-  const claimed = await client.query('INSERT INTO public.justcall_alerts_sent(alert_key) SELECT unnest($1::text[]) ON CONFLICT DO NOTHING RETURNING alert_key', [found.map(e => e.key)])
+  const claimed = await client.query(`INSERT INTO public.justcall_alerts_sent(alert_key) SELECT unnest($1::text[])
+     ON CONFLICT (alert_key) DO UPDATE SET sent_at = NOW()
+     WHERE justcall_alerts_sent.delivered_at IS NULL AND justcall_alerts_sent.sent_at <= NOW() - make_interval(mins => ${CLAIM_MINUTES})
+     RETURNING alert_key`, [found.map(e => e.key)])
   const claimedKeys = new Set(claimed.rows.map(r => String(r.alert_key)))
   const fresh = found.filter(e => claimedKeys.has(e.key))
   if (!fresh.length) return { status: 'quiet' as const, alerted: 0 }
@@ -58,5 +63,7 @@ export async function runAlertSweep(client: Queryable, deps: { env?: Env; send?:
     const first = results.find(r => r.status === 'rejected') as PromiseRejectedResult | undefined
     return { status: 'send_failed' as const, alerted: 0, error: first?.reason instanceof Error ? first.reason.message : 'Text could not be sent.' }
   }
+  // Confirmed: from now on these events are never texted again.
+  await client.query('UPDATE public.justcall_alerts_sent SET delivered_at = NOW() WHERE alert_key = ANY($1::text[])', [fresh.map(e => e.key)])
   return { status: 'sent' as const, alerted: fresh.length, recipients: delivered, failedRecipients: recipients.length - delivered }
 }

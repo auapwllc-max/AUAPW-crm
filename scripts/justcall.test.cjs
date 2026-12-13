@@ -191,12 +191,13 @@ test('a first-seen call.exits_queue is live (ringing), not ended', () => {
 
 const alerts = load('lib/justcall-alerts.ts', { '@/lib/justcall-api': api })
 const fakeDb = (calls, texts, alreadyClaimed = []) => {
-  const claimed = new Set(alreadyClaimed), log = []
-  return { log, claimed, query: async (sql, params) => {
+  const claimed = new Set(alreadyClaimed), delivered = new Set(), expired = new Set(), log = []
+  return { log, claimed, delivered, expired, query: async (sql, params) => {
     log.push(sql)
     if (/FROM public\.justcall_calls/.test(sql)) return { rows: calls }
     if (/FROM public\.justcall_messages/.test(sql)) return { rows: texts }
-    if (/INSERT INTO public\.justcall_alerts_sent/.test(sql)) { const fresh = params[0].filter(k => !claimed.has(k)); fresh.forEach(k => claimed.add(k)); return { rows: fresh.map(alert_key => ({ alert_key })) } }
+    if (/INSERT INTO public\.justcall_alerts_sent/.test(sql)) { const fresh = params[0].filter(k => !claimed.has(k) || (expired.has(k) && !delivered.has(k))); fresh.forEach(k => claimed.add(k)); return { rows: fresh.map(alert_key => ({ alert_key })) } }
+    if (/UPDATE public\.justcall_alerts_sent SET delivered_at/.test(sql)) { params[0].forEach(k => delivered.add(k)); return { rows: [] } }
     if (/DELETE FROM public\.justcall_alerts_sent/.test(sql)) { params[0].forEach(k => claimed.delete(k)); return { rows: [] } }
     throw new Error('unexpected query')
   } }
@@ -303,4 +304,28 @@ test('account analytics validates the range, sends the JustCall query, and passe
   await assert.rejects(api.getAccountAnalytics({ from: '2026-12-01', to: '2026-12-07' }, { env: {}, fetcher }), e => e.status === 503)
   const route = require('node:fs').readFileSync('app/api/admin/justcall/route.ts', 'utf8')
   assert.match(route, /view'\) === 'analytics'/); assert.ok(route.indexOf('getAdminSession()') < route.indexOf("'analytics'"))
+})
+
+test('an alert claim expires if a sweep dies before its text is confirmed, but a delivered alert is never repeated', async () => {
+  const sent = [], db = fakeDb(calls, texts), send = async i => { sent.push(i.body); return { id: '1' } }
+  // A sweep claimed the events and died before sending: nothing is delivered yet.
+  await db.query('INSERT INTO public.justcall_alerts_sent', [['call:1', 'call:2', 'text:m1']])
+  assert.equal((await alerts.runAlertSweep(db, { env, send })).status, 'quiet'); assert.equal(sent.length, 0, 'an active claim must not be taken over')
+  db.expired.add('call:1'); db.expired.add('call:2'); db.expired.add('text:m1')
+  const resumed = await alerts.runAlertSweep(db, { env, send })
+  assert.equal(resumed.status, 'sent'); assert.equal(sent.length, 1, 'the interrupted events are texted once the lease has expired')
+  assert.deepEqual([...db.delivered].sort(), ['call:1', 'call:2', 'text:m1'])
+  assert.equal((await alerts.runAlertSweep(db, { env, send })).status, 'quiet'); assert.equal(sent.length, 1, 'delivered events are never repeated, even after the lease')
+  const src = require('node:fs').readFileSync('lib/justcall-alerts.ts', 'utf8')
+  assert.match(src, /delivered_at IS NOT NULL OR x\.sent_at > NOW\(\)/)
+})
+
+test('a retried email send writes one history row', async () => {
+  const email = load('lib/staff-email.ts', { 'server-only': {}, react: require('react'), '@react-email/components': { Text: 'p' }, '@/lib/db': { pool: {} }, '@/lib/mailer': {}, zod: require('zod') })
+  const seen = new Set(), client = { query: async (sql, params) => { assert.match(sql, /ON CONFLICT \(send_key\) DO NOTHING/); seen.add(params[6]); return { rows: [] } } }
+  const input = { action: 'send_email', requestId: '33333333-3333-4333-8333-333333333333', to: 'a@b.co', subject: 'Hi', body: 'x' }
+  for (let i = 0; i < 2; i++) await email.sendStaffEmail(input, { email: 's@a.com' }, { client, send: async o => { return { ok: true, providerId: 'p' } } })
+  assert.equal(seen.size, 1, 'both attempts carry the same send key')
+  const sql = require('node:fs').readFileSync('scripts/justcall.sql', 'utf8')
+  assert.match(sql, /UNIQUE INDEX IF NOT EXISTS crm_staff_emails_send_key_idx/); assert.match(sql, /delivered_at TIMESTAMPTZ/)
 })
