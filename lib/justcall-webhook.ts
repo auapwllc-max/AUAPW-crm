@@ -133,7 +133,7 @@ function utcTimestamp(date: unknown, time: unknown): string | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString()
 }
 function liveState(type: string): LiveCallState | null {
-  if (type === 'call.incoming' || type === 'call.initiated' || type === 'call.enters_queue') return 'ringing'
+  if (type === 'call.incoming' || type === 'call.initiated' || type === 'call.enters_queue' || type === 'call.exits_queue') return 'ringing' // leaving the queue means the call is being connected; a first-seen exit must not be stored as ended
   if (type === 'call.answered') return 'in_progress'
   if (type === 'call.missed' || type === 'call.voicemail' || type === 'call.completed') return 'ended'
   return null

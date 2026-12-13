@@ -183,3 +183,8 @@ test('late ringing never regresses answered calls, SID reconciliation is seriali
   const panel = require('node:fs').readFileSync('components/admin/justcall-panel.tsx', 'utf8')
   assert.match(panel, /startsWith\('\+'\)\) return digits\.length/)
 })
+
+test('a first-seen call.exits_queue is live (ringing), not ended', () => {
+  const src = require('node:fs').readFileSync('lib/justcall-webhook.ts', 'utf8')
+  assert.match(src, /call\.exits_queue'\) return 'ringing'/)
+})
