@@ -129,3 +129,24 @@ async function handleFlowShipAction(action) {
 }
 async function handleFlowDisputeChange(select) { const row = teamQueueRowById(select.dataset.flowDispute); if (!row || TEAM_QUEUE.busy) return; await sendFlow(row, 'stage', { stage: row.stage, dispute: select.value }, 'Dispute status saved.'); }
 async function handleFlowTake(id) { const row = teamQueueRowById(id); if (!row || TEAM_QUEUE.busy) return; await sendFlow(row, 'assign', { assignedTo: S.user.id }, 'You took this order.'); }
+
+/* Agent results pages (build phase 4). */
+const AGENT_RESULTS = { owner: null };
+async function renderAgentPage(key, request) {
+  const owner = sessionIdentity(); AGENT_RESULTS.owner = owner;
+  if (key === 'list') {
+    const data = await api('/api/agents'); if (request !== S.request || owner !== sessionIdentity()) return;
+    const rows = data.rows.map(agent => '<tr><th scope="row"><button type="button" class="record-cell" data-route="agents/' + esc(encodeURIComponent(agent.id)) + '">' + esc(agent.name) + '</button></th><td>' + esc(agent.teamLabel || 'No team yet') + '</td><td>' + esc(human(agent.role)) + '</td><td>' + (agent.isActive ? 'Active' : 'Inactive') + '</td></tr>').join('');
+    $('#page').innerHTML = pageHeader('Agent results', 'Open an agent to see their closed orders, profit, pending and in-progress work.', '', 'MANAGERS')
+      + (rows ? '<div class="table-wrap"><table><thead><tr><th scope="col">Agent</th><th scope="col">Team</th><th scope="col">Sign-in role</th><th scope="col">Status</th></tr></thead><tbody>' + rows + '</tbody></table></div>' : empty('No agents yet', 'Sales and Staff accounts show up here.'));
+    return;
+  }
+  let id; try { id = decodeURIComponent(key); } catch { id = ''; }
+  const data = await api('/api/agents/' + encodeURIComponent(id) + '/results'); if (request !== S.request || owner !== sessionIdentity()) return;
+  const money = cents => Number.isFinite(cents) ? new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(cents / 100) : '—';
+  const tiles = [['Closed this month', data.closed.thisMonth.total], ['Closed last month', data.closed.lastMonth.total], ['Profit this month', money(data.profit?.thisMonth?.profitCents)], ['Profit last month', money(data.profit?.lastMonth?.profitCents)], ['Pending', data.pending], ['In progress', data.inProgress]];
+  const title = data.viewer === 'self' ? 'My results' : data.agent.name;
+  $('#page').innerHTML = pageHeader(title, (data.agent.teamLabel ? data.agent.teamLabel + ' team. ' : '') + 'Closed counts leads you marked Won and orders you handed to the next team.', data.viewer === 'self' ? '' : '<button type="button" class="btn" data-route="agents/list">All agents</button>', 'RESULTS')
+    + '<div class="team-tiles">' + tiles.map(([label, value]) => '<article><span>' + esc(label) + '</span><strong>' + esc(String(value)) + '</strong></article>').join('') + '</div>'
+    + '<p class="label-help">' + esc(data.profitNote) + '</p>';
+}

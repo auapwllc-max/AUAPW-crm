@@ -476,3 +476,14 @@ next team and clears who had taken it.
 
 Every change uses a revision check and writes an activity event. Source orders,
 payments and inventory are never changed.
+
+## Agent results pages (dashboard build phase 4)
+
+`GET /api/agents/me/results` (or `/api/agents/{id}/results`) shows one Sales or
+Staff agent's results: closed this month and last month (leads they marked Won
+plus orders they handed to the next team), profit this month and last month,
+pending work and work in progress. Profit is the known-cost margin from the
+agent's own monthly report, so orders without entered costs are left out. An
+agent can open only their own page; managers and the administrator can open
+every agent's page and the list at `GET /api/agents`. In the portal these are
+**My results** and **Agent results**.
