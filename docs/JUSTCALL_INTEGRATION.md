@@ -18,3 +18,7 @@ Adds live webhook intake, call and text history, SMS sending and contact push to
 - Listening in or whispering on a live call. The live board shows who is on a call.
 
 Tests: `node --test scripts/justcall.test.cjs` (mocked; no real JustCall account call is made).
+
+## Screens
+- CRM contact detail shows a "Calls and texts (JustCall)" panel for contacts with a phone number: call and text history with AI summaries, a Call (`tel:`) button, and a send-text box.
+- `/admin/live-calls` shows calls ringing or in progress and today's per-agent totals, refreshing every 15 seconds while visible.

@@ -24,6 +24,7 @@ const GROUPS = [
   { title: 'Sales & support', links: [
     { href: '/admin/order-operations', label: 'Order desk, buying & refunds', icon: ShoppingCart },
     { href: '/admin/communications', label: 'Phone & email', icon: MessageSquare },
+    { href: '/admin/live-calls', label: 'Live calls', icon: MessageSquare },
     { href: '/admin/sales', label: 'Sales dashboard', icon: ShoppingCart },
     { href: '/admin/orders', label: 'Orders', icon: ShoppingCart },
     { href: '/admin/fulfillment', label: 'Order fulfillment', icon: Package },

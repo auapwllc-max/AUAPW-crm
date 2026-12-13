@@ -41,6 +41,7 @@ function fixture(handler, options = {}) {
   const modules = {
     react, 'next/link': { __esModule: true, default: 'Link' }, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     'lucide-react': Object.fromEntries(['Plus', 'RefreshCw', 'Search', 'ClipboardList', 'Phone', 'ArrowUpRight'].map(name => [name, name])),
+    '@/components/admin/justcall-panel': { JustCallPanel: () => null },
     '@/components/ui/dialog': Object.fromEntries(['Dialog', 'DialogContent', 'DialogHeader', 'DialogTitle', 'DialogDescription'].map(name => [name, name])),
   }
   const fetch = async (url, init = {}) => {
