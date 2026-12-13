@@ -39,6 +39,7 @@ function fixture() {
   async function query(sql, args = [], source = 'pool') {
     calls.push({ sql, args, source })
     if (/pg_advisory_xact_lock/.test(sql)) return { rows: [] }
+    if (sql.includes("to_regclass('public.lead_review_settings')")) return { rows: [{ ok: false }] } // approval gate not installed in this fixture
     if (failAudit && sql.includes('INSERT INTO public.work_routing_events')) throw Error('private-audit-error')
     const binds = []
     // Keep source predicates, claims, joins, uniqueness and writes real. Only

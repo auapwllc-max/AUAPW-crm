@@ -31,6 +31,8 @@ function loadPage(kind, options = {}) {
       async getFollowupAssignments(type, ids) { calls.push(['assignments', type, ids]); return new Map() },
     },
     '@/lib/quote-product-info': { getQuoteProductInfo: async () => null },
+    '@/lib/lead-approval': { readLeadApprovals: async () => ({ available: false, required: false, approved: new Map() }) },
+    '@/app/admin/lead-approval-actions': { setLeadApprovalRule: async () => {}, approveQuoteLead: async () => {} },
     '@/components/admin/followup-filters': { FollowupFilters: 'FollowupFilters' },
     '@/components/admin/export-link': { ExportLink: 'ExportLink' },
     '@/components/admin/order-card': { OrderCard: 'OrderCard' },

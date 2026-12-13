@@ -2,7 +2,7 @@
 
 import { useId, useRef, useState, type FormEvent } from 'react'
 import Link from 'next/link'
-import { AlertCircle, CheckCircle2, Loader2, Mail, RefreshCw, ShieldCheck, UserPlus } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Loader2, Mail, RefreshCw, ShieldCheck, Sparkles, UserPlus } from 'lucide-react'
 import { STAFF_ROLES, STAFF_ROLE_LABELS, type StaffDepartmentRole } from '@/lib/staff-access'
 import type { StaffProvisioningInput, StaffProvisioningResult } from '@/lib/staff-provisioning-policy'
 import { INVITATION_LABELS } from '@/components/admin/team-user-form'
@@ -90,7 +90,11 @@ export function AssistantQuickInvite({ disabled = false }: { disabled?: boolean 
   const [busy, setBusy] = useState<'send' | 'check' | null>(null)
   const [uncertain, setUncertain] = useState(false)
   const [error, setError] = useState('')
+  const [job, setJob] = useState('')
+  const [suggesting, setSuggesting] = useState(false)
+  const [suggestNote, setSuggestNote] = useState('')
   const working = useRef(false)
+  const jobId = useId()
   const emailId = useId()
   const roleId = useId()
   const helpId = useId()
@@ -144,6 +148,25 @@ export function AssistantQuickInvite({ disabled = false }: { disabled?: boolean 
     }
   }
 
+  /** Fills the department dropdown only. The administrator still reviews it and presses Create & email invitation. */
+  async function suggest() {
+    if (locked || disabled || suggesting || job.trim().length < 2) return
+    setSuggesting(true)
+    setSuggestNote('')
+    try {
+      const response = await fetch('/api/admin/staff/suggest-role', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ description: job }) })
+      const data = await response.json().catch(() => null) as { suggestion?: { role: string; reason: string } | null; message?: string; error?: string } | null
+      if (!response.ok) throw new Error(data?.error || 'The suggestion could not be made. Choose a department by hand.')
+      if (data?.suggestion && (STAFF_ROLES as readonly string[]).includes(data.suggestion.role)) {
+        setRole(data.suggestion.role as StaffDepartmentRole)
+        setRequest(null)
+        setSuggestNote(`${data.suggestion.reason} Access stays Limited. Check it, then create the invitation.`)
+      } else setSuggestNote(data?.message || 'No department matched. Choose one by hand.')
+    } catch (failure) {
+      setSuggestNote(failure instanceof Error ? failure.message : 'The suggestion could not be made. Choose a department by hand.')
+    } finally { setSuggesting(false) }
+  }
+
   function changeEmail(value: string) {
     if (locked || disabled) return
     setEmail(value)
@@ -184,6 +207,14 @@ export function AssistantQuickInvite({ disabled = false }: { disabled?: boolean 
           <select id={roleId} name="role" value={role} disabled={disabled || locked} onChange={event => changeRole(event.target.value)} className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm disabled:opacity-60">{STAFF_ROLES.map(value => <option key={value} value={value}>{STAFF_ROLE_LABELS[value]}</option>)}</select>
         </div>
       </div>
+      {!result ? <div className="space-y-1.5">
+        <label htmlFor={jobId} className="text-sm font-semibold">Job title (optional)</label>
+        <div className="flex flex-wrap gap-2">
+          <input id={jobId} name="job" type="text" maxLength={120} value={job} disabled={disabled || locked || suggesting} onChange={event => setJob(event.target.value)} placeholder="e.g. customer support agent" className="min-w-0 flex-1 rounded-lg border border-input bg-background px-3 py-2.5 text-sm disabled:opacity-60" />
+          <button type="button" onClick={() => { void suggest() }} disabled={disabled || locked || suggesting || job.trim().length < 2} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2.5 text-sm font-medium hover:bg-muted disabled:opacity-50">{suggesting ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Sparkles className="size-4" aria-hidden="true" />}Let AI suggest department</button>
+        </div>
+        {suggestNote ? <p role="status" className="text-xs text-muted-foreground">{suggestNote}</p> : null}
+      </div> : null}
       {!result ? <div className="flex flex-wrap items-center gap-3">
         <button type="submit" disabled={disabled || Boolean(busy) || !email.trim()} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground disabled:opacity-50">{busy === 'send' ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Mail className="size-4" aria-hidden="true" />}{busy === 'send' ? 'Creating account and checking invitation…' : uncertain ? 'Retry same request' : 'Create & email invitation'}</button>
         {request ? <button type="button" disabled={Boolean(busy)} onClick={() => { void refresh() }} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2.5 text-sm font-medium hover:bg-muted disabled:opacity-50">{busy === 'check' ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="size-4" aria-hidden="true" />}Check this request</button> : null}

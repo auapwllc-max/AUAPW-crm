@@ -4,6 +4,7 @@ import Link from "next/link"
 import { useActionState } from "react"
 import { Mail, Phone } from "lucide-react"
 import { saveQuoteFollowup, type FollowupActionState } from "@/app/admin/followup-actions"
+import { approveQuoteLead } from "@/app/admin/lead-approval-actions"
 import type { QuoteLead } from "@/lib/followup"
 import { RecordWorkPanel } from "@/components/admin/record-work-panel"
 import { StatusBadge } from "@/components/admin/status-badge"
@@ -20,7 +21,7 @@ function safeInternalPath(value: string | null): string | null {
   return path
 }
 
-export function QuoteLeadCard({ lead, statuses, staffOptions, assignment, productInfo }: { lead: QuoteLead; statuses: readonly string[]; staffOptions: FollowupStaffOption[]; assignment: FollowupAssignment | null; productInfo: { name: string | null; url: string | null; priceMissing: boolean; priceEditorUrl: string | null } | null }) {
+export function QuoteLeadCard({ lead, statuses, staffOptions, assignment, productInfo, approval }: { lead: QuoteLead; statuses: readonly string[]; staffOptions: FollowupStaffOption[]; assignment: FollowupAssignment | null; productInfo: { name: string | null; url: string | null; priceMissing: boolean; priceEditorUrl: string | null } | null; approval?: { required: boolean; approvedAt: string | null } | null }) {
   const [state, action, pending] = useActionState(saveQuoteFollowup, initial)
   const vehicle = [lead.year, lead.make, lead.model].filter(Boolean).join(" ") || "Vehicle not specified"
   const location = [lead.state, lead.zip].filter(Boolean).join(" ")
@@ -168,6 +169,14 @@ export function QuoteLeadCard({ lead, statuses, staffOptions, assignment, produc
           </form>
         </div>
       </div>
+      {approval?.required ? (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
+          {approval.approvedAt
+            ? <p>Approved for follow-up · {new Date(approval.approvedAt).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}</p>
+            : <><p>Check this lead, then approve it. Until then it is not auto-assigned to a sales agent.</p>
+              <form action={approveQuoteLead}><input type="hidden" name="id" value={lead.id} /><button type="submit" className="rounded-md bg-primary px-3 py-1.5 font-semibold text-primary-foreground hover:bg-primary/90">Approve for follow-up</button></form></>}
+        </div>
+      ) : null}
       <RecordWorkPanel recordType="quote" recordId={String(lead.id)} />
     </article>
   )

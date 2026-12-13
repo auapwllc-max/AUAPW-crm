@@ -229,8 +229,11 @@ export function createWorkRoutingService(deps: Dependencies) {
           AND t.session_version=credentials.session_version AND t.session_expires_at>$3 AND t.staff_role=s.role AND t.staff_email=s.email)
         ORDER BY s.id FOR SHARE OF s,p,credentials`, [new Date(at.getTime() - WORK_PRESENCE_TTL_SECONDS * 1000).toISOString(), new Date(at.getTime() - WORK_IDLE_SECONDS * 1000).toISOString(), timestamp])).rows
       if (!eligible.length) return { checkedAt: timestamp, enabled: true, assigned: 0, limit, assignments: [] }
+      // Optional manager gate: when switched on, a lead is only auto-assigned for follow-up after an administrator approves it.
+      const gated = await client.query<Row>("SELECT to_regclass('public.lead_review_settings') IS NOT NULL AND to_regclass('public.lead_approvals') IS NOT NULL AS ok").then(async result => truth(result.rows[0]?.ok) && truth((await client.query<Row>('SELECT required FROM public.lead_review_settings WHERE id=1')).rows[0]?.required))
+      const approvedOnly = gated ? " AND EXISTS(SELECT 1 FROM public.lead_approvals ap WHERE ap.lead_id=l.id::text)" : ""
       const candidates = (await client.query<Row>(`SELECT * FROM (
-        SELECT 'quote' AS record_type,l.id::text AS record_id,l.created_at AS created_at FROM public.leads l WHERE l.status IN ${ACTIVE_QUOTES} AND NOT EXISTS(SELECT 1 FROM public.followup_assignments a WHERE a.record_type='quote' AND a.record_id=l.id::text)
+        SELECT 'quote' AS record_type,l.id::text AS record_id,l.created_at AS created_at FROM public.leads l WHERE l.status IN ${ACTIVE_QUOTES} AND NOT EXISTS(SELECT 1 FROM public.followup_assignments a WHERE a.record_type='quote' AND a.record_id=l.id::text)${approvedOnly}
         UNION ALL SELECT 'order' AS record_type,o.id::text AS record_id,o.createdat AS created_at FROM public.orders o WHERE o.status IN ${ACTIVE_ORDERS} AND NOT EXISTS(SELECT 1 FROM public.followup_assignments a WHERE a.record_type='order' AND a.record_id=o.id::text)
         UNION ALL SELECT 'chat' AS record_type,c.id AS record_id,c.created_at AS created_at FROM public.chat_conversations c WHERE c.status='open' AND NOT EXISTS(SELECT 1 FROM public.chat_assignments a WHERE a.conversation_id=c.id)
       ) candidates WHERE ($1::text IS NULL OR record_type=$1) AND ($2::text IS NULL OR record_id=$2)
