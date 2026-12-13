@@ -13,6 +13,7 @@
 // number is refused before it is sent.
 import { rank, eventStatement } from './data.js';
 import { containsCardNumber } from './pipeline.js';
+import { dialerAllowed } from './access-plan.js';
 
 export const GMAIL_SCOPES=Object.freeze(['https://www.googleapis.com/auth/gmail.send','https://www.googleapis.com/auth/gmail.readonly']);
 export const GMAIL_STATE_COOKIE='__Host-auapw_gmail_oauth';
@@ -53,7 +54,7 @@ export function normalizePhone(value){
 
 export function gmailConfigured(env){return typeof env?.GOOGLE_CLIENT_ID==='string'&&env.GOOGLE_CLIENT_ID.length>10&&typeof env?.GOOGLE_CLIENT_SECRET==='string'&&env.GOOGLE_CLIENT_SECRET.length>10;}
 export function justcallConfigured(env){return typeof env?.JUSTCALL_API_KEY==='string'&&env.JUSTCALL_API_KEY.length>4&&typeof env?.JUSTCALL_API_SECRET==='string'&&env.JUSTCALL_API_SECRET.length>4;}
-export function commsMeta(user){return {canRead:!!user?.id&&rank(user)>=1,canMonitor:!!user?.id&&rank(user)>=3};}
+export function commsMeta(user){return {canRead:!!user?.id&&rank(user)>=1,canMonitor:!!user?.id&&rank(user)>=3,canManageDialer:!!user?.id&&user.role==='admin'};}
 
 /* ---------- small crypto helpers (Web Crypto, available in Workers) ---------- */
 const enc=new TextEncoder(),dec=new TextDecoder();
@@ -86,10 +87,10 @@ export async function commsStatus(env,user,origin){
  const today=iso(Date.now()-86400e3);
  const sent=await rows(env.OPS,'SELECT channel,COUNT(*) AS n FROM ops_comms_log WHERE user_id=? AND created_at>? GROUP BY channel',[user.id,today]);
  const count=channel=>Number(sent.find(r=>r.channel===channel)?.n||0);
- const line=await savedLine(env,user),companyLine=normalizePhone(env.JUSTCALL_FROM_NUMBER);
+ const line=await savedLine(env,user),companyLine=normalizePhone(env.JUSTCALL_FROM_NUMBER),dialerOn=await dialerAllowed(env,user);
  return {
   gmail:{configured:gmailConfigured(env),connected:!!row,email:row?.email||'',connectedAt:row?.connected_at||'',lastUsedAt:row?.last_used_at||'',problem:row?.last_error||'',redirectUri:String(origin||'')+GMAIL_CALLBACK_PATH,sentToday:count('gmail')},
-  justcall:{configured:justcallConfigured(env),line,companyLineSet:!!companyLine,canText:justcallConfigured(env)&&!!(line||companyLine),dialer:JUSTCALL_DIALER,textsToday:count('sms')},
+  justcall:{configured:justcallConfigured(env),line,companyLineSet:!!companyLine,dialerAllowed:dialerOn,canText:dialerOn&&justcallConfigured(env)&&!!(line||companyLine),dialer:dialerOn?JUSTCALL_DIALER:'',textsToday:count('sms')},
   limits:COMMS_LIMITS
  };
 }
@@ -338,10 +339,11 @@ export async function justcallActivity(env,user,params){
   justcall(env,'/calls?'+new URLSearchParams({contact_number:phone.slice(1),per_page:String(COMMS_LIMITS.calls),order:'desc',sort:'datetime'})),
   justcall(env,'/texts?'+new URLSearchParams({contact_number:phone,per_page:String(COMMS_LIMITS.texts),order:'desc',sort:'datetime'}))
  ]);
+ const dialerOn=await dialerAllowed(env,user);
  return {phone,
   calls:calls.status==='fulfilled'?listOf(calls.value).map(mapCall):[],texts:texts.status==='fulfilled'?listOf(texts.value).map(mapText):[],
   problems:{calls:calls.status==='rejected'?calls.reason?.message||'Calls could not be loaded.':'',texts:texts.status==='rejected'?texts.reason?.message||'Texts could not be loaded.':''},
-  dialer:JUSTCALL_DIALER+'?'+new URLSearchParams({numbers:phone})};
+  dialer:dialerOn?JUSTCALL_DIALER+'?'+new URLSearchParams({numbers:phone}):''};
 }
 /* ---------- Call monitoring (managers and admins) ---------- */
 const MONITOR_PERIODS=Object.freeze({today:0,'7d':6,'30d':29});
@@ -379,6 +381,7 @@ export async function justcallMonitor(env,user,params){
 }
 export async function justcallSendText(env,user,input){
  actor(user);needJustCall(env);fields(input,['requestId','to','body']);
+ if(!await dialerAllowed(env,user))issue('The administrator has switched off your Sales Dialer, so texts can\'t be sent from your account.',403,'COMMS_FORBIDDEN');
  const id=requestId(input.requestId),to=normalizePhone(input.to),body=clean(input.body,COMMS_LIMITS.sms+1);
  if(!to)issue('Enter the customer phone number with country code.');
  if(!body)issue('Write the text message.');
