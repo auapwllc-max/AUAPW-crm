@@ -41,7 +41,10 @@ async function body(request,maxBytes=20000){if(Number(request.headers.get('conte
 function teamFor(key,user){const t=TEAMS.find(x=>x.key===key);if(!t)fail('Assistant team not found.',404);const min=typeof t.minRole==='number'?t.minRole:(ROLE_RANK[t.minRole]||1);requireRank(user,min);return t;}
 function visibleJob(job,user){if(!job)return false;const m=MODULES.find(x=>x.key===job.module);if(!m||!canUseModule(user,m))return false;return rank(user)>=3||job.owner_id===user.id||job.ownerId===user.id;}
 async function dispatchJob(env,id){if(env.AI_QUEUE){await env.AI_QUEUE.send({jobId:id},{contentType:'json'});return true;}return false;}
-async function dispatchWorkRouting(env,ctx,{limit=2}={}){const task=assignAvailableWork(env,{limit}).catch(()=>console.error(JSON.stringify({event:'work_routing_unavailable'}))).then(()=>assignAvailableFlowOrders(env,{limit:5})).catch(()=>console.error(JSON.stringify({event:'team_queue_routing_unavailable'})));if(typeof ctx?.waitUntil==='function')ctx.waitUntil(task);else await task;}
+async function dispatchWorkRouting(env,ctx,{limit=2}={}){const task=assignAvailableWork(env,{limit}).catch(()=>console.error(JSON.stringify({event:'work_routing_unavailable'}))).then(()=>assignAvailableFlowOrders(env,{limit:2})).catch(()=>console.error(JSON.stringify({event:'team_queue_routing_unavailable'})));if(typeof ctx?.waitUntil==='function')ctx.waitUntil(task);else await task;}
+// One bounded team-queue assignment inside a request that already used part
+// of its D1 budget. Lead routing keeps its own queue invocation.
+async function routeTeamOrders(env){await assignAvailableFlowOrders(env,{limit:1}).catch(()=>console.error(JSON.stringify({event:'team_queue_routing_unavailable'})));}
 async function dispatchDepartmentRouting(env){if(typeof env.AI_QUEUE?.send==='function')await env.AI_QUEUE.send({kind:'department-routing'},{contentType:'json'});}
 async function visibleCurrentJob(env,job,user){
  if(!visibleJob(job,user))return false;
@@ -210,7 +213,7 @@ async function handleApi(request,env,ctx,url){
   if(request.method==='GET')return json(await listAssignmentLimits(env,user),200,headers);
   if(request.method!=='POST')return json({error:'Use the Operations page to set a limit.'},405,headers);
   if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON limit.',415);
-  const saved=await saveAssignmentLimit(env,user,await body(request,2048),{verifySession:liveSessionVerifier(env,request)});await dispatchWorkRouting(env,ctx);return json(saved,200,headers);
+  const saved=await saveAssignmentLimit(env,user,await body(request,2048),{verifySession:liveSessionVerifier(env,request)});await routeTeamOrders(env);if(typeof env.AI_QUEUE?.send==='function')await env.AI_QUEUE.send({kind:'work-routing'},{contentType:'json'});return json(saved,200,headers);
  }
  if(path==='/api/operations'){if(request.method!=='GET')return json({error:'The operations overview is read with GET.'},405,headers);return json(await getOperationsSummary(env,user),200,headers);}
  if(path==='/api/leads/approvals'){if(request.method!=='GET')return json({error:'Approvals are read with GET.'},405,headers);return json(await listApprovals(env,user),200,headers);}
@@ -234,7 +237,7 @@ async function handleApi(request,env,ctx,url){
   if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON order change.',415);
   const input=await body(request,4096),verifySession=liveSessionVerifier(env,request);
   const result=!flowAction[1]?await addOrderToFlow(env,user,input,{verifySession}):flowAction[2]==='stage'?await moveFlowStage(env,user,flowAction[1].toLowerCase(),input,{verifySession}):await assignFlowOrder(env,user,flowAction[1].toLowerCase(),input,{verifySession});
-  if(!result.duplicate&&!result.unchanged)await dispatchWorkRouting(env,ctx);return json(result,200,headers);
+  if(!result.duplicate&&!result.unchanged)await routeTeamOrders(env);return json(result,200,headers);
  }
  if(path==='/api/leads/board'){
   if(request.method!=='GET')return json({error:'The leads board is read with GET.'},405,headers);
@@ -244,7 +247,7 @@ async function handleApi(request,env,ctx,url){
   if(request.method!=='POST')return json({error:'Use the leads board to move a lead.'},405,headers);
   if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON stage change.',415);
   const moved=await moveLeadStage(env,user,await body(request,8192),{verifySession:liveSessionVerifier(env,request)});
-  if(moved.handoff?.created)await dispatchDepartmentRouting(env);if(moved.billing?.queued)await dispatchWorkRouting(env,ctx);return json(moved,200,headers);
+  if(moved.handoff?.created)await dispatchDepartmentRouting(env);if(moved.billing?.queued)await routeTeamOrders(env);return json(moved,200,headers);
  }
  if(path==='/api/admin/portal-access'){
   requireRank(user,4);
@@ -428,7 +431,7 @@ const worker = {
     continue;
    }
    if(message.body?.kind==='work-routing'){
-    try{await assignAvailableWork(env,{limit:2});await assignAvailableFlowOrders(env,{limit:5}).catch(()=>console.error(JSON.stringify({event:'team_queue_routing_unavailable'})));message.ack();}catch{console.error(JSON.stringify({event:'work_routing_queue_retry'}));message.retry({delaySeconds:60});}
+    try{await assignAvailableWork(env,{limit:2});await assignAvailableFlowOrders(env,{limit:2}).catch(()=>console.error(JSON.stringify({event:'team_queue_routing_unavailable'})));message.ack();}catch{console.error(JSON.stringify({event:'work_routing_queue_retry'}));message.retry({delaySeconds:60});}
     continue;
    }
    aiEnabled??=(await policy(env)).enabled;if(!aiEnabled){message.ack();continue;}

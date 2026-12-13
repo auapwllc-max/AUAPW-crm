@@ -2,6 +2,7 @@
  * All writes are in OPS. Source identities and commerce records are read-only. */
 import { underLimitSql } from './assignment-limits.js';
 const STAFF = ['sales','staff','manager','admin'];
+const ROUTING_FORMS = new WeakMap();
 const ELIGIBLE = ['sales','staff'];
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const LEASE_SECONDS = 300, HEARTBEAT_SECONDS = 60, MAX_ASSIGNMENTS = 5, STREAM_LIMIT = 10;
@@ -165,7 +166,10 @@ async function target(env){
   // Agents at the work limit a manager set for them are skipped too. Before the
   // team and limit tables exist, routing works exactly as it did.
   const time=now(),team=" AND NOT EXISTS(SELECT 1 FROM ops_portal_access p WHERE p.user_id=a.user_id AND p.team<>'sales')",limit=' AND '+underLimitSql('a.user_id');let available=null;
-  for(const extra of [team+limit,team,'']){try{available=(await db(env).prepare(base+extra+order).bind(time).all()).results||[];break;}catch(error){if(!/no such table/i.test(String(error?.message||''))||!extra)throw error;}}
+  // Remember which form worked for this database binding, so a missing table
+  // costs one probe per invocation rather than one per assignment.
+  const forms=[team+limit,team,''];let start=ROUTING_FORMS.get(env.OPS)||0;
+  for(let index=start;index<forms.length;index++){try{available=(await db(env).prepare(base+forms[index]+order).bind(time).all()).results||[];ROUTING_FORMS.set(env.OPS,index);break;}catch(error){if(!/no such table/i.test(String(error?.message||''))||index===forms.length-1)throw error;}}
   if(!available.length)return null;
   const users=(await env.READ.prepare('SELECT '+SOURCE_USER+' FROM users u WHERE u.id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(available.map(row=>row.user_id))).all()).results||[],map=new Map(users.map(user=>[user.user_id,user]));
   const invalid=available.filter(row=>!sourceReady(map.get(row.user_id),row.user_role));
