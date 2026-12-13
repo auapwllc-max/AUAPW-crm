@@ -32,3 +32,4 @@
 @media(max-width:1000px){.own-grid{grid-template-columns:1fr}.own-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.own-hero{grid-template-columns:1fr}.own-hero-actions{justify-content:flex-start}}
 @media(max-width:700px){.own-away-toggle{padding:0 10px;margin-right:4px}.own-away-toggle span:last-child{font-size:11px}.own-hero{padding:18px}.own-hero-state h2{font-size:19px}.own-metrics{gap:8px}.own-metric .metric-value{font-size:19px}}
 @media(max-width:420px){.own-away-toggle span:last-child{display:none}.own-away-toggle{width:32px;padding:0;justify-content:center;margin-right:2px}}
+.own-hour{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}.own-hour select{min-width:110px}.own-card h3{display:flex;align-items:center;gap:8px;justify-content:space-between;font-size:13px;margin:14px 0 6px}

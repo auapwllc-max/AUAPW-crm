@@ -33,6 +33,7 @@ import { handleLogisticsApi } from './logistics.js';
 import { handleTeamDashboardsApi, teamDashboardsMeta } from './team-dashboards.js';
 import { backdropResponse } from './backdrops.js';
 import { handleOwnerAlertsApi, ownerAlertsMeta, runOwnerAlertCron, onPrecheckRecorded, recordShiftReport } from './owner-alerts.js';
+import { handleOwnerDailyApi, ownerVoiceBriefing, runOwnerDailyCron, VOICE_PATH } from './owner-daily.js';
 import { saveAssistantName } from './assistant-scope.js';
 
 export const BUILD = '2026.11.29-cloudflare.3';
@@ -190,6 +191,7 @@ async function handleApi(request,env,ctx,url){
  }
  if(path.startsWith('/api/team-dashboards')){const handled=await handleTeamDashboardsApi(request,env,user,url,{json,headers});if(handled)return handled;}
  if(path.startsWith('/api/logistics/')){const handled=await handleLogisticsApi(request,env,user,url,{json,body,headers,verifySession:liveSessionVerifier(env,request)});if(handled)return handled;}
+ if(path.startsWith('/api/owner/daily')){const handled=await handleOwnerDailyApi(request,env,user,url,{json,body,headers,verifySession:liveSessionVerifier(env,request)});if(handled)return handled;}
  if(path.startsWith('/api/owner/')){const handled=await handleOwnerAlertsApi(request,env,user,url,{json,body,headers,verifySession:liveSessionVerifier(env,request)});if(handled)return handled;}
  if(path.startsWith('/api/inventory/')){
   const readOnly=message=>json({error:message},405,headers);
@@ -587,6 +589,8 @@ const worker = {
     return new Response(null,{status:303,headers});
    }
    if(url.pathname.startsWith('/media/backdrops/')){const media=backdropResponse(url.pathname,request.method,SECURITY);if(media)return media;}
+   // Admin Popat's phone report for JustCall's AI Voice Agent. It has its own shared-secret check and answers only the owner's number.
+   if(url.pathname===VOICE_PATH)return await ownerVoiceBriefing(request,env);
    if(url.pathname.startsWith('/api/'))return await handleApi(request,env,ctx,url);
    if(url.pathname==='/'||url.pathname==='/admin'||url.pathname.startsWith('/admin/')){
     const nonce=token(),headers=new Headers(SECURITY);headers.set('content-type','text/html; charset=utf-8');headers.set('permissions-policy',JUSTCALL_PAGE_PERMISSIONS);headers.set('content-security-policy',`default-src 'self'; script-src 'nonce-${nonce}'; style-src 'self' 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; font-src 'self'; frame-src https://app.justcall.io; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);return new Response(UI_HTML.replaceAll('__CSP_NONCE__',nonce),{headers});
@@ -597,6 +601,7 @@ const worker = {
  async scheduled(controller,env,ctx){
   // Owner alerts run first and on their own: an assistant scheduling failure never stops an away report or escalation.
   try{await runOwnerAlertCron(env);}catch{console.error(JSON.stringify({event:'owner_alert_cron_failed'}));}
+  try{await runOwnerDailyCron(env);}catch{console.error(JSON.stringify({event:'owner_daily_cron_failed'}));}
   await scheduledRun(env);
  },
  async queue(batch,env,ctx){
