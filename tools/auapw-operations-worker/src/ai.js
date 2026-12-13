@@ -1,6 +1,8 @@
 /** Internal, evidence-based AI assistance. This module has no outbound-message,
  * payment, purchasing, publishing, or source-database mutation capability. */
 import { rank, MODULES } from './data.js';
+import { withPortalAccess, teamAllowsModule, assistantAllowed, limitsToAssignedWork } from './portal-access.js';
+import { collaborationAccessGuard } from './record-collaboration.js';
 import { retrieveAssistantKnowledge, assistantKnowledgeCurrent, preloadAssistantKnowledge } from './knowledge.js';
 export const AI_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 export const TEAMS = Object.freeze([
@@ -275,6 +277,17 @@ async function executionUser(env,row,saved,verifySession){
   if(!user||!user.is_active||user.role!==row.owner_role)throw new AIError('The requesting account is inactive or its permissions changed. Start a new analysis with a current individual staff sign-in.',403,'AI_ACCESS_CHANGED');
   const requiresTotp=user.role==='sales'&&Number(user.totp_enabled||0)!==1&&(await env.READ.prepare('SELECT value FROM settings WHERE key=?').bind('require_2fa_sales').first())?.value==='1';
   if(Number(user.must_change_password||0)===1||requiresTotp)throw new AIError('The requesting account must complete its required password or two-factor setup before assistant processing.',403,'AI_ACCESS_CHANGED');
+ }
+ // Background work rechecks the saved team access as it stands now, not as it
+ // was when the job was queued.
+ if(user.id!=='system'){
+  try{user=await withPortalAccess(env,user);}catch{throw new AIError('Team access could not be verified. No assistant request was sent.',503,'AI_ACCESS_UNAVAILABLE');}
+  if(!teamAllowsModule(user,row.module)||!assistantAllowed(user))throw new AIError('The requesting account no longer has permission for this assistant workspace.',403,'AI_ACCESS_CHANGED');
+  if(limitsToAssignedWork(user,row.module)&&!/^manual-(?:lead|order):/.test(row.record_id)){
+   const guard=collaborationAccessGuard(user,row.module,String(row.record_id));let allowed;
+   try{allowed=(await env.OPS.prepare('SELECT '+guard.sql+' AS allowed').bind(...guard.params).first())?.allowed;}catch{throw new AIError('Assignments could not be verified. No assistant request was sent.',503,'AI_ACCESS_UNAVAILABLE');}
+   if(!allowed)throw new AIError('This record is no longer assigned to the requesting account.',403,'AI_ACCESS_CHANGED');
+  }
  }
  if(rank(user)<Math.max(team.minRole,module.min))throw new AIError('The requesting account no longer has permission for this assistant workspace.',403,'AI_ACCESS_CHANGED');
  if(/^manual-(?:lead|order):/.test(row.record_id)&&rank(user)<3){const state=await env.OPS.prepare('SELECT assigned_to FROM record_state WHERE module=? AND record_id=?').bind(row.module,row.record_id).first();if(state?.assigned_to!==user.id)throw new AIError('Manual-record assignment changed. The former owner no longer has permission for this analysis.',403,'AI_ACCESS_CHANGED');}

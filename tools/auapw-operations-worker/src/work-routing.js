@@ -1,6 +1,8 @@
 /** Explicit availability, short verified presence leases and bounded assignment.
  * All writes are in OPS. Source identities and commerce records are read-only. */
+import { underLimitSql } from './assignment-limits.js';
 const STAFF = ['sales','staff','manager','admin'];
+const ROUTING_FORMS = new WeakMap();
 const ELIGIBLE = ['sales','staff'];
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const LEASE_SECONDS = 300, HEARTBEAT_SECONDS = 60, MAX_ASSIGNMENTS = 5, STREAM_LIMIT = 10;
@@ -157,7 +159,17 @@ async function candidates(env,settings){
 }
 async function target(env){
  for(let page=0;page<2;page++){
-  const time=now(),available=(await db(env).prepare(`SELECT a.*,c.activated_at,c.last_sequence FROM ops_work_availability a JOIN ops_work_routing_config c ON c.id=1 WHERE c.enabled=1 AND a.available=1 AND a.lease_expires_at>? AND (a.user_role='sales' OR NOT EXISTS(SELECT 1 FROM ops_department_members d WHERE d.user_id=a.user_id)) ORDER BY a.last_assigned_sequence,a.user_id LIMIT 100`).bind(time).all()).results||[];
+  // New leads and orders go only to agents on the Sales team, or with no team
+  // saved yet. Billing, Buying & Shipping and Support agents get their own
+  // team's orders from the team queues instead (order-flow.js).
+  const base=`SELECT a.*,c.activated_at,c.last_sequence FROM ops_work_availability a JOIN ops_work_routing_config c ON c.id=1 WHERE c.enabled=1 AND a.available=1 AND a.lease_expires_at>? AND (a.user_role='sales' OR NOT EXISTS(SELECT 1 FROM ops_department_members d WHERE d.user_id=a.user_id))`,order=' ORDER BY a.last_assigned_sequence,a.user_id LIMIT 100';
+  // Agents at the work limit a manager set for them are skipped too. Before the
+  // team and limit tables exist, routing works exactly as it did.
+  const time=now(),team=" AND NOT EXISTS(SELECT 1 FROM ops_portal_access p WHERE p.user_id=a.user_id AND p.team<>'sales')",limit=' AND '+underLimitSql('a.user_id');let available=null;
+  // Remember which form worked for this database binding, so a missing table
+  // costs one probe per invocation rather than one per assignment.
+  const forms=[team+limit,team,''];let start=ROUTING_FORMS.get(env.OPS)||0;
+  for(let index=start;index<forms.length;index++){try{available=(await db(env).prepare(base+forms[index]+order).bind(time).all()).results||[];ROUTING_FORMS.set(env.OPS,index);break;}catch(error){if(!/no such table/i.test(String(error?.message||''))||index===forms.length-1)throw error;}}
   if(!available.length)return null;
   const users=(await env.READ.prepare('SELECT '+SOURCE_USER+' FROM users u WHERE u.id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(available.map(row=>row.user_id))).all()).results||[],map=new Map(users.map(user=>[user.user_id,user]));
   const invalid=available.filter(row=>!sourceReady(map.get(row.user_id),row.user_role));

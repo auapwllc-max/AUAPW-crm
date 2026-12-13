@@ -209,3 +209,70 @@ async function handleManualUserAction(action) {
     restoreManualUserForm(pending, 'Re-enter the temporary password. Your name, email, role and creation reference are retained.', { lockIdentity: true });
   }
 }
+
+/* Teams and access (build phase 1). Administrator only. The server checks every
+   change again; these controls only collect the choice. */
+const TEAM_ACCESS = { owner: null, rows: [], teams: [], levels: [], saving: null };
+function teamAccessAllowed() { return S.user?.role === 'admin' && !!getModule('users'); }
+function teamAccessMarkup() {
+  if (!teamAccessAllowed()) return '';
+  Promise.resolve().then(() => loadTeamAccess());
+  return '<section class="crm-panel team-access-panel" style="margin:18px 0" id="team-access-panel" aria-labelledby="team-access-title">'
+    + '<div class="crm-panel-heading"><div><p class="eyebrow">TEAMS AND ACCESS</p><h2 id="team-access-title">Who sees which workspace</h2>'
+    + '<p class="label-help">Pick a team for each Sales or Staff account. Limited shows only the leads and orders assigned to them; All shows every record in their team. Managers see every team except inventory. Only you can change this.</p></div></div>'
+    + '<div id="team-access-body" aria-live="polite"><p class="label-help">Loading team access…</p></div></section>';
+}
+function landingRoute(landing) {
+  if (!landing || landing === 'overview') return 'overview';
+  if (landing === 'settings') return 'settings';
+  if (/^team\/(billing|buying_shipping|support)$/.test(landing)) return landing;
+  if (landing === 'leads' && getModule('leads')) return 'board/leads';
+  return getModule(landing) ? 'records/' + landing : 'overview';
+}
+async function loadTeamAccess() {
+  const body = $('#team-access-body'); if (!body || !teamAccessAllowed()) return;
+  const owner = sessionIdentity(); TEAM_ACCESS.owner = owner;
+  let data;
+  try { data = await api('/api/admin/portal-access', { quiet: true }); }
+  catch (error) { if (TEAM_ACCESS.owner === owner && $('#team-access-body')) $('#team-access-body').innerHTML = '<div class="alert error">' + esc(error.message || 'Team access could not be loaded.') + '</div>'; return; }
+  if (TEAM_ACCESS.owner !== owner || owner !== sessionIdentity()) return;
+  TEAM_ACCESS.rows = data.rows || []; TEAM_ACCESS.teams = data.teams || []; TEAM_ACCESS.levels = data.accessLevels || [];
+  renderTeamAccess();
+}
+function renderTeamAccess() {
+  const body = $('#team-access-body'); if (!body) return;
+  if (!TEAM_ACCESS.rows.length) { body.innerHTML = '<p class="label-help">No team accounts yet.</p>'; return; }
+  const option = (value, label, selected) => '<option value="' + esc(value) + '"' + (selected ? ' selected' : '') + '>' + esc(label) + '</option>';
+  const rows = TEAM_ACCESS.rows.map(row => {
+    const id = esc(row.id), name = esc(row.name || row.email || 'Team member');
+    if (!row.editable) return '<tr><th scope="row">' + name + '</th><td>' + esc(human(row.role)) + '</td><td colspan="3">'
+      + (row.role === 'admin' ? 'Every workspace' : 'Every team except inventory') + '</td><td></td></tr>';
+    const team = '<select data-team-access-field="team" data-user="' + id + '" aria-label="Team for ' + name + '">' + option('', 'No team yet (today’s access)', !row.team)
+      + TEAM_ACCESS.teams.map(t => option(t.key, t.label, row.team === t.key)).join('') + '</select>';
+    const level = '<select data-team-access-field="accessLevel" data-user="' + id + '" aria-label="Access for ' + name + '">'
+      + TEAM_ACCESS.levels.map(l => option(l.value, l.label, row.accessLevel === l.value)).join('') + '</select>';
+    const assistant = '<label><input type="checkbox" data-team-access-field="assistantEnabled" data-user="' + id + '"' + (row.assistantEnabled ? ' checked' : '') + '> Assistant on</label>';
+    const busy = TEAM_ACCESS.saving === row.id;
+    return '<tr' + (row.isActive ? '' : ' class="muted"') + '><th scope="row">' + name + '</th><td>' + esc(human(row.role)) + '</td><td>' + team + '</td><td>' + level + '</td><td>' + assistant
+      + '</td><td><button type="button" class="btn" data-team-access-save="' + id + '"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Saving…' : 'Save') + '</button></td></tr>';
+  }).join('');
+  body.innerHTML = '<div class="table-wrap"><table><thead><tr><th scope="col">Person</th><th scope="col">Sign-in role</th><th scope="col">Team</th><th scope="col">Access</th><th scope="col">Assistant</th><th scope="col"><span class="sr-only">Save</span></th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+}
+async function handleTeamAccessSave(userId) {
+  if (!teamAccessAllowed() || TEAM_ACCESS.saving) return;
+  const row = TEAM_ACCESS.rows.find(item => item.id === userId && item.editable); if (!row) return;
+  const field = name => [...document.querySelectorAll('[data-team-access-field="' + name + '"]')].find(el => el.dataset.user === userId);
+  const team = field('team')?.value || null, accessLevel = field('accessLevel')?.value || 'limited', assistantEnabled = !!field('assistantEnabled')?.checked;
+  if (team === null && row.team === null) { toast('Choose a team first.', true); return; }
+  const owner = sessionIdentity(); TEAM_ACCESS.saving = userId; renderTeamAccess();
+  try {
+    const result = await api('/api/admin/portal-access', { method: 'POST', body: { requestId: crypto.randomUUID(), userId, team, accessLevel, assistantEnabled, expectedRevision: row.revision } });
+    if (owner !== sessionIdentity()) return;
+    Object.assign(row, { team: result.access.team, accessLevel: result.access.accessLevel, assistantEnabled: result.access.assistantEnabled, revision: result.access.revision });
+    toast('Saved team access for ' + (row.name || 'this person') + '. It applies on their next page load.');
+  } catch (error) {
+    if (owner !== sessionIdentity()) return;
+    toast(error.message || 'Team access was not saved.', true);
+    if (/changed this person/i.test(error.message || '')) { TEAM_ACCESS.saving = null; await loadTeamAccess(); return; }
+  } finally { if (owner === sessionIdentity()) { TEAM_ACCESS.saving = null; renderTeamAccess(); } }
+}

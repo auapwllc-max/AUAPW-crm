@@ -412,3 +412,115 @@ Configure these Worker bindings to enable Clerk v2 session bearer tokens.
 | CLERK_STAFF_IDS | JSON object mapping Clerk user IDs to existing AUAPW staff IDs, for example `{"user_example":"staff-example"}`. Manage this binding server-side. |
 
 From the portal origin, send the Clerk session token as an Authorization bearer header to GET /api/session. For writes, retain its CSRF cookie and send the returned csrf value in X-CSRF-Token along with the bearer token. End the Clerk session through the Clerk client. Cookie-based portal sign-in continues to use the existing identity service.
+
+## Teams and access levels (dashboard build phase 1)
+
+Apply `portal-access-schema.sql` to the `OPS` database. Until an administrator
+saves a team for someone, that person keeps exactly the access they have today.
+
+| Sign-in role | What they see |
+| --- | --- |
+| `admin` | Every workspace, and the Teams and access panel on Team & users |
+| `manager` | Every workspace except Parts & inventory |
+| `sales` / `staff` with no team | Today's access, unchanged |
+| `sales` / `staff` with a team | Only that team's workspaces, still capped by their sign-in role |
+
+Teams: Sales (lands on Leads), Billing (Orders), Buying & Shipping (Orders),
+Support (Customer support), Marketing (Dashboard, no customer records) and
+Developer (Settings, no customer records).
+
+Limited access shows a person only the leads and orders assigned to them, or
+handed to their department. All access shows every record in their team's
+workspaces. Other records read as not found, even by direct address. The
+assistant can be turned off per person; background assistant jobs recheck the
+saved team, access level and assignment before they run. Only the administrator
+can change any of this (`GET`/`POST /api/admin/portal-access`), and every change
+writes a `portal_access_changed` activity event.
+
+## Leads board (dashboard build phase 2)
+
+Apply `lead-board-schema.sql` to the `OPS` database. The board (`#/board/leads`,
+`GET /api/leads/board`) shows the newest 100 leads a person can see in seven
+columns: New, Contacted, Quote sent, Negotiating, Payment pending, Won and Lost,
+with a count per column. A lead with no saved stage starts at New, or at Quote
+sent when its source status is `quoted`. Stages live in `ops_lead_stages`; the
+source lead is never changed.
+
+`POST /api/leads/stage` moves a lead. Only its owner or a manager can move it,
+a stale board gets a conflict instead of overwriting a newer move, Lost needs a
+reason, and Won runs the existing deal-close handoff to Buying and Support and
+cannot be moved back. Each move writes a `lead_stage_changed` activity event.
+Dollar totals per column wait for a quote amount on the lead record.
+
+## Team workspaces (dashboard build phase 3)
+
+Apply `order-flow-schema.sql` to the `OPS` database. Each order moves through
+three team queues in order: **Billing** (To invoice, Invoiced, Paid),
+**Buying & Shipping** (To source, Ready to ship, Shipped) and **Support** (To
+follow up, In progress, Closed). Marking the last stage hands the order to the
+next team and clears who had taken it.
+
+- A lead marked Won on the leads board starts in Billing automatically, linked
+  to its lead. Billing or a manager can also start an existing order there
+  (`POST /api/flow`).
+- `GET /api/teams/{billing|buying_shipping|support}/queue` shows three count
+  tiles and the queue. Managers and the administrator open every team; Sales
+  and Staff only the team saved for them. Limited access shows the orders
+  assigned to that person plus the ones nobody has taken yet.
+- `POST /api/flow/{id}/stage` moves an order within the team that holds it.
+  Shipped needs a carrier and tracking number; only Support records a dispute
+  or chargeback. `POST /api/flow/{id}/assign` lets a person take an untaken
+  order, and a manager assign it to someone on that team.
+- Record details for a lead or order include `orderFlow`: where it stands in
+  each of the three teams.
+
+Every change uses a revision check and writes an activity event. Source orders,
+payments and inventory are never changed.
+
+## Agent results pages (dashboard build phase 4)
+
+`GET /api/agents/me/results` (or `/api/agents/{id}/results`) shows one Sales or
+Staff agent's results: closed this month and last month (leads they marked Won
+plus orders they handed to the next team), profit this month and last month,
+pending work and work in progress. Profit is the known-cost margin from the
+agent's own monthly report, so orders without entered costs are left out. An
+agent can open only their own page; managers and the administrator can open
+every agent's page and the list at `GET /api/agents`. In the portal these are
+**My results** and **Agent results**.
+
+## Manager check, operations page and automatic assignment (dashboard build phase 5)
+
+- **Manager check:** when a Sales or Staff agent moves a lead to Negotiating,
+  the move is saved as a request (`ops_lead_stage_requests`, in
+  `lead-board-schema.sql`) and the lead stays put until a manager or the
+  administrator approves or declines it (`GET /api/leads/approvals`,
+  `POST /api/leads/approvals/{id}`). While it waits, the agent can't move that
+  lead. Managers move leads to Negotiating directly.
+- **Operations page** (`GET /api/operations`, **Operations** in the portal for
+  managers and the administrator): lead moves waiting for approval, orders
+  nobody has taken, open disputes, each team queue by stage and leads by stage.
+- **Automatic assignment:** agents switch on Available as before. New leads and
+  orders now go only to available agents on the Sales team (or with no team
+  saved yet). Untaken orders in the Billing, Buying & Shipping and Support
+  queues go to the available agent on that team with the fewest open orders.
+  Both run on the existing routing passes: presence heartbeats, the 15-minute
+  schedule, and right after an order enters or moves between queues.
+- **Work limits:** managers and the administrator set the most open leads and
+  orders automatic assignment gives each agent (`GET`/`POST
+  /api/assignment-limits`, **Work limits** on the Operations page). Open work
+  counts assigned leads that aren't won or lost, unfinished assigned orders and
+  orders held in a team queue. An agent at their limit is skipped until they
+  finish work or the limit is raised. No limit is set until a manager sets one,
+  and a manager can still assign by hand past it. The table
+  (`ops_assignment_limits`) is in `portal-access-schema.sql`.
+
+## Team chat and end-of-day reports (dashboard build phase 6)
+
+Apply `team-chat-schema.sql` to the operations database (OPS) after `order-flow-schema.sql`. Until it is applied, the Team chat page says it is not set up and no reports are posted.
+
+- **Team chat** (`#/admin/team-chat`, `GET`/`POST /api/team-chat`): one chat that everyone signed in reads and writes. Each message carries a request reference, so a resend is never posted twice.
+- **Day reports**: at the report time (default 9 PM India time) the scheduler queues a `day-reports` job, which posts one report per active Sales or Staff agent into the team chat. A report covers the 24 hours before the report time: leads moved, quotes sent, won, lost, orders moved and handed on, follow-ups set, notes, records opened, and open work now (pending and in progress). Agents with no recorded portal activity are listed together in one notice. A day is claimed in `ops_day_report_runs`, so reports post once even if the scheduler runs again; a report more than three hours late is skipped rather than posted at an odd time.
+- **Post my report now** (`GET`/`POST /api/day-reports/me`): an agent can preview and post their own report early. The automatic report then skips them for that day.
+- **Settings** (`POST /api/day-reports/settings`): managers and the administrator set the report hour (India time) and can turn automatic reports off, from the Team chat page. Saves use a revision check and are recorded in the activity log.
+- **Calls are not counted.** The JustCall API is not connected, so reports say so instead of showing a call count. Connecting the JustCall API is a separate step.
+- **Assistant access**: the assistant on/off switch per person (phase 1) already applies to the assistant chat and record analysis, and assistant actions re-check the person's team and assignment before running.

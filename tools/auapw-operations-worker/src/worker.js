@@ -1,7 +1,7 @@
 import { clerkSession } from './clerk-auth.js';
 import { UI_HTML } from './ui.js';
 import { getSession, login, loginTotp, loginKey, logout, assertPortalOrigin } from './staging-auth.js';
-import { MODULES, ROLE_RANK, rank, requireRank, moduleFor, metaModules, listRecords, readRecord, assertManualSnapshot, relatedRecords, recordActivity, staffList, applyAction, event, eventStatement, rows, one, run, policy, activityList, reports, overview, fail } from './data.js';
+import { MODULES, ROLE_RANK, rank, requireRank, canUseModule, moduleFor, metaModules, listRecords, readRecord, assertManualSnapshot, relatedRecords, recordActivity, staffList, applyAction, event, eventStatement, rows, one, run, policy, activityList, reports, overview, fail } from './data.js';
 import { TEAMS, enqueueJob, processJobs, listJobs, getJob, getAIHealth, MANUAL_JOB_SCOPE_SQL } from './ai.js';
 import { searchKnowledge, getKnowledgeArticle, listKnowledgeDocuments, getKnowledgeDocument, getKnowledgeHistory, mutateKnowledge, knowledgeMeta } from './knowledge.js';
 import { createManualRecord, getManualRecordReceipt, isManualRecordId } from './manual-records.js';
@@ -9,6 +9,13 @@ import { reviewsMeta, getReviewsWorkspace, getReviewConfiguration, mutateReviews
 import { renderPublicReviewPage } from './review-links-page.js';
 import { SOURCE_COLUMNS } from './schema.js';
 import { createTeamUser, getUserCreationReceipt, userManagementMeta } from './team-users.js';
+import { getLeadBoard, moveLeadStage, listApprovals, decideApproval } from './lead-board.js';
+import { getOperationsSummary } from './operations.js';
+import { listAssignmentLimits, saveAssignmentLimit } from './assignment-limits.js';
+import { listTeamChat, postTeamChatMessage, previewMyDayReport, postMyDayReport, saveDayReportSettings, dueDayReport, postDueDayReports } from './team-chat.js';
+import { getAgentResults, listAgents } from './agent-results.js';
+import { getTeamQueue, moveFlowStage, assignFlowOrder, addOrderToFlow, flowForRecord, openableTeams, assignAvailableFlowOrders } from './order-flow.js';
+import { withPortalAccess, portalAccessSummary, requireAssistant, assistantAllowed, listPortalAccess, savePortalAccess } from './portal-access.js';
 import { chatMeta, listChatThreads, getChatThread, getChatReceipt, sendChatMessage, searchChatRecords } from './chat.js';
 import { getDashboardMetrics, getOrderCosts, saveOrderCosts, getCostRequest } from './dashboard-metrics.js';
 import { workRoutingMeta, getWorkAvailability, getAvailabilityRequest, setWorkAvailability, heartbeatWorkAvailability, assignAvailableWork, getTeamPresence } from './work-routing.js';
@@ -33,9 +40,12 @@ function mergeHeaders(target,source){for(const [k,v] of source||[]){if(k==='set-
 function json(value,status=200,headers=new Headers()){const h=new Headers(SECURITY);mergeHeaders(h,headers);h.set('content-type','application/json; charset=utf-8');return new Response(JSON.stringify(value),{status,headers:h});}
 async function body(request,maxBytes=20000){if(Number(request.headers.get('content-length'))>maxBytes)fail('Request is too large.',413);let text='',size=0;const reader=request.body?.getReader();if(!reader)return {};const decoder=new TextDecoder();for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>maxBytes){await reader.cancel();fail('Request is too large.',413);}text+=decoder.decode(value,{stream:true});}text+=decoder.decode();try{const parsed=JSON.parse(text||'{}');if(!parsed||Array.isArray(parsed)||typeof parsed!=='object')throw 0;return parsed;}catch{fail('Enter valid request data.');}}
 function teamFor(key,user){const t=TEAMS.find(x=>x.key===key);if(!t)fail('Assistant team not found.',404);const min=typeof t.minRole==='number'?t.minRole:(ROLE_RANK[t.minRole]||1);requireRank(user,min);return t;}
-function visibleJob(job,user){if(!job)return false;const m=MODULES.find(x=>x.key===job.module);if(!m||rank(user)<m.min)return false;return rank(user)>=3||job.owner_id===user.id||job.ownerId===user.id;}
+function visibleJob(job,user){if(!job)return false;const m=MODULES.find(x=>x.key===job.module);if(!m||!canUseModule(user,m))return false;return rank(user)>=3||job.owner_id===user.id||job.ownerId===user.id;}
 async function dispatchJob(env,id){if(env.AI_QUEUE){await env.AI_QUEUE.send({jobId:id},{contentType:'json'});return true;}return false;}
-async function dispatchWorkRouting(env,ctx,{limit=2}={}){const task=assignAvailableWork(env,{limit}).catch(()=>console.error(JSON.stringify({event:'work_routing_unavailable'})));if(typeof ctx?.waitUntil==='function')ctx.waitUntil(task);else await task;}
+async function dispatchWorkRouting(env,ctx,{limit=2}={}){const task=assignAvailableWork(env,{limit}).catch(()=>console.error(JSON.stringify({event:'work_routing_unavailable'}))).then(()=>assignAvailableFlowOrders(env,{limit:2})).catch(()=>console.error(JSON.stringify({event:'team_queue_routing_unavailable'})));if(typeof ctx?.waitUntil==='function')ctx.waitUntil(task);else await task;}
+// One bounded team-queue assignment inside a request that already used part
+// of its D1 budget. Lead routing keeps its own queue invocation.
+async function routeTeamOrders(env){await assignAvailableFlowOrders(env,{limit:1}).catch(()=>console.error(JSON.stringify({event:'team_queue_routing_unavailable'})));}
 async function dispatchDepartmentRouting(env){if(typeof env.AI_QUEUE?.send==='function')await env.AI_QUEUE.send({kind:'department-routing'},{contentType:'json'});}
 async function visibleCurrentJob(env,job,user){
  if(!visibleJob(job,user))return false;
@@ -43,11 +53,11 @@ async function visibleCurrentJob(env,job,user){
  if(!isManualRecordId(id))return true;
  try{await readRecord(env,user,job.module,id);return true;}catch(error){if([403,404].includes(error.status))return false;throw error;}
 }
-function jobFilters(user){return {ownerId:rank(user)<3?user.id:undefined,manualScopeUserId:rank(user)<3?user.id:undefined,allowedModules:MODULES.filter(m=>rank(user)>=m.min).map(m=>m.key),viewer:user};}
-async function authUser(env,request,headers){const session=request.headers.has('authorization')?await clerkSession(env,request):await getSession(env,request);mergeHeaders(headers,session.headers);const s=session.data||{};if(!s.user||rank(s.user)<1)return {user:null,session:s};if(s.mustChangePassword||s.mustEnrolTotp)return {user:null,session:s,setupRequired:true};return {user:s.user,session:s};}
+function jobFilters(user){return {ownerId:rank(user)<3?user.id:undefined,manualScopeUserId:rank(user)<3?user.id:undefined,allowedModules:MODULES.filter(m=>canUseModule(user,m)).map(m=>m.key),viewer:user};}
+async function authUser(env,request,headers){const session=request.headers.has('authorization')?await clerkSession(env,request):await getSession(env,request);mergeHeaders(headers,session.headers);const s=session.data||{};if(!s.user||rank(s.user)<1)return {user:null,session:s};if(s.mustChangePassword||s.mustEnrolTotp)return {user:null,session:s,setupRequired:true};return {user:await withPortalAccess(env,s.user),session:s};}
 function liveSessionVerifier(env,request){return async()=>{const current=await authUser(env,request,new Headers());return current.user;};}
 async function queueForRecord(env,user,key,id,record,activity,instruction='',teamKey,automatic=true){
- const m=moduleFor(key,user),team=teamFor(teamKey||m.team,user);const p=await policy(env);
+ requireAssistant(user);const m=moduleFor(key,user),team=teamFor(teamKey||m.team,user);const p=await policy(env);
  if(!p.enabled)fail('Assistant automation is paused. An administrator can enable it in Settings.',409);
  return enqueueJob(env,{team:team.key,module:key,recordId:id,user,record,activity,instruction,automatic});
 }
@@ -103,7 +113,7 @@ async function handleApi(request,env,ctx,url){
   const auth=await authUser(env,request,headers);const c=csrf(request,headers);
   if(auth.setupRequired)return json({error:'Complete your required password or two-factor setup in the original admin.',setupRequired:true,setupUrl:'https://auapw-staging.jolly-poetry-b8b3.workers.dev/admin/security'},403,headers);
   if(!auth.user)return json({error:'Sign in to open the admin portal.',authMode:auth.session.authMode||'password',csrf:c},401,headers);
-  return json({user:auth.user,csrf:c,build:BUILD,identityMode:auth.user.email==='break-glass@local'?'shared admin key':'individual account'},200,headers);
+  return json({user:auth.user,portalAccess:portalAccessSummary(auth.user),csrf:c,build:BUILD,identityMode:auth.user.email==='break-glass@local'?'shared admin key':'individual account'},200,headers);
  }
  if(path==='/api/login'&&request.method==='POST'){
   assertPortalOrigin(request);const input=await body(request);let response;
@@ -190,7 +200,7 @@ async function handleApi(request,env,ctx,url){
  if(path==='/api/chat/messages'){
   if(request.method!=='POST')return json({error:'Use the assistant message form.'},405,headers);
   if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON assistant message.',415);
-  const result=await sendChatMessage(env,user,await body(request,65536),{verifySession:liveSessionVerifier(env,request)});
+  requireAssistant(user);const result=await sendChatMessage(env,user,await body(request,65536),{verifySession:liveSessionVerifier(env,request)});
   return json(result,result.status==='pending'?202:200,headers);
  }
  const chatRead=path.match(/^\/api\/chat\/(threads|requests)\/([a-f0-9-]+)$/i);
@@ -199,6 +209,70 @@ async function handleApi(request,env,ctx,url){
   const result=chatRead[1]==='threads'?await getChatThread(env,user,chatRead[2]):await getChatReceipt(env,user,chatRead[2]);
   if(!result)return json({error:'Assistant request not found.',code:'CHAT_NOT_FOUND'},404,headers);
   return json(result,200,headers);
+ }
+ if(path==='/api/team-chat'){
+  if(request.method==='GET')return json(await listTeamChat(env,user,url.searchParams),200,headers);
+  if(request.method!=='POST')return json({error:'Use the team chat to send a message.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON message.',415);
+  return json(await postTeamChatMessage(env,user,await body(request,8192)),200,headers);
+ }
+ if(path==='/api/day-reports/me'){
+  if(request.method==='GET')return json(await previewMyDayReport(env,user),200,headers);
+  if(request.method!=='POST')return json({error:'Use the team chat to post your day report.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON request.',415);
+  return json(await postMyDayReport(env,user,await body(request,1024)),200,headers);
+ }
+ if(path==='/api/day-reports/settings'){
+  if(request.method!=='POST')return json({error:'Day report settings are saved with POST.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send JSON settings.',415);
+  return json(await saveDayReportSettings(env,user,await body(request,1024),{verifySession:liveSessionVerifier(env,request)}),200,headers);
+ }
+ if(path==='/api/assignment-limits'){
+  if(request.method==='GET')return json(await listAssignmentLimits(env,user),200,headers);
+  if(request.method!=='POST')return json({error:'Use the Operations page to set a limit.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON limit.',415);
+  const saved=await saveAssignmentLimit(env,user,await body(request,2048),{verifySession:liveSessionVerifier(env,request)});await routeTeamOrders(env);if(typeof env.AI_QUEUE?.send==='function')await env.AI_QUEUE.send({kind:'work-routing'},{contentType:'json'});return json(saved,200,headers);
+ }
+ if(path==='/api/operations'){if(request.method!=='GET')return json({error:'The operations overview is read with GET.'},405,headers);return json(await getOperationsSummary(env,user),200,headers);}
+ if(path==='/api/leads/approvals'){if(request.method!=='GET')return json({error:'Approvals are read with GET.'},405,headers);return json(await listApprovals(env,user),200,headers);}
+ const approvalDecision=path.match(/^\/api\/leads\/approvals\/([a-f0-9-]+)$/i);
+ if(approvalDecision){
+  if(request.method!=='POST')return json({error:'Use Approve or Decline on the operations page.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON decision.',415);
+  return json(await decideApproval(env,user,approvalDecision[1].toLowerCase(),await body(request,2048),{verifySession:liveSessionVerifier(env,request)}),200,headers);
+ }
+ if(path==='/api/agents'){if(request.method!=='GET')return json({error:'Agent lists are read with GET.'},405,headers);return json(await listAgents(env,user),200,headers);}
+ const agentResults=path.match(/^\/api\/agents\/([^/]+)\/results$/);
+ if(agentResults){if(request.method!=='GET')return json({error:'Agent results are read with GET.'},405,headers);let id;try{id=decodeURIComponent(agentResults[1]);}catch{fail('Choose a valid agent.');}return json(await getAgentResults(env,user,id),200,headers);}
+ const teamQueue=path.match(/^\/api\/teams\/([a-z_]+)\/queue$/);
+ if(teamQueue){
+  if(request.method!=='GET')return json({error:'Team queues are read with GET.'},405,headers);
+  return json(await getTeamQueue(env,user,teamQueue[1],{page:Math.floor(Number(url.searchParams.get('page'))||1),assigned:url.searchParams.get('assigned')||'all'}),200,headers);
+ }
+ const flowAction=path.match(/^\/api\/flow(?:\/([a-f0-9-]+)\/(stage|assign))?$/i);
+ if(flowAction){
+  if(request.method!=='POST')return json({error:'Use the team queue to change an order.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON order change.',415);
+  const input=await body(request,4096),verifySession=liveSessionVerifier(env,request);
+  const result=!flowAction[1]?await addOrderToFlow(env,user,input,{verifySession}):flowAction[2]==='stage'?await moveFlowStage(env,user,flowAction[1].toLowerCase(),input,{verifySession}):await assignFlowOrder(env,user,flowAction[1].toLowerCase(),input,{verifySession});
+  if(!result.duplicate&&!result.unchanged)await routeTeamOrders(env);return json(result,200,headers);
+ }
+ if(path==='/api/leads/board'){
+  if(request.method!=='GET')return json({error:'The leads board is read with GET.'},405,headers);
+  return json(await getLeadBoard(env,user,url.searchParams),200,headers);
+ }
+ if(path==='/api/leads/stage'){
+  if(request.method!=='POST')return json({error:'Use the leads board to move a lead.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON stage change.',415);
+  const moved=await moveLeadStage(env,user,await body(request,8192),{verifySession:liveSessionVerifier(env,request)});
+  if(moved.handoff?.created)await dispatchDepartmentRouting(env);if(moved.billing?.queued)await routeTeamOrders(env);return json(moved,200,headers);
+ }
+ if(path==='/api/admin/portal-access'){
+  requireRank(user,4);
+  if(request.method==='GET')return json(await listPortalAccess(env,user),200,headers);
+  if(request.method!=='POST')return json({error:'Use Team & users to change team access.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON team access request.',415);
+  return json(await savePortalAccess(env,user,await body(request,4096),{verifySession:liveSessionVerifier(env,request)}),200,headers);
  }
  if(path==='/api/admin/users'){
   requireRank(user,4);
@@ -261,10 +335,10 @@ async function handleApi(request,env,ctx,url){
  }
 
  if(path==='/api/logout'&&request.method==='POST'){if(auth.session.authMode==='clerk')return json({error:'Sign out through the Clerk client to end this session.'},409,headers);const result=await logout(env,request);mergeHeaders(headers,result.headers);headers.append('set-cookie',`${CSRF_COOKIE}=; Max-Age=0; Secure; HttpOnly; Path=/; SameSite=Strict`);await event(env,user,'signed_out','','','completed','Signed out of this portal.');return json({ok:true},200,headers);}
- if(path==='/api/meta'&&request.method==='GET')return json({build:BUILD,modules:metaModules(user),knowledge:knowledgeMeta(user),reviews:reviewsMeta(user),userManagement:await userManagementMeta(env,user),chat:await chatMeta(env,user),crm:{canRead:true},collaboration:{canRead:true,canManageDepartments:rank(user)>=4},workRouting:await workRoutingMeta(env,user),timezone:'Asia/Kolkata',environment:'AUAPW staging',teams:TEAMS.filter(t=>rank(user)>=(typeof t.minRole==='number'?t.minRole:ROLE_RANK[t.minRole]||1)),capabilities:{liveData:true,source:'AUAPW staging',sourceMutations:false,manualLeadCreation:true,manualOrderCreation:true,manualUserCreation:true,personalChat:true,emailDrafting:true,businessDashboard:true,monthlyRecordFilters:true,staffCrm:true,presenceRouting:true,justCallDialer:true,emailWorkspace:true,recordAttribution:true,internalConversations:true,departmentHandoffs:true,teamPresence:true,recordActivityInsights:true,reviewConnections:true,workflowActions:true,aiConfigured:!!env.AI,assistantKnowledge:true,externalActions:false,activityReports:true},identityMode:user.email==='break-glass@local'?'shared admin key':'individual account',measurementStartedAt:(await one(env.OPS,"SELECT value FROM settings WHERE key='measurementStartedAt'"))?.value},200,headers);
+ if(path==='/api/meta'&&request.method==='GET')return json({build:BUILD,portalAccess:portalAccessSummary(user),teamWorkspaces:openableTeams(user),modules:metaModules(user),knowledge:knowledgeMeta(user),reviews:reviewsMeta(user),userManagement:await userManagementMeta(env,user),chat:await chatMeta(env,user),crm:{canRead:true},collaboration:{canRead:true,canManageDepartments:rank(user)>=4},workRouting:await workRoutingMeta(env,user),timezone:'Asia/Kolkata',environment:'AUAPW staging',teams:TEAMS.filter(t=>rank(user)>=(typeof t.minRole==='number'?t.minRole:ROLE_RANK[t.minRole]||1)),capabilities:{liveData:true,source:'AUAPW staging',sourceMutations:false,manualLeadCreation:true,manualOrderCreation:true,manualUserCreation:true,personalChat:true,emailDrafting:true,businessDashboard:true,monthlyRecordFilters:true,staffCrm:true,presenceRouting:true,justCallDialer:true,emailWorkspace:true,recordAttribution:true,internalConversations:true,departmentHandoffs:true,teamPresence:true,recordActivityInsights:true,reviewConnections:true,workflowActions:true,aiConfigured:!!env.AI,assistantKnowledge:true,externalActions:false,activityReports:true,teamChat:true,dayReports:true},identityMode:user.email==='break-glass@local'?'shared admin key':'individual account',measurementStartedAt:(await one(env.OPS,"SELECT value FROM settings WHERE key='measurementStartedAt'"))?.value},200,headers);
  if(path==='/api/team'&&request.method==='GET')return json({rows:await staffList(env)},200,headers);
  if(path==='/api/overview'&&request.method==='GET'){
-  const result=await overview(env,user);const allowed=MODULES.filter(m=>rank(user)>=m.min).map(m=>m.key);const counts=await rows(env.OPS,`SELECT status,count(*) AS n FROM ai_jobs WHERE module IN (${allowed.map(()=>'?').join(',')})${rank(user)<3?' AND owner_id=? AND '+MANUAL_JOB_SCOPE_SQL:''} GROUP BY status`,[...allowed,...(rank(user)<3?[user.id,user.id]:[])]);result.ai={queued:0,running:0,completed:0,failed:0,...Object.fromEntries(counts.map(x=>[x.status,Number(x.n)]))};result.teams=TEAMS;return json(result,200,headers);
+  const result=await overview(env,user);const allowed=MODULES.filter(m=>canUseModule(user,m)).map(m=>m.key);const counts=await rows(env.OPS,`SELECT status,count(*) AS n FROM ai_jobs WHERE module IN (${allowed.map(()=>'?').join(',')})${rank(user)<3?' AND owner_id=? AND '+MANUAL_JOB_SCOPE_SQL:''} GROUP BY status`,[...allowed,...(rank(user)<3?[user.id,user.id]:[])]);result.ai={queued:0,running:0,completed:0,failed:0,...Object.fromEntries(counts.map(x=>[x.status,Number(x.n)]))};result.teams=TEAMS;return json(result,200,headers);
  }
  const recordMatch=path.match(/^\/api\/records\/([a-z]+)(?:\/([^/]+))?(?:\/(action))?$/);
  if(recordMatch){const [,key,rawId,actionPath]=recordMatch;moduleFor(key,user);const id=rawId?decodeURIComponent(rawId):'';
@@ -275,9 +349,9 @@ async function handleApi(request,env,ctx,url){
    const [activity,related]=await Promise.all([recordActivity(env,user,key,id),relatedRecords(env,user,key,id)]);
    const p=await policy(env);let automaticJob=null;
    // Leave time for lease cleanup inside the HTTP waitUntil 30-second window.
-   if(viewId&&p.enabled&&p.onOpen){try{const q=await queueForRecord(env,user,key,id,{...record,related_records:related},activity);automaticJob=q.job;if(q.job.requiresLiveSession){if(typeof ctx?.waitUntil==='function'&&(q.created||(q.job.status==='queued'&&q.job.error_code==='AI_SESSION_REQUIRED')))ctx.waitUntil(processJobs(env,{limit:1,jobId:q.job.id,verifySession:liveSessionVerifier(env,request),inferenceTimeoutMs:20000}).catch(()=>console.error(JSON.stringify({event:'auto_session_processing_failed',module:key}))));}else if(q.created)await dispatchJob(env,q.job.id);}catch(e){console.error(JSON.stringify({event:'auto_queue_failed',module:key,code:e.status||'queue_error'}));}}
+   if(viewId&&p.enabled&&p.onOpen&&assistantAllowed(user)){try{const q=await queueForRecord(env,user,key,id,{...record,related_records:related},activity);automaticJob=q.job;if(q.job.requiresLiveSession){if(typeof ctx?.waitUntil==='function'&&(q.created||(q.job.status==='queued'&&q.job.error_code==='AI_SESSION_REQUIRED')))ctx.waitUntil(processJobs(env,{limit:1,jobId:q.job.id,verifySession:liveSessionVerifier(env,request),inferenceTimeoutMs:20000}).catch(()=>console.error(JSON.stringify({event:'auto_session_processing_failed',module:key}))));}else if(q.created)await dispatchJob(env,q.job.id);}catch(e){console.error(JSON.stringify({event:'auto_queue_failed',module:key,code:e.status||'queue_error'}));}}
    const jobs=await listJobs(env,{...jobFilters(user),module:key,recordId:id,pageSize:100});const aiJobs=(jobs.rows||jobs||[]).filter(j=>j.module===key&&(j.record_id===id||j.recordId===id)&&visibleJob(j,user));
-   await assertManualSnapshot(env,user,key,[record]);return json({record,activity,related,aiJobs,automaticJob,viewId,openedAt,tracked:!!viewId,source:record.origin==='manual'?'AUAPW manual entry':'AUAPW staging'},200,headers);
+   await assertManualSnapshot(env,user,key,[record]);const orderFlow=['leads','orders'].includes(key)?await flowForRecord(env,user,key,id):null;return json({record,activity,related,aiJobs,automaticJob,orderFlow,viewId,openedAt,tracked:!!viewId,source:record.origin==='manual'?'AUAPW manual entry':'AUAPW staging'},200,headers);
   }
   if(id&&actionPath&&request.method==='POST'){const result=await applyAction(env,user,key,id,await body(request));result.activity=await recordActivity(env,user,key,id);await assertManualSnapshot(env,user,key,[result.record]);return json(result,200,headers);}
  }
@@ -323,6 +397,8 @@ export async function scheduledRun(env){
  // Give routing its own invocation and D1 budget. Presence heartbeats also
  // dispatch bounded work directly; routing remains independent of AI policy.
  if(typeof env.AI_QUEUE?.send==='function')await env.AI_QUEUE.send({kind:'work-routing'},{contentType:'json'});
+ // End-of-day reports also post from their own queue invocation once due.
+ try{if(await dueDayReport(env)){if(typeof env.AI_QUEUE?.send==='function')await env.AI_QUEUE.send({kind:'day-reports'},{contentType:'json'});else await postDueDayReports(env);}}catch{console.error(JSON.stringify({event:'day_reports_unavailable'}));}
  await dispatchDepartmentRouting(env);
  await pruneReviewCache(env);
  await verifyRuntime(env);
@@ -363,7 +439,7 @@ const worker = {
     const nonce=token(),headers=new Headers(SECURITY);headers.set('content-type','text/html; charset=utf-8');headers.set('content-security-policy',`default-src 'self'; script-src 'nonce-${nonce}'; style-src 'self' 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);return new Response(UI_HTML.replaceAll('__CSP_NONCE__',nonce),{headers});
    }
    return json({error:'Not found.'},404);
-  }catch(e){const status=Number(e.status)||500;const incident=crypto.randomUUID();console.error(JSON.stringify({event:'request_failed',incident,path:url.pathname.slice(0,150),status}));const safeKnowledge=e.knowledge===true&&['KNOWLEDGE_STORAGE_INVALID','KNOWLEDGE_STORAGE_UNAVAILABLE','KNOWLEDGE_UNAVAILABLE'].includes(e.code);const safeReviews=e.reviews===true&&['REVIEW_STORAGE_INVALID','REVIEW_STORAGE_UNAVAILABLE','REVIEW_STORAGE_ERROR'].includes(e.code);const safeManual=e.manualRecord===true&&['MANUAL_SAVE_UNCERTAIN','MANUAL_STORAGE_UNAVAILABLE','MANUAL_STORAGE_INVALID'].includes(e.code);const safeUser=e.userCreation===true&&['USER_SAVE_UNCERTAIN','USER_STORAGE_UNAVAILABLE','USER_STORAGE_INVALID'].includes(e.code);const safeChat=e.chat===true&&/^CHAT_[A-Z_]+$/.test(String(e.code||''));const safeDashboard=e.dashboard===true&&/^(?:COST_|SOURCE_ORDER_|DASHBOARD_)[A-Z_]+$/.test(String(e.code||''));const safeRouting=e.routing===true&&/^ROUTING_[A-Z_]+$/.test(String(e.code||''));const safeCrm=e.crm===true&&/^CRM_[A-Z_]+$/.test(String(e.code||''));const safeCollaboration=e.collaboration===true&&/^COLLABORATION_[A-Z_]+$/.test(String(e.code||''));return json({error:status<500||safeKnowledge||safeReviews||safeManual||safeUser||safeChat||safeDashboard||safeRouting||safeCrm||safeCollaboration?e.message:'The request could not be completed. Please try again.',...((e.knowledge===true||e.reviews===true||e.manualRecord===true||e.userCreation===true||e.chat===true||e.dashboard===true||e.routing===true||e.crm===true||e.collaboration===true)&&typeof e.code==='string'?{code:e.code}:{}),incident},status);}
+  }catch(e){const status=Number(e.status)||500;const incident=crypto.randomUUID();console.error(JSON.stringify({event:'request_failed',incident,path:url.pathname.slice(0,150),status}));const safeKnowledge=e.knowledge===true&&['KNOWLEDGE_STORAGE_INVALID','KNOWLEDGE_STORAGE_UNAVAILABLE','KNOWLEDGE_UNAVAILABLE'].includes(e.code);const safeReviews=e.reviews===true&&['REVIEW_STORAGE_INVALID','REVIEW_STORAGE_UNAVAILABLE','REVIEW_STORAGE_ERROR'].includes(e.code);const safeManual=e.manualRecord===true&&['MANUAL_SAVE_UNCERTAIN','MANUAL_STORAGE_UNAVAILABLE','MANUAL_STORAGE_INVALID'].includes(e.code);const safeUser=e.userCreation===true&&['USER_SAVE_UNCERTAIN','USER_STORAGE_UNAVAILABLE','USER_STORAGE_INVALID'].includes(e.code);const safeChat=e.chat===true&&/^CHAT_[A-Z_]+$/.test(String(e.code||''));const safeDashboard=e.dashboard===true&&/^(?:COST_|SOURCE_ORDER_|DASHBOARD_)[A-Z_]+$/.test(String(e.code||''));const safeRouting=e.routing===true&&/^ROUTING_[A-Z_]+$/.test(String(e.code||''));const safeCrm=e.crm===true&&/^CRM_[A-Z_]+$/.test(String(e.code||''));const safeCollaboration=e.collaboration===true&&/^COLLABORATION_[A-Z_]+$/.test(String(e.code||''));const safePortal=(e.portalAccess===true&&/^(?:PORTAL_ACCESS_[A-Z_]+|ASSISTANT_DISABLED)$/.test(String(e.code||'')))||(e.leadBoard===true&&/^LEAD_[A-Z_]+$/.test(String(e.code||'')))||(e.orderFlow===true&&/^FLOW_[A-Z_]+$/.test(String(e.code||'')))||(e.agentResults===true&&/^AGENT_RESULTS_[A-Z_]+$/.test(String(e.code||'')))||(e.operations===true&&/^OPERATIONS_[A-Z_]+$/.test(String(e.code||'')))||(e.assignmentLimit===true&&/^LIMIT_[A-Z_]+$/.test(String(e.code||'')))||(e.teamChat===true&&/^TEAM_CHAT_[A-Z_]+$/.test(String(e.code||'')));return json({error:status<500||safeKnowledge||safeReviews||safeManual||safeUser||safeChat||safeDashboard||safeRouting||safeCrm||safeCollaboration||safePortal?e.message:'The request could not be completed. Please try again.',...((e.knowledge===true||e.reviews===true||e.manualRecord===true||e.userCreation===true||e.chat===true||e.dashboard===true||e.routing===true||e.crm===true||e.collaboration===true||e.portalAccess===true||e.leadBoard===true||e.orderFlow===true||e.agentResults===true||e.operations===true||e.assignmentLimit===true||e.teamChat===true)&&typeof e.code==='string'?{code:e.code}:{}),incident},status);}
  },
  async scheduled(controller,env,ctx){await scheduledRun(env);},
  async queue(batch,env,ctx){
@@ -374,8 +450,12 @@ const worker = {
     try{await assignAvailableHandoffs(env,{limit:2});message.ack();}catch{console.error(JSON.stringify({event:'department_routing_queue_retry'}));message.retry({delaySeconds:60});}
     continue;
    }
+   if(message.body?.kind==='day-reports'){
+    try{await postDueDayReports(env);message.ack();}catch{console.error(JSON.stringify({event:'day_reports_queue_retry'}));message.retry({delaySeconds:60});}
+    continue;
+   }
    if(message.body?.kind==='work-routing'){
-    try{await assignAvailableWork(env,{limit:2});message.ack();}catch{console.error(JSON.stringify({event:'work_routing_queue_retry'}));message.retry({delaySeconds:60});}
+    try{await assignAvailableWork(env,{limit:2});await assignAvailableFlowOrders(env,{limit:2}).catch(()=>console.error(JSON.stringify({event:'team_queue_routing_unavailable'})));message.ack();}catch{console.error(JSON.stringify({event:'work_routing_queue_retry'}));message.retry({delaySeconds:60});}
     continue;
    }
    aiEnabled??=(await policy(env)).enabled;if(!aiEnabled){message.ack();continue;}

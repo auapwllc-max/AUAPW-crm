@@ -224,8 +224,9 @@ test('roles restrict workspaces, cost prices and credential fields in actual row
   f.setSession({user:USERS.staff});
   const parts=(await f.call('/api/records/parts')).data;
   assert.equal(parts.rows.length,1);assert.ok(!Object.hasOwn(parts.rows[0],'cost_cents'));assert.ok(!parts.columns.some(c=>c.key==='cost_cents'));
-  f.setSession({user:USERS.manager});assert.equal((await f.call('/api/records/parts')).data.rows[0].cost_cents,123456);
-  f.setSession({user:USERS.admin});
+  // Inventory stays with the administrator: managers see every other workspace.
+  f.setSession({user:USERS.manager});assert.equal((await f.call('/api/records/parts')).response.status,403);
+  f.setSession({user:USERS.admin});assert.equal((await f.call('/api/records/parts')).data.rows[0].cost_cents,123456);
   for(const path of ['/api/records/users','/api/records/customers','/api/records/orders/order-1?track=0','/api/records/tickets/ticket-1?track=0']) {
     const result=await f.call(path);assert.equal(result.response.status,200,path);
     const text=JSON.stringify(result.data);assert.ok(!/fixture-(credential|totp|payment-token|ticket-token)-never-return/.test(text),path);

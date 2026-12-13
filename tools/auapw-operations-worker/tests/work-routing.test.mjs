@@ -274,3 +274,21 @@ test('an interactive opt-in plus two dispatches stays within fifty D1 statements
  await f.set();assert.equal((await assignAvailableWork(f.env,{limit:2})).assigned,2);
  assert.ok(f.queries.length<=50,`observed ${f.queries.length} D1 statements including each batch statement`);
 });
+
+test('new leads go only to available agents on the Sales team or with no team yet',async t=>{
+ const f=fixture(t);f.ops.exec(readFileSync(new URL('../portal-access-schema.sql',import.meta.url),'utf8'));
+ const team=value=>f.ops.prepare("INSERT INTO ops_portal_access(user_id,team,access_level,assistant_enabled,revision,updated_by,updated_at) VALUES(?,?,'limited',1,1,'admin',strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(user_id) DO UPDATE SET team=excluded.team").run(A.id,value);
+ f.record('leads','lead-for-sales');await f.set();
+ team('billing');assert.equal((await assignAvailableWork(f.env)).assigned,0);assert.equal(f.ops.prepare('SELECT count(*) AS n FROM record_state').get().n,0);
+ team('sales');assert.equal((await assignAvailableWork(f.env)).assigned,1);assert.equal(f.ops.prepare('SELECT assigned_to FROM record_state WHERE record_id=?').get('lead-for-sales').assigned_to,A.id);
+});
+
+test('an agent at the work limit a manager set gets no new leads',async t=>{
+ const f=fixture(t);for(const file of ['portal-access-schema.sql','lead-board-schema.sql','order-flow-schema.sql'])f.ops.exec(readFileSync(new URL('../'+file,import.meta.url),'utf8'));
+ f.ops.prepare("INSERT INTO ops_assignment_limits(user_id,max_open,revision,updated_by,updated_at) VALUES(?,1,1,'manager','2026-12-13T00:00:00.000Z')").run(A.id);
+ f.record('leads','lead-one');f.record('leads','lead-two');await f.set();
+ assert.equal((await assignAvailableWork(f.env,{limit:5})).assigned,1);
+ assert.equal(f.ops.prepare("SELECT count(*) AS n FROM record_state WHERE assigned_to=?").get(A.id).n,1);
+ f.ops.prepare('UPDATE ops_assignment_limits SET max_open=2 WHERE user_id=?').run(A.id);
+ assert.equal((await assignAvailableWork(f.env,{limit:5})).assigned,1);
+});

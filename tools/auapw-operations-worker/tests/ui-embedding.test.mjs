@@ -78,10 +78,45 @@ test('compiled users list loads administrator presence concurrently and keeps un
   const staff={id:'fixture-staff',name:'Fixture Staff',email:'fixture@example.invalid',role:'staff',online:true,lastSeenAt:'2026-11-28T22:00:00Z',lastOpenedAt:null,lastEditedAt:null,viewCount:2};
   ui.setApi(async path=>{calls.push(path);return path==='/api/work/team-presence'?{ok:true,storageReady:true,leaseSeconds:300,heartbeatSeconds:60,staff:[staff]}:{rows:[staff],total:1};});await ui.renderRecords('users',ui.S.request);assert.ok(calls.includes('/api/work/team-presence'));assert.match(node('#page').innerHTML,/Who is online/);assert.match(node('#team-presence-content').innerHTML,/1 online at last refresh/);assert.match(node('#page').innerHTML,/data-open-module="users"/);
   ui.setApi(async path=>{if(path==='/api/work/team-presence')throw new Error('Presence unavailable');return {rows:[staff],total:1};});await ui.renderRecords('users',ui.S.request);assert.match(node('#team-presence-content').innerHTML,/could not be verified/);assert.doesNotMatch(node('#team-presence-content').innerHTML,/1 online|Offline/);assert.match(node('#page').innerHTML,/Fixture Staff/);
-  calls.length=0;ui.S.meta.workRouting.canViewTeamPresence=false;ui.setApi(async path=>{calls.push(path);return {rows:[staff],total:1};});await ui.renderRecords('users',ui.S.request);assert.equal(calls.length,1);assert.doesNotMatch(node('#page').innerHTML,/Who is online/);
+  calls.length=0;ui.S.meta.workRouting.canViewTeamPresence=false;ui.setApi(async path=>{calls.push(path);return {rows:[staff],total:1};});await ui.renderRecords('users',ui.S.request);await Promise.resolve();assert.equal(calls.filter(path=>path!=='/api/admin/portal-access').length,1);assert.ok(calls.includes('/api/admin/portal-access'));assert.match(node('#page').innerHTML,/TEAMS AND ACCESS/);assert.doesNotMatch(node('#page').innerHTML,/Who is online/);
 });
 
 test('compiled record drawer exposes exact contextual assistant and collaboration actions',()=>{
   const {ui,node}=shell();ui.S.drawer={type:'record',module:'orders',id:'order/fixture&one',tab:'overview',data:{record:{id:'order/fixture&one',customer_name:'Fixture Customer',workflow_assigned_to:ui.S.user.id},activity:[],aiJobs:[]}};
   ui.renderRecordDrawer();const html=node('#drawer-host').innerHTML;assert.match(html,/data-collaboration-record="true" data-collaboration-module="orders" data-collaboration-id="order\/fixture&amp;one"/);assert.match(html,/assistant\/chat\?module=orders&amp;recordId=order%2Ffixture%26one/);assert.match(html,/Ask about this order/);
+});
+
+test('compiled leads board renders the seven stage columns with counts and a move menu per card',async()=>{
+  const {ui,node}=shell(),calls=[];
+  const stages=[['new','New'],['contacted','Contacted'],['quote_sent','Quote sent'],['negotiating','Negotiating'],['payment_pending','Payment pending'],['won','Won'],['lost','Lost']].map(([key,label])=>({key,label}));
+  const card={id:'lead<1>',name:'Fixture <Buyer>',part:'Engine',vehicle:'2015 Honda Civic',owner:'Fixture Staff',ownerId:'fixture-staff',stage:'contacted',lostReason:'',revision:2};
+  ui.setApi(async path=>{calls.push(path);return {stages,columns:stages.map(stage=>({key:stage.key,label:stage.label,count:stage.key==='contacted'?1:0,cards:stage.key==='contacted'?[card]:[]})),total:1,shown:1,limit:100,truncated:false,scope:'all',limitedToAssigned:false,stagesReady:true,canMove:true};});
+  await ui.navigate('board/leads');const html=node('#page').innerHTML;
+  assert.deepEqual(calls,['/api/leads/board']);
+  for(const label of ['New','Contacted','Quote sent','Negotiating','Payment pending','Won','Lost'])assert.match(html,new RegExp('<h2>'+label+'</h2>'));
+  assert.match(html,/Fixture &lt;Buyer&gt;/);assert.doesNotMatch(html,/Fixture <Buyer>/);assert.match(html,/data-lead-stage="lead&lt;1&gt;"/);assert.match(html,/In Contacted/);assert.match(html,/Move to Won/);
+});
+
+test('compiled team workspace renders its three tiles and an escaped order queue with team actions',async()=>{
+  const {ui,node}=shell(),calls=[];ui.S.meta.teamWorkspaces=[{key:'billing',label:'Billing'}];
+  const stages=[{key:'to_invoice',label:'To invoice'},{key:'invoiced',label:'Invoiced'},{key:'paid',label:'Paid',handoff:true}];
+  const row={id:'7f0c0a4e-1111-4222-8333-444455556666',sourceModule:'orders',sourceId:'order<1>',reference:'Order <A1>',customer:'Fixture <Buyer>',detail:'',totalCents:12345,currency:'USD',team:'billing',stage:'to_invoice',stageLabel:'To invoice',assignedTo:'',assignedName:'',trackingCarrier:'',trackingNumber:'',dispute:'none',revision:1,createdAt:'2026-12-13T10:00:00Z',canMove:false,canTake:true};
+  ui.setApi(async path=>{calls.push(path);return {team:'billing',label:'Billing',stages,tiles:[{key:'to_invoice',label:'To invoice',count:1},{key:'invoiced',label:'Invoiced',count:0},{key:'paid',label:'Paid (handed on)',count:4}],rows:[row],total:1,page:1,pageSize:50,limitedToAssigned:true,ready:true};});
+  await ui.navigate('team/billing');const html=node('#page').innerHTML;
+  assert.deepEqual(calls,['/api/teams/billing/queue']);
+  assert.match(html,/Paid \(handed on\)<\/span><strong>4<\/strong>/);assert.match(html,/Order &lt;A1&gt;/);assert.match(html,/Fixture &lt;Buyer&gt;/);assert.match(html,/\$123\.45/);
+  assert.match(html,/data-flow-take=/);assert.doesNotMatch(html,/data-flow-stage=/);assert.match(html,/assigned to you and the ones nobody has taken/);
+  ui.S.meta.teamWorkspaces=[];await ui.navigate('team/billing');assert.match(node('#page').innerHTML,/not on this team/);assert.equal(calls.length,1);
+});
+
+test('compiled team chat renders escaped messages, a day report card and the agent’s report button',async()=>{
+  const {ui,node}=shell(),calls=[];ui.S.meta.capabilities={teamChat:true};
+  ui.buildNav();assert.match(node('#primary-nav').innerHTML,/data-route="team-chat"/);
+  const report={from:'2026-12-12T15:30:00.000Z',to:'2026-12-13T15:30:00.000Z',leadMoves:3,quotes:2,won:1,lost:0,orderMoves:0,handedOn:0,followUps:1,notes:4,opened:9,pending:2,inProgress:5,calls:null};
+  const rows=[{id:'m1',kind:'message',author:{id:'a',name:'Fixture <Agent>'},body:'Hello <team>',reportDate:null,report:null,createdAt:'2026-12-13T10:00:00Z'},{id:'m2',kind:'day_report',author:{id:'b',name:'Fixture Staff'},body:'Day report',reportDate:'2026-12-13',report,createdAt:'2026-12-13T15:30:00Z'}];
+  ui.setApi(async path=>{calls.push(path);return {ready:true,rows,hasMore:false,settings:{enabled:true,hour:21,revision:1},canManage:false,canReport:true,timezone:'Asia/Kolkata'};});
+  await ui.navigate('team-chat');const html=node('#page').innerHTML;
+  assert.deepEqual(calls,['/api/team-chat']);assert.match(html,/Fixture &lt;Agent&gt;/);assert.match(html,/Hello &lt;team&gt;/);assert.doesNotMatch(html,/Hello <team>/);
+  assert.match(html,/Quotes sent<\/span><strong>2<\/strong>/);assert.match(html,/In progress now<\/span><strong>5<\/strong>/);assert.match(html,/JustCall is not connected/);
+  assert.match(html,/Post my day report now/);assert.doesNotMatch(html,/Day report settings/);assert.match(html,/9 PM India time/);
 });
