@@ -172,3 +172,14 @@ test('contact panel normalizes the sender, shows attachments safely, and the web
   const route = require('node:fs').readFileSync('app/api/webhooks/justcall/route.ts', 'utf8')
   assert.match(route, /getReader\(\)/); assert.doesNotMatch(route, /request\.text\(\)/)
 })
+
+test('late ringing never regresses answered calls, SID reconciliation is serialized, and + numbers keep their country code', () => {
+  const store = require('node:fs').readFileSync('lib/justcall-store.ts', 'utf8')
+  assert.match(store, /liveRank/); assert.match(store, /pg_advisory_xact_lock/)
+  const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(':memory:')
+  const rank = c => `(CASE ${c} WHEN 'ended' THEN 2 WHEN 'in_progress' THEN 1 ELSE 0 END)`
+  const next = (cur, inc) => db.prepare(`SELECT CASE WHEN ${rank('?2')} >= ${rank('?1')} THEN ?2 ELSE ?1 END AS s`).get(cur, inc).s
+  assert.equal(next('in_progress', 'ringing'), 'in_progress'); assert.equal(next('ringing', 'in_progress'), 'in_progress'); assert.equal(next('ended', 'ringing'), 'ended')
+  const panel = require('node:fs').readFileSync('components/admin/justcall-panel.tsx', 'utf8')
+  assert.match(panel, /startsWith\('\+'\)\) return digits\.length/)
+})

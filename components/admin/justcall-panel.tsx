@@ -12,6 +12,8 @@ const when = (value: string | null) => value && Number.isFinite(Date.parse(value
 const seconds = (value: number | string | null) => { const n = Number(value); return Number.isFinite(n) && n > 0 ? `${Math.floor(n / 60)}m ${Math.round(n % 60)}s` : '—' }
 function toE164(value: string | null | undefined) {
   const digits = (value ?? '').replace(/\D/g, '')
+  // An explicit leading + already carries the country code, so it is never given a US prefix.
+  if ((value ?? '').trim().startsWith('+')) return digits.length >= 8 && digits.length <= 15 ? `+${digits}` : ''
   if (digits.length === 10) return `+1${digits}`
   if (digits.length === 11 && digits.startsWith('1')) return `+${digits}`
   return digits.length >= 8 && digits.length <= 15 && (value ?? '').trim().startsWith('+') ? `+${digits}` : ''

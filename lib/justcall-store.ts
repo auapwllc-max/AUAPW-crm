@@ -4,6 +4,8 @@ import { normalizeEvent, type NormalizedCall, type NormalizedMessage, type Webho
 
 type Queryable = { query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[]; rowCount?: number | null }> }
 
+/** Live state only moves forward: ringing, then in progress, then ended. A late ringing event never replaces an answered or finished call. */
+const liveRank = (column: string) => `(CASE ${column} WHEN 'ended' THEN 2 WHEN 'in_progress' THEN 1 ELSE 0 END)`
 const CALL_UPSERT = `INSERT INTO public.justcall_calls(call_id,call_sid,direction,contact_number,phone_key,contact_name,line_number,line_name,agent_id,agent_name,agent_email,started_at,call_type,disposition,notes,recording_url,voicemail_transcription,duration_seconds,conversation_seconds,ai_summary,ai_sentiment,ai_score,transcript,live_state,last_event_type)
   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$25,$19,$20,$21,$22::jsonb,COALESCE($23,'ended'),$24)
   ON CONFLICT(call_id) DO UPDATE SET
@@ -23,7 +25,7 @@ const CALL_UPSERT = `INSERT INTO public.justcall_calls(call_id,call_sid,directio
     ai_sentiment=COALESCE(EXCLUDED.ai_sentiment,justcall_calls.ai_sentiment), ai_score=COALESCE(EXCLUDED.ai_score,justcall_calls.ai_score),
     transcript=COALESCE(EXCLUDED.transcript,justcall_calls.transcript),
     -- Delivery order is not guaranteed: a finished call is never moved back to ringing or in progress by a late event.
-    live_state=CASE WHEN justcall_calls.live_state='ended' OR $23::text IS NULL THEN justcall_calls.live_state ELSE EXCLUDED.live_state END,
+    live_state=CASE WHEN $23::text IS NULL THEN justcall_calls.live_state WHEN ${liveRank('EXCLUDED.live_state')} >= ${liveRank('justcall_calls.live_state')} THEN EXCLUDED.live_state ELSE justcall_calls.live_state END,
     last_event_type=EXCLUDED.last_event_type, updated_at=NOW()`
 
 /** Delivery only moves forward: a late `sent` event never replaces `delivered` or `read`. Unknown provider words rank as sent. */
@@ -46,6 +48,8 @@ const messageParams = (m: NormalizedMessage) => [`${m.medium}:${m.messageId}`, m
  * an ID-less event arriving late joins the row that already exists for its call_sid. */
 async function resolveCallKey(client: Queryable, call: NormalizedCall): Promise<string> {
   if (!call.callSid) return call.callId
+  // Two deliveries for the same unseen call_sid can run at once; the per-SID lock makes the second wait and then see the first one's row.
+  await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`justcall-call:${call.callSid}`])
   const found = await client.query(`SELECT call_id FROM public.justcall_calls WHERE call_sid=$1 ORDER BY (call_id LIKE 'sid:%') ASC, created_at ASC LIMIT 1`, [call.callSid])
   const existing = found.rows[0]?.call_id
   if (typeof existing !== 'string' || existing === call.callId) return call.callId
