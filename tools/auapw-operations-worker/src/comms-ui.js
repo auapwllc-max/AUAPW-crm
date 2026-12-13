@@ -115,6 +115,7 @@ function cmDialTop(){
  const head=`<div class="cm-side-head"><h2>Dialer</h2>${last?`<span>Last call ${esc(cmAgo(last.at))}</span>`:''}</div>`;
  const face=`<div class="cm-dial-face"><span class="cm-dial-ring${d.call?.state==='answered'?' live':''}" aria-hidden="true">${CM_PHONE_ICON}</span><strong>${esc(name||(phone||'No number'))}</strong><span class="cm-dial-num">${phone?esc(phone):'Enter the customer phone above'}</span>${status}</div>`;
  let actions;
+ if(CM.status?.justcall?.dialerAllowed===false)return head+face+`<p class="cm-muted cm-center">The administrator has switched off your Sales Dialer. Ask them to switch it on to call or text customers from here.</p>`;
  if(!d.open)actions=`<div class="cm-dial-actions"><button type="button" class="cm-call-btn" data-cm="dialer-open">${CM_PHONE_ICON}Open dialer here</button>${phone?`<a class="btn small" href="${esc(href)}" target="_blank" rel="noopener noreferrer">Open in new window</a>`:''}</div><p class="cm-muted cm-center">Sign in to JustCall once inside the dialer. Calls use your own JustCall line, microphone and headset.</p>`;
  else actions=`<div class="cm-dial-actions">${phone?`<button type="button" class="cm-call-btn" data-cm="dial" ${d.ready?'':'disabled'}>${CM_PHONE_ICON}${d.ready?'Put number in dialer':'Loading dialer…'}</button>`:''}<button type="button" class="btn small" data-cm="dialer-close">Hide dialer</button></div><p class="cm-muted cm-center">${d.loggedIn?`Signed in to JustCall${d.agent?' as '+esc(d.agent):''}. `:'Sign in inside the dialer below. '}Press the green button in the dialer to call; mute and end the call there. Keep this page open during a call.</p>`;
  return head+face+actions;
@@ -352,11 +353,39 @@ async function cmLoadMonitor(view){
 async function renderCallMonitor({requestId}){
  CM.epoch++;const view={epoch:CM.epoch,owner:cmOwner(),requestId};CM.view=view;cmStopTimer();
  CM.monitor={period:CM.monitor?.period||'today',data:null,busy:false,error:''};
- $('#page').innerHTML=pageHeader('Call monitoring','Every JustCall call your team made or took: totals, each agent’s calls and talk time, and recordings.',`<button type="button" class="btn" data-cm-go="comms">${CM_PHONE_ICON}Back to dialer</button>`,'SUPPORT DASHBOARD')+'<div class="cm-space"><div id="cm-monitor"></div></div>';
+ $('#page').innerHTML=pageHeader('Call monitoring','Every JustCall call your team made or took: totals, each agent’s calls and talk time, and recordings.',`<button type="button" class="btn" data-cm-go="comms">${CM_PHONE_ICON}Back to dialer</button>`,'SUPPORT DASHBOARD')+'<div class="cm-space"><div id="cm-monitor"></div>'+(S.meta?.comms?.canManageDialer===true?'<section class="card cm-mon-card" id="cm-dialer-access" aria-label="Sales Dialer access"></section>':'')+'</div>';
  $('#page').querySelector('[data-cm-go]')?.addEventListener('click',()=>navigate('comms'));
  const status=await api('/api/comms/status',{quiet:true}).catch(()=>null);if(!cmCurrent(view))return;
  if(status&&!status.justcall?.configured){$('#cm-monitor').innerHTML=cmAlert('info','Call monitoring starts once the company JustCall API key and secret are added in Cloudflare.');return;}
+ if(S.meta?.comms?.canManageDialer===true)void cmLoadDialerAccess(view);
  await cmLoadMonitor(view);
+}
+/* ---------- Sales Dialer access (administrator only) ---------- */
+function cmDialerAccessHtml(){
+ const a=CM.dialerAccess||{},rows=a.rows||[];
+ const head='<h2 class="section-title">Sales Dialer access</h2><p class="cm-muted">Switch the JustCall dialer and texting on or off for each person. New people are on unless you switched it off on their invitation. You always keep the dialer.</p>';
+ if(a.busy&&!a.loaded)return head+'<p class="cm-empty">Loading team…</p>';
+ if(a.error)return head+cmAlert('error',a.error);
+ if(a.ready===false)return head+cmAlert('info','Apply access-plan-schema.sql to the operations database to switch the dialer per person.');
+ if(!rows.length)return head+'<p class="cm-empty">No active team members yet.</p>';
+ return head+`<div class="table-wrap"><table class="cm-mon-table"><thead><tr><th>Person</th><th>Role</th><th>Sales Dialer</th></tr></thead><tbody>${rows.map(r=>`<tr><td><strong>${esc(r.name||r.email||r.id)}</strong></td><td>${esc(cmCap(r.role||''))}</td><td><button type="button" class="btn small ${r.dialerEnabled?'primary':''}" data-cm-dialer="${esc(r.id)}" aria-pressed="${r.dialerEnabled}" ${a.saving===r.id?'disabled':''}>${r.dialerEnabled?'On':'Off'}</button></td></tr>`).join('')}</tbody></table></div>`;
+}
+function cmDrawDialerAccess(view){
+ if(!cmCurrent(view))return;const el=$('#cm-dialer-access');if(!el)return;el.innerHTML=cmDialerAccessHtml();
+ el.querySelectorAll('[data-cm-dialer]').forEach(b=>b.addEventListener('click',()=>void cmToggleDialer(view,b.dataset.cmDialer)));
+}
+async function cmLoadDialerAccess(view){
+ CM.dialerAccess={busy:true,loaded:false,rows:[],error:'',saving:''};cmDrawDialerAccess(view);
+ try{const data=await api('/api/admin/dialer-access',{quiet:true});if(!cmCurrent(view))return;CM.dialerAccess={busy:false,loaded:true,ready:data?.ready!==false,rows:Array.isArray(data?.rows)?data.rows:[],error:'',saving:''};}
+ catch(error){if(!cmCurrent(view))return;CM.dialerAccess={busy:false,loaded:true,rows:[],error:error?.message||'The team could not be loaded.',saving:''};}
+ cmDrawDialerAccess(view);
+}
+async function cmToggleDialer(view,id){
+ const a=CM.dialerAccess;if(!a||a.saving)return;const row=(a.rows||[]).find(r=>r.id===id);if(!row)return;
+ a.saving=id;cmDrawDialerAccess(view);
+ try{const result=await api('/api/admin/dialer-access',{method:'POST',body:{userId:id,enabled:!row.dialerEnabled,expectedRevision:row.revision}});if(!cmCurrent(view))return;row.dialerEnabled=result.dialerEnabled;row.revision=result.revision;toast('Sales Dialer '+(result.dialerEnabled?'on':'off')+' for '+(row.name||'this person')+'.');}
+ catch(error){if(cmCurrent(view))toast(error?.message||'The switch could not be saved.',true);if(error?.status===409&&cmCurrent(view)){a.saving='';return cmLoadDialerAccess(view);}}
+ finally{if(cmCurrent(view)&&CM.dialerAccess===a){a.saving='';cmDrawDialerAccess(view);}}
 }
 /* ---------- routing hooks (wrap the shell's router without editing it) ---------- */
 function cmInsertNav(){

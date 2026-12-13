@@ -43,3 +43,10 @@
 .pipe-price-form{display:grid;grid-template-columns:1.4fr .8fr .8fr 1fr auto;gap:8px;margin-top:8px}
 @media(max-width:700px){.pipe-price-form{grid-template-columns:1fr 1fr}}
 .pipe-prices .pipe-remind-quick .btn{white-space:normal;max-width:100%;text-align:left;overflow-wrap:anywhere}
+
+/* Sales help side panel */
+.pipe-help h4{margin:12px 0 6px;font-size:.9rem}
+.pipe-help-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.pipe-help-list li{display:grid;gap:4px;padding:8px 10px;border:1px solid var(--line,#d8dde3);border-radius:8px}
+.pipe-help-list q{font-style:italic}
+.pipe-help-list .btn{justify-self:start}

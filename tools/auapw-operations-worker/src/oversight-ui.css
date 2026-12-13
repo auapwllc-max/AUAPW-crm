@@ -26,3 +26,10 @@
 .ovs-bell{font-size:22px;line-height:1}
 @keyframes ovs-ring{0%,100%{transform:rotate(0)}25%{transform:rotate(-1.5deg)}75%{transform:rotate(1.5deg)}}
 @media(prefers-reduced-motion:reduce){.ovs-reminder{animation:none}}
+
+/* Leads board */
+.board-columns{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(220px,1fr);gap:12px;overflow-x:auto;padding-bottom:8px}
+.board-column{background:var(--surface-2,rgba(127,127,127,.08));border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px;min-height:160px}
+.board-column h2{font-size:.95rem;margin:0 0 4px;display:flex;justify-content:space-between;align-items:center}
+.board-card{background:var(--surface-1,#fff);border:1px solid var(--line,#d8dde3);border-radius:8px;padding:8px;display:grid;gap:4px}
+.board-card select{width:100%}

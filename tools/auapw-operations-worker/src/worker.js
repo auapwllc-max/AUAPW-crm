@@ -1,3 +1,4 @@
+import { withMemberAccess, assistantAllowed, requireAssistant, workControls, saveWorkLimit, saveMemberAccess, getAgentResults } from './team-controls.js';
 import { clerkSession } from './clerk-auth.js';
 import { UI_HTML } from './ui.js';
 import { getSession, login, loginTotp, loginKey, logout, assertPortalOrigin } from './staging-auth.js';
@@ -17,6 +18,7 @@ import { listTeamChat, listTeamMessages, postTeamMessage, markTeamChannelRead, g
 import { orderDeskMeta, listOrderDesk, getOrderDeskOrder, saveOrderWorksheet, saveOrderCase, listDncYards, saveDncYard, getOrderPortal, orderPortalSummary } from './order-desk.js';
 import { financeAccess, financeSummary, listInvoices, getInvoice, createInvoice, sendInvoice, recordPayment, voidInvoice, listEmail, sendCrmEmail } from './finance.js';
 import { renderInvitePage } from './invite-page.js';
+import { listDialerAccess, saveDialerAccess, suggestInvite } from './access-plan.js';
 import { getTeamActivity } from './team-activity.js';
 import { emailConfigured } from './mailer.js';
 import { chatMeta, listChatThreads, getChatThread, getChatReceipt, sendChatMessage, searchChatRecords } from './chat.js';
@@ -25,7 +27,7 @@ import { workRoutingMeta, getWorkAvailability, getAvailabilityRequest, setWorkAv
 import { getCrmWorkspace, getCommunicationSettings, saveCommunicationSettings, mutateCrmFollowup, getCrmRequest } from './crm.js';
 import { oversightMeta, getMyWork, getTeamOverview, getTeamSettings, saveTeamSettings, listWorkRules, mutateWorkRule, getAlerts } from './oversight.js';
 import { inventoryMeta, getInventoryMakes, getInventoryModels, listInventoryParts, getInventoryProduct, saveInventoryProduct, getInventoryQueue, publishInventoryChanges, refreshInventoryIndex, continueInventoryIndex } from './inventory.js';
-import { pipelineMeta, getPipelineRecord, previewPrecheck, mutatePipeline, savePipelineTags, requestSuggestion, mutateTagOptions, linkScheduledSuggestion, startPaidOrderChains, assignQueuedSteps } from './pipeline.js';
+import { pipelineMeta, getPipelineRecord, previewPrecheck, mutatePipeline, savePipelineTags, requestSuggestion, mutateTagOptions, listStageRequests, decideStageRequest, getSalesHelp, getLeadBoard, linkScheduledSuggestion, startPaidOrderChains, assignQueuedSteps } from './pipeline.js';
 import { assertCollaborationAccess, getRecordCollaboration, recordActivityInsights, mutateRecordCollaboration, getCollaborationReceipt, listHandoffs, getDepartmentSettings, saveDepartmentSettings, assignAvailableHandoffs } from './record-collaboration.js';
 import { handleLogisticsApi } from './logistics.js';
 import { backdropResponse } from './backdrops.js';
@@ -70,6 +72,7 @@ function jobFilters(user){return {ownerId:rank(user)<3?user.id:undefined,manualS
 async function authUser(env,request,headers){const session=request.headers.has('authorization')?await clerkSession(env,request):await getSession(env,request);mergeHeaders(headers,session.headers);const s=session.data||{};if(!s.user||rank(s.user)<1)return {user:null,session:s};if(s.mustChangePassword||s.mustEnrolTotp)return {user:null,session:s,setupRequired:true};return {user:s.user,session:s};}
 function liveSessionVerifier(env,request){return async()=>{const current=await authUser(env,request,new Headers());return current.user;};}
 async function queueForRecord(env,user,key,id,record,activity,instruction='',teamKey,automatic=true){
+ await requireAssistant(user);
  const m=moduleFor(key,user),team=teamFor(teamKey||m.team,user);const p=await policy(env);
  if(!p.enabled)fail('Assistant automation is paused. An administrator can enable it in Settings.',409);
  return enqueueJob(env,{team:team.key,module:key,recordId:id,user,record,activity,instruction,automatic});
@@ -143,7 +146,7 @@ async function handleApi(request,env,ctx,url){
   return json(result,result.ok||result.needTotp?200:401,headers);
  }
  const auth=await authUser(env,request,headers);if(!auth.user)return json({error:auth.setupRequired?'Required security setup is incomplete.':'Your session has expired. Please sign in.',setupRequired:!!auth.setupRequired,setupUrl:auth.setupRequired?'https://auapw-staging.jolly-poetry-b8b3.workers.dev/admin/security':undefined},auth.setupRequired?403:401,headers);
- const user=auth.user;if(!['GET','HEAD'].includes(request.method))checkMutation(request);
+ if(!['GET','HEAD'].includes(request.method))checkMutation(request);const user=withMemberAccess(env,auth.user);
  if(path==='/api/work/team-presence'){requireRank(user,4);if(request.method!=='GET')return json({error:'Team presence is read-only.'},405,headers);return json(await getTeamPresence(env,user),200,headers);}
  if(path==='/api/work/availability'){
   if(request.method==='GET')return json(await getWorkAvailability(env,user),200,headers);
@@ -163,7 +166,15 @@ async function handleApi(request,env,ctx,url){
  }
  if(path==='/api/alerts'){if(request.method!=='GET')return json({error:'Alerts are read-only.'},405,headers);return json(await getAlerts(env,user,url.searchParams.get('since')),200,headers);}
  if(path==='/api/oversight/me'){if(request.method!=='GET')return json({error:'My work is read-only.'},405,headers);return json(await getMyWork(env,user),200,headers);}
- if(path==='/api/oversight/team'){if(request.method!=='GET')return json({error:'Team work is read-only.'},405,headers);return json(await getTeamOverview(env,user),200,headers);}
+ if(path==='/api/oversight/team'){if(request.method!=='GET')return json({error:'Team work is read-only.'},405,headers);const team=await getTeamOverview(env,user),controls=await workControls(env,team.agents.map(agent=>agent.id));return json({...team,controls:{ready:controls.ready,canSetAccess:rank(user)>=4},agents:team.agents.map(agent=>({...agent,control:controls.byUser.get(agent.id)}))},200,headers);}
+ const agentResults=path.match(/^\/api\/oversight\/results\/([^/]{1,200})$/);
+ if(agentResults){if(request.method!=='GET')return json({error:'Results are read-only.'},405,headers);return json(await getAgentResults(env,user,decodeURIComponent(agentResults[1])),200,headers);}
+ if(path==='/api/oversight/limits'||path==='/api/oversight/access'){
+  if(request.method!=='POST')return json({error:'Save with POST.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON request.',415);
+  const input=await body(request,2048),options={verifySession:liveSessionVerifier(env,request)};
+  return json(path==='/api/oversight/limits'?await saveWorkLimit(env,user,input,options):await saveMemberAccess(env,user,input,options),200,headers);
+ }
  if(path==='/api/oversight/teams'){
   if(request.method==='GET')return json(await getTeamSettings(env,user),200,headers);
   if(request.method!=='POST')return json({error:'Use the team assignment form to save changes.'},405,headers);
@@ -198,7 +209,7 @@ async function handleApi(request,env,ctx,url){
   const result=await mutatePipeline(env,user,await body(request,4096),{verifySession:liveSessionVerifier(env,request)});
   // A warned or blocked move may complete a 3-warning escalation; it never delays or fails the response.
   if(['warning','block'].includes(result?.precheck?.outcome)){const task=onPrecheckRecorded(env,user).catch(()=>console.error(JSON.stringify({event:'owner_escalation_check_failed'})));if(typeof ctx?.waitUntil==='function')ctx.waitUntil(task);else await task;}
-  return json(result,result.applied===false?409:200,headers);
+  return json(result,result.applied===false?(result.approval?202:409):200,headers);
  }
  if(path==='/api/part-prices'){
   if(request.method==='GET')return json(await listPartPrices(env,user,url.searchParams.get('module'),url.searchParams.get('recordId')),200,headers);
@@ -214,6 +225,14 @@ async function handleApi(request,env,ctx,url){
   if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON tag request.',415);
   return json(await savePipelineTags(env,user,await body(request,4096),{verifySession:liveSessionVerifier(env,request)}),200,headers);
  }
+ if(path==='/api/pipeline/board'){if(request.method!=='GET')return json({error:'The leads board is read with GET.'},405,headers);return json(await getLeadBoard(env,user,{scope:url.searchParams.get('scope')||'all'}),200,headers);}
+ if(path==='/api/pipeline/approvals'){if(request.method!=='GET')return json({error:'Waiting lead moves are read with GET.'},405,headers);return json(await listStageRequests(env,user),200,headers);}
+ const stageApproval=path.match(/^\/api\/pipeline\/approvals\/([a-f0-9-]{36})$/i);
+ if(stageApproval){
+  if(request.method!=='POST')return json({error:'Approve or decline with POST.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON decision.',415);
+  return json(await decideStageRequest(env,user,stageApproval[1],await body(request,1024),{verifySession:liveSessionVerifier(env,request)}),200,headers);
+ }
  if(path==='/api/pipeline/suggestions'){
   if(request.method!=='POST')return json({error:'Open a lead or order to request a suggestion.'},405,headers);
   if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON suggestion request.',415);
@@ -221,9 +240,10 @@ async function handleApi(request,env,ctx,url){
   if(result.job){if(result.job.requiresLiveSession){if(result.created&&typeof ctx?.waitUntil==='function')ctx.waitUntil(processJobs(env,{limit:1,jobId:result.job.id,verifySession:liveSessionVerifier(env,request),inferenceTimeoutMs:20000}).catch(()=>console.error(JSON.stringify({event:'pipeline_suggestion_processing_failed'}))));}else if(result.created)await dispatchJob(env,result.job.id);delete result.job;}
   return json(result,200,headers);
  }
- const pipelineRecord=path.match(/^\/api\/pipeline\/records\/(leads|orders)\/([^/]+)(\/precheck)?$/);
+ const pipelineRecord=path.match(/^\/api\/pipeline\/records\/(leads|orders)\/([^/]+)(\/precheck|\/help)?$/);
  if(pipelineRecord){
   if(request.method!=='GET')return json({error:'Pipeline record reads use GET.'},405,headers);let id;try{id=decodeURIComponent(pipelineRecord[2]);}catch{fail('Choose a valid record reference.');}
+  if(pipelineRecord[3]==='/help')return json(await getSalesHelp(env,user,pipelineRecord[1],id,{question:url.searchParams.get('q')||''}),200,headers);
   if(pipelineRecord[3])return json(await previewPrecheck(env,user,pipelineRecord[1],id,{stage:url.searchParams.get('stage')||undefined,action:url.searchParams.get('action')||'set_stage'}),200,headers);
   return json(await getPipelineRecord(env,user,pipelineRecord[1],id),200,headers);
  }
@@ -289,6 +309,7 @@ async function handleApi(request,env,ctx,url){
  if(path==='/api/chat/threads'&&request.method==='GET')return json(await listChatThreads(env,user),200,headers);
  if(path==='/api/chat/messages'){
   if(request.method!=='POST')return json({error:'Use the assistant message form.'},405,headers);
+  await requireAssistant(user);
   if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON assistant message.',415);
   const result=await sendChatMessage(env,user,await body(request,65536),{verifySession:liveSessionVerifier(env,request)});
   return json(result,result.status==='pending'?202:200,headers);
@@ -300,6 +321,8 @@ async function handleApi(request,env,ctx,url){
   if(!result)return json({error:'Assistant request not found.',code:'CHAT_NOT_FOUND'},404,headers);
   return json(result,200,headers);
  }
+ if(path==='/api/invites/suggest'){requireRank(user,4);if(request.method!=='POST')return json({error:'Send with POST.'},405,headers);requireJson(request,'job title');return json(await suggestInvite(env,user,await body(request,1024)),200,headers);}
+ if(path==='/api/admin/dialer-access'){requireRank(user,4);if(request.method==='GET')return json(await listDialerAccess(env,user),200,headers);if(request.method!=='POST')return json({error:'Send with POST.'},405,headers);requireJson(request,'dialer switch');return json(await saveDialerAccess(env,user,await body(request,1024)),200,headers);}
  if(path==='/api/invites'){
   requireRank(user,4);if(request.method==='GET')return json(await listInvites(env,user),200,headers);
   if(request.method!=='POST')return json({error:'Use the invite form.'},405,headers);requireJson(request,'invitation');
@@ -423,7 +446,7 @@ async function handleApi(request,env,ctx,url){
    const [activity,related]=await Promise.all([recordActivity(env,user,key,id),relatedRecords(env,user,key,id)]);
    const p=await policy(env);let automaticJob=null;
    // Leave time for lease cleanup inside the HTTP waitUntil 30-second window.
-   if(viewId&&p.enabled&&p.onOpen){try{const q=await queueForRecord(env,user,key,id,{...record,related_records:related},activity);automaticJob=q.job;if(q.job.requiresLiveSession){if(typeof ctx?.waitUntil==='function'&&(q.created||(q.job.status==='queued'&&q.job.error_code==='AI_SESSION_REQUIRED')))ctx.waitUntil(processJobs(env,{limit:1,jobId:q.job.id,verifySession:liveSessionVerifier(env,request),inferenceTimeoutMs:20000}).catch(()=>console.error(JSON.stringify({event:'auto_session_processing_failed',module:key}))));}else if(q.created)await dispatchJob(env,q.job.id);}catch(e){console.error(JSON.stringify({event:'auto_queue_failed',module:key,code:e.status||'queue_error'}));}}
+   if(viewId&&p.enabled&&p.onOpen&&await assistantAllowed(user)){try{const q=await queueForRecord(env,user,key,id,{...record,related_records:related},activity);automaticJob=q.job;if(q.job.requiresLiveSession){if(typeof ctx?.waitUntil==='function'&&(q.created||(q.job.status==='queued'&&q.job.error_code==='AI_SESSION_REQUIRED')))ctx.waitUntil(processJobs(env,{limit:1,jobId:q.job.id,verifySession:liveSessionVerifier(env,request),inferenceTimeoutMs:20000}).catch(()=>console.error(JSON.stringify({event:'auto_session_processing_failed',module:key}))));}else if(q.created)await dispatchJob(env,q.job.id);}catch(e){console.error(JSON.stringify({event:'auto_queue_failed',module:key,code:e.status||'queue_error'}));}}
    const jobs=await listJobs(env,{...jobFilters(user),module:key,recordId:id,pageSize:100});const aiJobs=(jobs.rows||jobs||[]).filter(j=>j.module===key&&(j.record_id===id||j.recordId===id)&&visibleJob(j,user));
    await assertManualSnapshot(env,user,key,[record]);return json({record,activity,related,aiJobs,automaticJob,viewId,openedAt,tracked:!!viewId,source:record.origin==='manual'?'AUAPW manual entry':'AUAPW staging'},200,headers);
   }
@@ -457,7 +480,7 @@ async function handleApi(request,env,ctx,url){
  }
  const jobMatch=path.match(/^\/api\/ai\/jobs\/([^/]+)$/);if(jobMatch&&request.method==='GET'){const job=await getJob(env,decodeURIComponent(jobMatch[1]),user);if(!await visibleCurrentJob(env,job,user))fail('Assistant job not found.',404);return json(job,200,headers);}
  if(path==='/api/ai/run'&&request.method==='POST'){
-  const input=await body(request);if(!(await policy(env)).enabled)fail('Assistant automation is paused.',409);
+  await requireAssistant(user);const input=await body(request);if(!(await policy(env)).enabled)fail('Assistant automation is paused.',409);
   if(input.jobId){const job=await getJob(env,input.jobId);if(!await visibleCurrentJob(env,job,user))fail('Assistant job not found.',404);if(job.requiresLiveSession){if(user.email!=='break-glass@local'||user.id!==job.owner_id)fail('Run this analysis using its initiating shared admin sign-in.',403);const result=await processJobs(env,{limit:1,jobId:job.id,verifySession:liveSessionVerifier(env,request)});return json({ok:true,result,job:await getJob(env,job.id,user)},200,headers);}if(await dispatchJob(env,job.id))return json({ok:true,status:'queued',jobId:job.id},202,headers);const result=await processJobs(env,{limit:1,jobId:job.id});return json({ok:true,result,job:await getJob(env,job.id,user)},200,headers);}
   requireRank(user,3);const pending=await listJobs(env,{status:'queued',backgroundOnly:true,pageSize:5});if(env.AI_QUEUE){for(const job of pending.rows)await dispatchJob(env,job.id);return json({ok:true,status:'queued',count:pending.rows.length},202,headers);}return json(await processJobs(env,{limit:1}),200,headers);
  }
@@ -567,7 +590,7 @@ const worker = {
     const nonce=token(),headers=new Headers(SECURITY);headers.set('content-type','text/html; charset=utf-8');headers.set('permissions-policy',JUSTCALL_PAGE_PERMISSIONS);headers.set('content-security-policy',`default-src 'self'; script-src 'nonce-${nonce}'; style-src 'self' 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; font-src 'self'; frame-src https://app.justcall.io; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);return new Response(UI_HTML.replaceAll('__CSP_NONCE__',nonce),{headers});
    }
    return json({error:'Not found.'},404);
-  }catch(e){const status=Number(e.status)||500;const incident=crypto.randomUUID();console.error(JSON.stringify({event:'request_failed',incident,path:url.pathname.slice(0,150),status}));const safeKnowledge=e.knowledge===true&&['KNOWLEDGE_STORAGE_INVALID','KNOWLEDGE_STORAGE_UNAVAILABLE','KNOWLEDGE_UNAVAILABLE'].includes(e.code);const safeReviews=e.reviews===true&&['REVIEW_STORAGE_INVALID','REVIEW_STORAGE_UNAVAILABLE','REVIEW_STORAGE_ERROR'].includes(e.code);const safeManual=e.manualRecord===true&&['MANUAL_SAVE_UNCERTAIN','MANUAL_STORAGE_UNAVAILABLE','MANUAL_STORAGE_INVALID'].includes(e.code);const safeUser=e.userCreation===true&&['USER_SAVE_UNCERTAIN','USER_STORAGE_UNAVAILABLE','USER_STORAGE_INVALID'].includes(e.code);const safeChat=e.chat===true&&/^CHAT_[A-Z_]+$/.test(String(e.code||''));const safeDashboard=e.dashboard===true&&/^(?:COST_|SOURCE_ORDER_|DASHBOARD_)[A-Z_]+$/.test(String(e.code||''));const safeRouting=e.routing===true&&/^ROUTING_[A-Z_]+$/.test(String(e.code||''));const safeCrm=e.crm===true&&/^CRM_[A-Z_]+$/.test(String(e.code||''));const safeCollaboration=e.collaboration===true&&/^COLLABORATION_[A-Z_]+$/.test(String(e.code||''));const safeOversight=e.oversight===true&&/^OVERSIGHT_[A-Z_]+$/.test(String(e.code||''));const safePipeline=e.pipeline===true&&/^PIPELINE_[A-Z_]+$/.test(String(e.code||''));const safeInventory=e.inventory===true&&/^INVENTORY_[A-Z_]+$/.test(String(e.code||''));const safeInvite=(e.activity===true&&/^ACTIVITY_[A-Z_]+$/.test(String(e.code||'')))||(e.invite===true&&/^INVITE_[A-Z_]+$/.test(String(e.code||'')))||(e.finance===true&&/^FINANCE_[A-Z_]+$/.test(String(e.code||'')))||(e.teamChat===true&&/^TEAM_CHAT_[A-Z_]+$/.test(String(e.code||'')))||(e.orderDesk===true&&/^ORDER_DESK_[A-Z_]+$/.test(String(e.code||'')))||(e.contactBadges===true&&/^CONTACT_BADGE_[A-Z_]+$/.test(String(e.code||'')))||(e.comms===true&&/^COMMS_[A-Z_]+$/.test(String(e.code||'')));return json({error:status<500||safeKnowledge||safeReviews||safeManual||safeUser||safeChat||safeDashboard||safeRouting||safeCrm||safeCollaboration||safeOversight||safePipeline||safeInventory||safeInvite?e.message:'The request could not be completed. Please try again.',...((e.knowledge===true||e.reviews===true||e.manualRecord===true||e.userCreation===true||e.chat===true||e.dashboard===true||e.routing===true||e.crm===true||e.collaboration===true||e.oversight===true||e.pipeline===true||e.inventory===true||e.invite===true||e.finance===true||e.activity===true||e.teamChat===true||e.orderDesk===true||e.contactBadges===true||e.comms===true||e.partPrices===true)&&typeof e.code==='string'?{code:e.code}:{}),...(e.orderDesk===true&&e.doNotCall?{doNotCall:e.doNotCall}:{}),incident},status);}
+  }catch(e){const status=Number(e.status)||500;const incident=crypto.randomUUID();console.error(JSON.stringify({event:'request_failed',incident,path:url.pathname.slice(0,150),status}));const safeKnowledge=e.knowledge===true&&['KNOWLEDGE_STORAGE_INVALID','KNOWLEDGE_STORAGE_UNAVAILABLE','KNOWLEDGE_UNAVAILABLE'].includes(e.code);const safeReviews=e.reviews===true&&['REVIEW_STORAGE_INVALID','REVIEW_STORAGE_UNAVAILABLE','REVIEW_STORAGE_ERROR'].includes(e.code);const safeManual=e.manualRecord===true&&['MANUAL_SAVE_UNCERTAIN','MANUAL_STORAGE_UNAVAILABLE','MANUAL_STORAGE_INVALID'].includes(e.code);const safeUser=e.userCreation===true&&['USER_SAVE_UNCERTAIN','USER_STORAGE_UNAVAILABLE','USER_STORAGE_INVALID'].includes(e.code);const safeChat=e.chat===true&&/^CHAT_[A-Z_]+$/.test(String(e.code||''));const safeDashboard=e.dashboard===true&&/^(?:COST_|SOURCE_ORDER_|DASHBOARD_)[A-Z_]+$/.test(String(e.code||''));const safeRouting=e.routing===true&&/^ROUTING_[A-Z_]+$/.test(String(e.code||''));const safeCrm=e.crm===true&&/^CRM_[A-Z_]+$/.test(String(e.code||''));const safeCollaboration=e.collaboration===true&&/^COLLABORATION_[A-Z_]+$/.test(String(e.code||''));const safeOversight=e.oversight===true&&/^OVERSIGHT_[A-Z_]+$/.test(String(e.code||''));const safePipeline=e.pipeline===true&&/^PIPELINE_[A-Z_]+$/.test(String(e.code||''));const safeInventory=e.inventory===true&&/^INVENTORY_[A-Z_]+$/.test(String(e.code||''));const safeInvite=(e.activity===true&&/^ACTIVITY_[A-Z_]+$/.test(String(e.code||'')))||(e.invite===true&&/^INVITE_[A-Z_]+$/.test(String(e.code||'')))||(e.accessPlan===true&&/^ACCESS_PLAN_[A-Z_]+$/.test(String(e.code||'')))||(e.finance===true&&/^FINANCE_[A-Z_]+$/.test(String(e.code||'')))||(e.teamChat===true&&/^TEAM_CHAT_[A-Z_]+$/.test(String(e.code||'')))||(e.orderDesk===true&&/^ORDER_DESK_[A-Z_]+$/.test(String(e.code||'')))||(e.contactBadges===true&&/^CONTACT_BADGE_[A-Z_]+$/.test(String(e.code||'')))||(e.comms===true&&/^COMMS_[A-Z_]+$/.test(String(e.code||'')));return json({error:status<500||safeKnowledge||safeReviews||safeManual||safeUser||safeChat||safeDashboard||safeRouting||safeCrm||safeCollaboration||safeOversight||safePipeline||safeInventory||safeInvite?e.message:'The request could not be completed. Please try again.',...((e.knowledge===true||e.reviews===true||e.manualRecord===true||e.userCreation===true||e.chat===true||e.dashboard===true||e.routing===true||e.crm===true||e.collaboration===true||e.oversight===true||e.pipeline===true||e.inventory===true||e.invite===true||e.finance===true||e.activity===true||e.teamChat===true||e.orderDesk===true||e.contactBadges===true||e.comms===true||e.partPrices===true)&&typeof e.code==='string'?{code:e.code}:{}),...(e.orderDesk===true&&e.doNotCall?{doNotCall:e.doNotCall}:{}),incident},status);}
  },
  async scheduled(controller,env,ctx){
   // Owner alerts run first and on their own: an assistant scheduling failure never stops an away report or escalation.

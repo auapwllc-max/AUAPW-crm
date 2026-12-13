@@ -3,18 +3,22 @@
  * Writes go to OPS only. Source commerce tables are read, never written. Every change is revisioned
  * and audited in events; pre-check outcomes are kept in ops_stage_prechecks for later reporting.
  */
-import { rank, readRecord, policy, staffList } from './data.js';
+import { rank, readRecord, policy, staffList, listRecords } from './data.js';
 import { TEAMS as AI_TEAMS, enqueueJob, getJob } from './ai.js';
 import { brandClean } from './assistant-scope.js';
 import { teamScope, isoTime, TEAM_LABELS } from './oversight.js';
 import { isManualRecordId } from './manual-records.js';
+import { atLimit, assistantAllowed } from './team-controls.js';
+import { salesTalkingPoints } from './knowledge.js';
 
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 export const CHAIN=Object.freeze(['sales','support','buying','shipping']);
 export const PIPELINE_MODULES=Object.freeze(['leads','orders']);
 export const LEAD_STAGES=Object.freeze([
  {key:'new',label:'New',team:'sales'},{key:'contacted',label:'Contacted',team:'sales'},{key:'quote_sent',label:'Quote sent',team:'sales'},
- {key:'follow_up',label:'Follow-up',team:'sales'},{key:'won',label:'Won',team:'sales'},{key:'lost',label:'Lost',team:'sales'}]);
+ {key:'negotiating',label:'Negotiating',team:'sales'},{key:'payment_pending',label:'Payment pending',team:'sales'},{key:'won',label:'Won',team:'sales'},{key:'lost',label:'Lost',team:'sales'}]);
+/** Leads saved at the retired Follow-up stage read as Negotiating. */
+const LEGACY_STAGES=Object.freeze({follow_up:'negotiating'});
 export const ORDER_STAGES=Object.freeze([
  {key:'paid',label:'Paid',team:'support'},{key:'support_confirming',label:'Support confirming',team:'support'},{key:'buying',label:'Buying/sourcing',team:'buying'},
  {key:'ready_to_ship',label:'Ready to ship',team:'shipping'},{key:'shipped',label:'Shipped',team:'shipping'},{key:'delivered',label:'Delivered',team:'shipping'}]);
@@ -132,16 +136,16 @@ export function missingDetails(module,facts={},stage=null){
  return missing;
 }
 const NEXT_ACTIONS={
- leads:{new:'Call or email the customer now and confirm the part and vehicle.',contacted:'Confirm the VIN and delivery ZIP, then prepare a quote.',quote_sent:'Follow up on the quote and answer questions. Send the payment link once the customer agrees.',follow_up:'Make the scheduled follow-up and record the outcome.',won:'Confirm the order details with the customer, then hand over to Buying.',lost:'Record why the lead was lost and close it.'},
+ leads:{new:'Call or email the customer now and confirm the part and vehicle.',contacted:'Confirm the VIN and delivery ZIP, then prepare a quote.',quote_sent:'Follow up on the quote and answer questions.',negotiating:'Agree the price and terms with the customer. Keep any discount within the approved limit.',payment_pending:'Send the payment link and confirm when the customer has paid.',won:'Confirm the order details with the customer, then hand over to Buying.',lost:'Record why the lead was lost and close it.'},
  orders:{none:'Wait for payment confirmation before working this order.',paid:'Confirm fitment and the delivery address with the customer.',support_confirming:'When the customer has confirmed the details, move the order to Buying/sourcing.',buying:'Source the part and confirm supplier cost and lead time.',ready_to_ship:'Book shipping and add the tracking number.',shipped:'Share tracking with the customer and watch the delivery.',delivered:'Confirm the customer received the part and close the order.'}
 };
 const DRAFTS={
- leads:{new:'Hi, thanks for your request. Could you confirm your VIN so we can check exact fitment?',contacted:'Thanks for confirming. Could you share your delivery ZIP code so we can include shipping in your quote?',quote_sent:'Just checking in on the quote we sent. Happy to answer any questions.',follow_up:'Following up on your part request. Is now a good time to go over the options?',won:'Thank you for your order. Our support team will confirm the details with you shortly.',lost:'Thanks for considering us. Let us know if we can help in the future.'},
+ leads:{new:'Hi, thanks for your request. Could you confirm your VIN so we can check exact fitment?',contacted:'Thanks for confirming. Could you share your delivery ZIP code so we can include shipping in your quote?',quote_sent:'Just checking in on the quote we sent. Happy to answer any questions.',negotiating:'Thanks for getting back to us. Here is what we can do on the price for your part.',payment_pending:'Here is your secure payment link. We will start on your order as soon as payment is confirmed.',won:'Thank you for your order. Our support team will confirm the details with you shortly.',lost:'Thanks for considering us. Let us know if we can help in the future.'},
  orders:{none:'Thank you for your order. We will be in touch once payment is confirmed.',paid:'Thank you for your order. Could you confirm the delivery address and vehicle details?',support_confirming:'Thanks for confirming. We are now sourcing your part.',buying:'Your part is being sourced. We will update you as soon as it is ready to ship.',ready_to_ship:'Your part is ready and will ship shortly. We will send tracking details.',shipped:'Your part has shipped. You can follow it with the tracking number we sent.',delivered:'Your part has been delivered. Please let us know if you need anything else.'}
 };
 export function nextActionFor(module,stage,missing=[]){
  const base=NEXT_ACTIONS[module][stage||'none']||NEXT_ACTIONS[module][module==='leads'?'new':'none'];
- if(module==='leads'&&missing.includes('VIN not received')&&['new','contacted','quote_sent'].includes(stage))return 'Request the VIN before quoting. '+base;
+ if(module==='leads'&&missing.includes('VIN not received')&&['new','contacted','quote_sent','negotiating'].includes(stage))return 'Request the VIN before quoting. '+base;
  return base;
 }
 export function draftFor(module,stage){return DRAFTS[module][stage||'none']||DRAFTS[module][module==='leads'?'new':'none'];}
@@ -165,8 +169,9 @@ function stepId(module,recordId,team){return `${module}:${team}:${recordId}`;}
 
 /** Picks the available, non-manager team member with the fewest assigned steps (then the longest wait). */
 async function pickCandidate(env,team,time,staff){
- const rows=await optional(env.OPS,`SELECT m.user_id FROM ops_team_members m JOIN ops_work_availability a ON a.user_id=m.user_id WHERE m.team=? AND m.is_manager=0 AND a.available=1 AND a.lease_expires_at>? AND EXISTS(SELECT 1 FROM ops_work_routing_config c WHERE c.id=1 AND c.enabled=1) ORDER BY (SELECT COUNT(*) FROM ops_handoff_steps s WHERE s.assigned_to=m.user_id AND s.status='assigned') ASC,COALESCE((SELECT MAX(s.assigned_at) FROM ops_handoff_steps s WHERE s.assigned_to=m.user_id),'') ASC,m.user_id ASC LIMIT 5`,[team,time]);
- for(const row of rows||[]){const person=(staff||[]).find(item=>item.id===row.user_id&&Number(item.is_active)===1);if(person)return {id:person.id,name:String(person.name||'Team member').slice(0,200)};}
+ const rows=await optional(env.OPS,`SELECT m.user_id FROM ops_team_members m JOIN ops_work_availability a ON a.user_id=m.user_id WHERE m.team=? AND m.is_manager=0 AND a.available=1 AND a.lease_expires_at>? AND EXISTS(SELECT 1 FROM ops_work_routing_config c WHERE c.id=1 AND c.enabled=1) ORDER BY (SELECT COUNT(*) FROM ops_handoff_steps s WHERE s.assigned_to=m.user_id AND s.status='assigned') ASC,COALESCE((SELECT MAX(s.assigned_at) FROM ops_handoff_steps s WHERE s.assigned_to=m.user_id),'') ASC,m.user_id ASC LIMIT 20`,[team,time]);
+ const full=await atLimit(env,(rows||[]).map(row=>row.user_id));
+ for(const row of rows||[]){if(full.has(row.user_id))continue;const person=(staff||[]).find(item=>item.id===row.user_id&&Number(item.is_active)===1);if(person)return {id:person.id,name:String(person.name||'Team member').slice(0,200)};}
  return null;
 }
 const AVAILABLE_GUARD='EXISTS(SELECT 1 FROM ops_work_availability WHERE user_id=? AND available=1 AND lease_expires_at>?) AND EXISTS(SELECT 1 FROM ops_team_members WHERE user_id=? AND team=?)';
@@ -196,7 +201,7 @@ async function loadContext(env,user,module,id,record){
   user.id==='system'?[]:all(env,'SELECT user_id,team,is_manager FROM ops_team_members WHERE user_id=?',[user.id]),
   recordFacts(env,module,id,record)
  ]);
- const stage=stageRow?.stage||defaultStage(module,record,facts),active=activeStep(steps);
+ const stage=LEGACY_STAGES[stageRow?.stage]||stageRow?.stage||defaultStage(module,record,facts),active=activeStep(steps);
  const ownerTeam=active?.team||(stage?stageInfo(module,stage).team:'sales');
  const ownerId=active?String(active.assigned_to||''):String(record?.workflow_assigned_to||'');
  return {module,id,record,stageRow,tagRow,steps,stage,revision:stageRow?Number(stageRow.revision):0,active,ownerTeam,ownerId,scope:teamScope(user,memberRows),facts,derived:!stageRow};
@@ -230,6 +235,12 @@ async function priceHint(env,module,facts){
  const cents=values.map(row=>Number(row.unit_cents)).filter(Number.isFinite).sort((a,b)=>a-b),middle=Math.floor(cents.length/2);
  return {available:true,count:cents.length,lowCents:cents[0],medianCents:cents.length%2?cents[middle]:Math.round((cents[middle-1]+cents[middle])/2),highCents:cents[cents.length-1],currency:'USD',basis:`${cents.length} past paid order item${cents.length===1?'':'s'} matching “${basis}”`};
 }
+/** Supplier offers the team saved on this record (from Car-Part.com searches done by hand), lowest first. */
+async function savedOffers(env,module,id){
+ const rows=await optional(env.OPS,"SELECT seller,price_cents,miles,grade FROM ops_part_prices WHERE module=? AND record_id=? AND status='active' ORDER BY price_cents,created_at LIMIT 50",[module,id]);
+ if(rows===null)return null;
+ return {count:rows.length,lowCents:rows.length?Number(rows[0].price_cents):null,offers:rows.slice(0,3).map(row=>({seller:String(row.seller).slice(0,120),priceCents:Number(row.price_cents),miles:row.miles===null?null:Number(row.miles),grade:String(row.grade||'').slice(0,40)}))};
+}
 function firstLine(value){return String(value||'').split(/\r?\n/).map(line=>line.trim()).find(Boolean)?.slice(0,400)||'';}
 /** AI teams a suggestion card may use for this record and account: the owning team's assistant, then the module fallback. */
 function pipelineAiTeams(module,team,user){
@@ -251,7 +262,9 @@ async function suggestionJobVisible(env,user,ctx,job,{pipelineOwned=false}={}){
 }
 async function suggestionView(env,user,ctx){
  const missing=missingDetails(ctx.module,ctx.facts,ctx.stage),stageKey=ctx.stage||'none';
- const view={notice:SUGGESTION_NOTICE,stage:stageKey,stageRevision:ctx.revision,team:ctx.ownerTeam,missing,nextAction:{text:nextActionFor(ctx.module,ctx.stage,missing),source:'rules'},draft:{text:draftFor(ctx.module,ctx.stage),source:'template'},priceHint:await priceHint(env,ctx.module,ctx.facts),ai:{status:'not_requested',jobId:null}};
+ const offers=await savedOffers(env,ctx.module,ctx.id);
+ const view={notice:SUGGESTION_NOTICE,stage:stageKey,stageRevision:ctx.revision,team:ctx.ownerTeam,missing,nextAction:{text:nextActionFor(ctx.module,ctx.stage,missing),source:'rules'},draft:{text:draftFor(ctx.module,ctx.stage),source:'template'},priceHint:await priceHint(env,ctx.module,ctx.facts),availability:offers,ai:{status:'not_requested',jobId:null}};
+ if(offers&&!offers.count)view.nextAction={text:'Search Car-Part.com for this part and save the best offers so the team can see availability. '+view.nextAction.text,source:'rules'};
  const row=await optionalOne(env.OPS,'SELECT status,job_id FROM ops_record_suggestions WHERE module=? AND record_id=? AND stage=? AND stage_revision=?',[ctx.module,ctx.id,stageKey,ctx.revision]);
  if(!row)return view;
  view.ai={status:row.status==='linked'?'queued':row.status,jobId:row.job_id||null};
@@ -290,7 +303,8 @@ async function buildView(env,user,ctx,{suggestion=true}={}){
   assignment:await teamCard(env,ctx,staff),
   tags:{selected:Array.isArray(tags)?tags.filter(tag=>options.some(item=>item.key===tag)):[],revision:ctx.tagRow?Number(ctx.tagRow.revision):0,options,canManage:rank(user)>=3},
   vehicle:ctx.module==='leads'?{year:ctx.facts.year||'',make:ctx.facts.make||'',model:ctx.facts.model||'',part:ctx.facts.partType||ctx.facts.partDescription||''}:{items:(ctx.facts.items||[]).slice(0,5)},
-  suggestion:suggestion?await suggestionView(env,user,ctx):null
+  suggestion:suggestion?await suggestionView(env,user,ctx):null,
+  approval:ctx.module==='leads'?{pending:approvalView(await pendingRequest(env,ctx.module,ctx.id)),stages:APPROVAL_STAGES,needed:!perms.manager}:null
  };
 }
 export function pipelineMeta(user){return {canRead:rank(user)>=1,modules:[...PIPELINE_MODULES],leadStages:LEAD_STAGES,orderStages:ORDER_STAGES,tags:RECORD_TAGS,notice:SUGGESTION_NOTICE};}
@@ -380,6 +394,7 @@ export async function previewPrecheck(env,user,module,id,{stage,action='set_stag
  const record=await readRecord(env,user,module,id),ctx=await loadContext(env,user,module,id,record),perms=permissions(ctx,user);
  let change;try{change=resolveChange(ctx,perms,{action,stage});}catch(error){if(error?.pipeline&&[403,409].includes(error.status))return {allowed:false,reason:error.message,outcome:null,findings:[]};throw error;}
  const sources=await precheckSources(env,module,id);
+ if(needsApproval(ctx,perms,change))return {allowed:true,needsApproval:true,toStage:change.toStage,targetTeam:change.targetTeam,outcome:'pass',findings:[],pending:approvalView(await pendingRequest(env,module,id))};
  return {allowed:true,...change&&{toStage:change.toStage,targetTeam:change.targetTeam},...runPrechecks({module,fromStage:ctx.stage,toStage:change.toStage,ownerTeam:ctx.ownerTeam,targetTeam:change.targetTeam,facts:ctx.facts,...sources,canOverridePayment:perms.canOverridePayment})};
 }
 export async function mutatePipeline(env,user,input,{verifySession}={}){
@@ -393,7 +408,9 @@ export async function mutatePipeline(env,user,input,{verifySession}={}){
  const record=await readRecord(env,user,module,id);let ctx=await loadContext(env,user,module,id,record);
  if(ctx.stageRow&&ctx.stageRow.last_request_id===requestId&&Number(ctx.stageRow.revision)===expected+1)return {ok:true,applied:true,replayed:true,view:await buildView(env,user,ctx)};
  if(ctx.revision!==expected)issue('This record changed since you opened it. Reload and try again.',409,'PIPELINE_CONFLICT');
- const perms=permissions(ctx,user),change=resolveChange(ctx,perms,input),time=new Date().toISOString(),staff=await staffList(env).catch(()=>[]);
+ const perms=permissions(ctx,user),change=resolveChange(ctx,perms,input);
+ if(needsApproval(ctx,perms,change))return requestApproval(env,user,ctx,change,requestId);
+ const time=new Date().toISOString(),staff=await staffList(env).catch(()=>[]);
  let reassignTo=null,precheck=null,candidate=null;const acknowledged=input.acknowledgeWarnings===true;
  if(change.action==='reassign_step'){
   const member=await first(env,'SELECT user_id FROM ops_team_members WHERE user_id=? AND team=?',[input.userId,ctx.active.team]),person=staff.find(item=>item.id===input.userId&&Number(item.is_active)===1);
@@ -407,10 +424,110 @@ export async function mutatePipeline(env,user,input,{verifySession}={}){
   if(activated){const pick=await pickCandidate(env,activated.team,time,staff);if(pick)candidate={...pick,team:activated.team};}
  }
  try{await env.OPS.batch(changeStatements(env,user,ctx,change,{requestId,expected,time,precheck,acknowledged,candidate,reassignTo}));}catch(error){storage(error);}
+ // Any move of the lead replaces a manager check that was still waiting.
+ if(change.action==='set_stage')await env.OPS.prepare("UPDATE ops_stage_requests SET status='superseded',decided_at=? WHERE module=? AND record_id=? AND status='pending'").bind(time,module,id).run().catch(()=>{});
  ctx=await loadContext(env,user,module,id,record);
  if(!ctx.stageRow||ctx.stageRow.last_request_id!==requestId||Number(ctx.stageRow.revision)!==expected+1)issue('This record changed while saving. Reload and try again.',409,'PIPELINE_CONFLICT');
  const assigned=ctx.steps.find(step=>step.status==='assigned'&&step.last_request_id===requestId)||null;
  return {ok:true,applied:true,precheck,assigned:assigned?{team:assigned.team,userId:assigned.assigned_to,name:assigned.assigned_name}:null,view:await buildView(env,user,ctx)};
+}
+
+/* ---------- leads board ---------- */
+/** The newest 100 leads this account may see, in the seven stage columns. Limited agents see only their own. */
+export async function getLeadBoard(env,user,{scope='all'}={}){
+ actor(user);if(!['all','mine'].includes(scope))issue('Choose all leads or leads assigned to you.');
+ const page=await listRecords(env,user,'leads',new URLSearchParams({pageSize:'100',page:'1',sort:'created_at',direction:'desc',scope}),{insights:false});
+ const ids=page.rows.map(row=>String(row.id));
+ const [stages,pending,members]=await Promise.all([
+  optional(env.OPS,"SELECT record_id,stage,revision FROM ops_record_stages WHERE module='leads' AND record_id IN (SELECT value FROM json_each(?))",[JSON.stringify(ids)]),
+  optional(env.OPS,"SELECT record_id FROM ops_stage_requests WHERE module='leads' AND status='pending' AND record_id IN (SELECT value FROM json_each(?))",[JSON.stringify(ids)]),
+  optional(env.OPS,'SELECT user_id,team,is_manager FROM ops_team_members WHERE user_id=?',[user.id])
+ ]);
+ const scopeInfo=teamScope(user,members||[]),manager=scopeInfo.admin||scopeInfo.managed.includes('sales');
+ const cards=page.rows.map(row=>{const saved=(stages||[]).find(item=>item.record_id===String(row.id)),stage=LEGACY_STAGES[saved?.stage]||saved?.stage||defaultStage('leads',row,{});
+  const owner=String(row.workflow_assigned_to||'');
+  return {id:String(row.id),name:String(row.name||row.customer_name||'Lead #'+row.id).slice(0,120),part:String(row.part_type||row.category||row.part_description||'').slice(0,120),vehicle:[row.year,row.make,row.model].filter(Boolean).join(' ').slice(0,80),owner:String(row.workflow_assigned_name||'').slice(0,120),ownerId:owner,stage,revision:saved?Number(saved.revision):0,pendingApproval:(pending||[]).some(item=>item.record_id===String(row.id)),canMove:manager||(scopeInfo.teams.includes('sales')&&(!owner||owner===user.id)),createdAt:row.created_at||null};});
+ return {stages:LEAD_STAGES,approvalStages:APPROVAL_STAGES,columns:LEAD_STAGES.map(stage=>({key:stage.key,label:stage.label,cards:cards.filter(card=>card.stage===stage.key)})),shown:cards.length,total:Number(page.total)||cards.length,limitedToAssigned:!!page.limitedToAssigned,scope:page.scope||scope,stagesReady:stages!==null,isManager:manager};
+}
+
+/* ---------- sales help side panel ---------- */
+const CAR_PART_URL='https://www.car-part.com/';
+/** Talking points for the customer's question, the Car-Part.com search to run by hand, and the offers the
+ * team saved from it grouped by grade. Nothing is fetched from Car-Part.com: its terms forbid automated access. */
+export async function getSalesHelp(env,user,module,id,{question=''}={}){
+ actor(user);module=moduleKey(module);id=recordKey(id);
+ if(typeof question!=='string'||question.length>300)issue('Keep the customer question to 300 characters.');
+ const record=await readRecord(env,user,module,id),ctx=await loadContext(env,user,module,id,record),f=ctx.facts;
+ const part=f.partType||f.partDescription||(f.items||[])[0]||'';
+ const [points,rows]=await Promise.all([
+  salesTalkingPoints(env,user,{text:`${question} ${part}`,make:f.make||'',partType:keyword(f.partType)||''}),
+  optional(env.OPS,"SELECT seller,price_cents,miles,grade,note,created_name,created_at FROM ops_part_prices WHERE module=? AND record_id=? AND status='active' ORDER BY price_cents,created_at LIMIT 50",[module,id])
+ ]);
+ const groups=new Map();
+ for(const row of rows||[]){const key=String(row.grade||'').trim()||'Not graded';if(!groups.has(key))groups.set(key,[]);groups.get(key).push({seller:String(row.seller).slice(0,120),priceCents:Number(row.price_cents),miles:row.miles===null?null:Number(row.miles),note:String(row.note||'').slice(0,300),savedBy:String(row.created_name||'').slice(0,120),savedAt:row.created_at});}
+ const search=[f.year,f.make,f.model,module==='leads'?(f.partType||f.partDescription):(f.items||[])[0]].filter(Boolean).join(' ').slice(0,160);
+ return {module,id,question,carPart:{url:CAR_PART_URL,search,note:'Opens Car-Part.com in a new tab. Search by hand and save the offers you find so the whole team sees availability.'},
+  availability:{ready:rows!==null,count:(rows||[]).length,lowCents:rows?.length?Number(rows[0].price_cents):null,groups:[...groups.entries()].map(([grade,offers])=>({grade,count:offers.length,lowCents:offers[0].priceCents,highCents:offers[offers.length-1].priceCents,offers:offers.slice(0,5)}))},
+  ...points};
+}
+
+/* ---------- manager check before Negotiating ---------- */
+/** A Sales agent cannot move a lead to these stages alone: a Sales manager or an administrator approves first. */
+export const APPROVAL_STAGES=Object.freeze(['negotiating']);
+function needsApproval(ctx,perms,change){return ctx.module==='leads'&&change.action==='set_stage'&&APPROVAL_STAGES.includes(change.toStage)&&!perms.manager;}
+async function pendingRequest(env,module,id){return optionalOne(env.OPS,"SELECT * FROM ops_stage_requests WHERE module=? AND record_id=? AND status='pending'",[module,id]);}
+function approvalView(row){return row?{id:row.id,fromStage:row.from_stage,fromLabel:stageInfo('leads',row.from_stage)?.label||'Not started',toStage:row.to_stage,toLabel:stageInfo('leads',row.to_stage)?.label||row.to_stage,status:row.status,requestedBy:row.requested_by,requestedName:row.requested_name,requestedAt:row.created_at,decidedName:row.decided_name||null,decidedAt:row.decided_at||null}:null;}
+const APPROVAL_STORAGE='The manager check is not set up yet. Apply dashboards-schema.sql to the operations database.';
+async function requestApproval(env,user,ctx,change,requestId){
+ const existing=await pendingRequest(env,ctx.module,ctx.id);
+ if(existing)return {ok:false,applied:false,reason:existing.id===requestId?'needs_manager_approval':'approval_pending',approval:approvalView(existing)};
+ const time=new Date().toISOString(),to=stageInfo(ctx.module,change.toStage).label;
+ try{await env.OPS.batch([
+  env.OPS.prepare('INSERT INTO ops_stage_requests(id,module,record_id,from_stage,from_revision,to_stage,status,requested_by,requested_name,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(requestId,ctx.module,ctx.id,ctx.stage||'',ctx.revision,change.toStage,'pending',user.id,String(user.name||'').slice(0,200),time),
+  audit(env,user,'pipeline_stage_approval_requested',ctx.module,ctx.id,change.toStage,`Asked a Sales manager to approve moving this lead to ${to}.`,time,"EXISTS(SELECT 1 FROM ops_stage_requests WHERE id=? AND status='pending')",[requestId])
+ ]);}catch(error){
+  const again=await pendingRequest(env,ctx.module,ctx.id);if(again)return {ok:false,applied:false,reason:again.id===requestId?'needs_manager_approval':'approval_pending',approval:approvalView(again)};
+  issue(APPROVAL_STORAGE,503,'PIPELINE_STORAGE_UNAVAILABLE');
+ }
+ return {ok:false,applied:false,reason:'needs_manager_approval',approval:approvalView(await pendingRequest(env,ctx.module,ctx.id))};
+}
+async function approver(env,user){
+ actor(user);const rows=await optional(env.OPS,'SELECT user_id,team,is_manager FROM ops_team_members WHERE user_id=?',[user.id])||[],scope=teamScope(user,rows);
+ if(!scope.admin&&!scope.managed.includes('sales'))issue('Only a Sales manager or an administrator can approve lead moves.',403,'PIPELINE_FORBIDDEN');
+}
+/** Waiting lead moves for Sales managers and administrators, oldest first. */
+export async function listStageRequests(env,user){
+ await approver(env,user);
+ const rows=await optional(env.OPS,"SELECT * FROM ops_stage_requests WHERE status='pending' ORDER BY created_at,id LIMIT 100");
+ if(rows===null)return {ready:false,rows:[],notice:APPROVAL_STORAGE};
+ const ids=rows.map(row=>row.record_id).filter(id=>!isManualRecordId(id));
+ const leads=ids.length?await optional(env.READ,'SELECT id,make,model,year,part_type,category FROM parts_requests WHERE id IN (SELECT value FROM json_each(?))',[JSON.stringify(ids)])||[]:[];
+ return {ready:true,rows:rows.map(row=>{const lead=leads.find(item=>String(item.id)===String(row.record_id));return {...approvalView(row),recordId:row.record_id,part:lead?String(lead.part_type||lead.category||'').slice(0,80):'',vehicle:lead?[lead.year,lead.make,lead.model].filter(Boolean).join(' ').slice(0,80):''};})};
+}
+/** Approve (the move is applied as the approver, with any pre-check warnings acknowledged) or decline. */
+export async function decideStageRequest(env,user,id,input,{verifySession}={}){
+ fields(input,['requestId','decision']);const requestId=identifier(input.requestId);
+ if(!['approve','decline'].includes(input.decision))issue('Choose approve or decline.');
+ if(typeof id!=='string'||!UUID.test(id))issue('Choose a waiting lead move.');
+ await approver(env,user);await verify(user,verifySession);
+ const row=await optionalOne(env.OPS,'SELECT * FROM ops_stage_requests WHERE id=?',[id.toLowerCase()]);
+ if(!row)issue('That lead move was not found.',404,'PIPELINE_NOT_FOUND');
+ if(row.status!=='pending')return {ok:true,replayed:true,approval:approvalView(row)};
+ const time=new Date().toISOString(),name=String(user.name||'').slice(0,200);
+ const close=status=>env.OPS.batch([
+  env.OPS.prepare("UPDATE ops_stage_requests SET status=?,decided_by=?,decided_name=?,decided_at=? WHERE id=? AND status IN ('pending','superseded')").bind(status,user.id,name,time,row.id),
+  audit(env,user,'pipeline_stage_approval_decided',row.module,row.record_id,status,status==='approved'?'Approved the move to Negotiating.':'Declined the move to Negotiating.',time,'EXISTS(SELECT 1 FROM ops_stage_requests WHERE id=? AND status=?)',[row.id,status])
+ ]).catch(storage);
+ if(input.decision==='decline'){await close('declined');return {ok:true,applied:false,approval:approvalView(await optionalOne(env.OPS,'SELECT * FROM ops_stage_requests WHERE id=?',[row.id]))};}
+ const record=await readRecord(env,user,row.module,row.record_id),ctx=await loadContext(env,user,row.module,row.record_id,record);
+ if((ctx.stage||'')!==row.from_stage||ctx.revision!==Number(row.from_revision)){
+  await env.OPS.prepare("UPDATE ops_stage_requests SET status='superseded',decided_at=? WHERE id=? AND status='pending'").bind(time,row.id).run().catch(()=>{});
+  issue('This lead moved since the request was made, so the request was closed. Ask the agent to send it again if it is still needed.',409,'PIPELINE_CONFLICT');
+ }
+ const result=await mutatePipeline(env,user,{action:'set_stage',requestId,module:row.module,recordId:row.record_id,expectedRevision:ctx.revision,stage:row.to_stage,acknowledgeWarnings:true},{verifySession});
+ if(!result.applied)return {...result,approval:approvalView(row)};
+ await close('approved');
+ return {...result,approval:approvalView(await optionalOne(env.OPS,'SELECT * FROM ops_stage_requests WHERE id=?',[row.id]))};
 }
 
 /* ---------- tags ---------- */
@@ -473,13 +590,16 @@ export async function requestSuggestion(env,user,input,{verifySession}={}){
  const candidate=teams.length?await optionalOne(env.OPS,`SELECT id,team,module,record_id,owner_id,automatic FROM ai_jobs WHERE module=? AND record_id=? AND created_at>=? AND status IN ('queued','running','completed') AND team IN (${teams.map(()=>'?').join(',')}) AND (?=1 OR owner_id=? OR automatic=1) ORDER BY created_at DESC LIMIT 1`,[module,id,since,...teams,manager,user.id]):null;
  const reuse=candidate&&await suggestionJobVisible(env,user,ctx,candidate)?candidate:null;
  if(reuse){await save('linked',reuse.id,reuse.team,'Linked the current assistant analysis to the suggestion card.');return finish({created:false,linked:true});}
+ if(!(await assistantAllowed(user)))return finish({created:false,assistantOff:true});
  const p=await policy(env);
  if(!p.enabled){await save('paused','','','Assistant automation is paused; rule-based suggestion shown.');return finish({created:false,paused:true});}
  if(!env.AI||typeof env.AI.run!=='function'){await save('unavailable','','','Workers AI is not connected; rule-based suggestion shown.');return finish({created:false});}
  if(await budgetReached(env,p)){await save('budget','','','Daily AI limit reached; rule-based suggestion shown.');return finish({created:false,budget:true});}
  const aiTeam=aiTeamFor(module,ctx.ownerTeam,user);if(!aiTeam){await save('unavailable','','','No assistant team is available for this account.');return finish({created:false});}
  const stage=stageInfo(module,ctx.stage)?.label||'not started',missing=missingDetails(module,ctx.facts,ctx.stage);
- const instruction=`Pipeline stage: ${stage}. Responsible team: ${label(ctx.ownerTeam)}. Missing: ${missing.join('; ')||'nothing recorded'}. Give the single next best action for the ${label(ctx.ownerTeam)} team first in suggestions, and a one-line customer reply as the draft. Do not quote prices or payment details.`;
+ const offers=await savedOffers(env,module,id);
+ const supply=offers?.count?` Supplier offers saved by the team: ${offers.count}, lowest ${(offers.lowCents/100).toFixed(2)} USD${offers.offers[0].miles!==null?` with ${offers.offers[0].miles} miles`:''}. Use this to judge availability; never quote supplier prices to the customer.`:' No supplier offers have been saved yet: if sourcing is needed, the first step is a supplier search done by the agent.';
+ const instruction=`Pipeline stage: ${stage}. Responsible team: ${label(ctx.ownerTeam)}. Missing: ${missing.join('; ')||'nothing recorded'}.${supply} Give the single next best action for the ${label(ctx.ownerTeam)} team first in suggestions, and a one-line customer reply as the draft. Do not quote prices or payment details.`;
  const queued=await enqueueJob(env,{team:aiTeam,module,recordId:id,user,record:suggestionSnapshot(ctx),activity:[],instruction,automatic:false});
  await save('queued',queued.job.id,aiTeam,`Suggestion queued with the ${AI_TEAMS.find(item=>item.key===aiTeam)?.label||aiTeam}.`);
  return {...await finish({created:queued.created}),job:queued.job};

@@ -157,7 +157,7 @@ export async function listOrderDesk(env,user,params){
 }
 
 /* ---------- Team portals: one workspace per team, each with its own queue ---------- */
-const LEAD_QUOTED=new Set(['contacted','quote_sent','follow_up']);
+const LEAD_QUOTED=new Set(['contacted','quote_sent','follow_up','negotiating','payment_pending']);
 export const PORTALS=Object.freeze({
  sales:{label:'Sales',title:'Sales leads',team:'sales',queue:'Lead queue',noun:'leads',description:'Capture new inquiries, send quotes, and turn leads into orders.',
   states:[['new','New leads'],['quoted','Quoted'],['won','Converted']]},

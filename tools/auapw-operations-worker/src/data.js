@@ -103,10 +103,11 @@ export async function listRecords(env,user,key,searchParams,{insights=true}={}){
  const status=searchParams.get('status');if(status&&m.statuses?.includes(status)){clauses.push('status=?');params.push(status);}
  const period=recordPeriod(searchParams.get('period')||'all');
  if(period.from){clauses.push('julianday(created_at)>=julianday(?) AND julianday(created_at)<julianday(?)');params.push(period.from,period.to);}
- const scope=searchParams.get('scope')||'all';
+ // Limited agents (dashboards-schema.sql) only ever list the records assigned to them (LIMITED_MODULES).
+ const limited=await limitedTo(user,key),scope=limited?'mine':searchParams.get('scope')||'all';
  if(!['all','mine'].includes(scope))fail('Choose all accessible records or records assigned to you.');
  if(scope==='mine'){
-  let assigned;try{assigned=await rows(env.OPS,'SELECT record_id FROM record_state WHERE module=? AND assigned_to=? ORDER BY record_id LIMIT 10001',[key,user.id]);}catch{fail('Your current assignments could not be verified. Refresh after the connection is restored.',503);}
+  let assigned;try{assigned=await rows(env.OPS,limited?"SELECT record_id FROM record_state WHERE module=? AND assigned_to=? UNION SELECT record_id FROM ops_handoff_steps WHERE module=? AND assigned_to=? AND status='assigned' ORDER BY record_id LIMIT 10001":'SELECT record_id FROM record_state WHERE module=? AND assigned_to=? ORDER BY record_id LIMIT 10001',limited?[key,user.id,key,user.id]:[key,user.id]);}catch{fail('Your current assignments could not be verified. Refresh after the connection is restored.',503);}
   if(assigned.length>10000)fail('Your assignment list exceeds the supported reporting size. Ask a manager to review completed work.',503);
   clauses.push('id IN (SELECT value FROM json_each(?))');params.push(JSON.stringify(assigned.map(row=>row.record_id)));
  }
@@ -120,12 +121,23 @@ export async function listRecords(env,user,key,searchParams,{insights=true}={}){
   const sourceFetch=(offset,limit,positionsOnly)=>rows(env.READ,`SELECT ${positionsOnly?'id':projection(m,user)},${sortSql} AS __sort FROM ${ident(m.table)} WHERE ${where} ORDER BY ${sortSql} ${direction},id ASC LIMIT ? OFFSET ?`,[...params,limit,offset]);
   const manualFetch=(offset,limit,positionsOnly)=>sliceManualRecords(env,user,key,{search,status:validStatus,sort,direction,offset,limit,positionsOnly,from:period.from,to:period.to,onlyAssigned:scope==='mine'});
   const merged=await mergedRecordPage(sourceFetch,manualFetch,sourceTotal,manual.count,(page-1)*pageSize,pageSize,direction);
-  return {rows:await withWorkflow(env,key,merged,user,{insights}),total:sourceTotal+manual.count,page,pageSize,scope,period:{...period,dateField:'created_at'},columns:metaModules(user).find(x=>x.key===key).columns,source:manual.ready?'Staging and portal manual records':'Staging records; manual storage unavailable',manualStorageReady:manual.ready,totalsComplete:manual.ready,sourceCount:sourceTotal,manualCount:manual.count,manualScope:rank(user)>=3&&scope!=='mine'?'all_manual_records':'assigned_to_you',sort,direction:direction.toLowerCase(),asOf:new Date().toISOString()};
+  return {rows:await withWorkflow(env,key,merged,user,{insights}),total:sourceTotal+manual.count,page,pageSize,scope,period:{...period,dateField:'created_at'},columns:metaModules(user).find(x=>x.key===key).columns,source:manual.ready?'Staging and portal manual records':'Staging records; manual storage unavailable',manualStorageReady:manual.ready,totalsComplete:manual.ready,sourceCount:sourceTotal,manualCount:manual.count,manualScope:rank(user)>=3&&scope!=='mine'?'all_manual_records':'assigned_to_you',limitedToAssigned:limited,sort,direction:direction.toLowerCase(),asOf:new Date().toISOString()};
  }
  const result=await Promise.all([rows(env.READ,`SELECT ${projection(m,user)} FROM ${ident(m.table)} WHERE ${where} ORDER BY ${ident(sort)} ${direction},id ASC LIMIT ? OFFSET ?`,[...params,pageSize,(page-1)*pageSize]),one(env.READ,`SELECT count(*) AS n FROM ${ident(m.table)} WHERE ${where}`,params)]);
- return {rows:await withWorkflow(env,key,result[0],user,{insights}),total:Number(result[1]?.n||0),page,pageSize,scope,period:{...period,dateField:'created_at'},columns:metaModules(user).find(x=>x.key===key).columns,source:'Cloudflare staging',asOf:new Date().toISOString()};
+ return {rows:await withWorkflow(env,key,result[0],user,{insights}),total:Number(result[1]?.n||0),page,pageSize,scope,period:{...period,dateField:'created_at'},columns:metaModules(user).find(x=>x.key===key).columns,source:'Cloudflare staging',limitedToAssigned:limited,asOf:new Date().toISOString()};
+}
+/** Limited access applies to Sales and Staff accounts for leads and orders only. */
+// Limited access also covers the customer-facing records around those leads and orders (access plan):
+// a Limited agent sees only the customers, tickets, live chats, contact enquiries and returns assigned to them.
+export const LIMITED_MODULES=Object.freeze(['leads','orders','customers','tickets','chats','contacts','returns']);
+export async function limitedTo(user,key){if(rank(user)>=3||!LIMITED_MODULES.includes(key)||typeof user?.loadAccess!=='function')return false;return (await user.loadAccess()).accessLevel==='limited';}
+async function assertAssignedToLimited(env,user,key,id){
+ if(!(await limitedTo(user,key)))return;
+ let row;try{row=await one(env.OPS,"SELECT 1 AS ok WHERE EXISTS(SELECT 1 FROM record_state WHERE module=? AND record_id=? AND assigned_to=?) OR EXISTS(SELECT 1 FROM ops_handoff_steps WHERE module=? AND record_id=? AND assigned_to=? AND status='assigned')",[key,String(id),user.id,key,String(id),user.id]);}catch{row=null;}
+ if(!row)fail('Record not found.',404);
 }
 export async function readRecord(env,user,key,id){
+ await assertAssignedToLimited(env,user,key,id);
  if(isManualRecordId(id))return (await withWorkflow(env,key,[await readManualRecord(env,user,key,id)],user))[0];
  const m=moduleFor(key,user);const record=await one(env.READ,`SELECT ${projection(m,user)} FROM ${ident(m.table)} WHERE id=? AND (${m.where||'1=1'})`,[id]);
  if(!record)fail('Record not found.',404);

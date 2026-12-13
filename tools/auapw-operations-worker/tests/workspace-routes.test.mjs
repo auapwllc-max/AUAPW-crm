@@ -226,11 +226,11 @@ test('record pipeline routes require staff sessions, protect writes and change a
  const meta=await f.call('/api/meta');assert.equal(meta.data.pipeline.notice,'AI suggestion — review before using');assert.deepEqual(meta.data.pipeline.modules,['leads','orders']);
  const view=await f.call('/api/pipeline/records/leads/own-lead');
  assert.equal(view.response.status,200);assert.equal(view.data.stage.key,'new');assert.equal(view.data.stage.revision,0);
- const preview=await f.call('/api/pipeline/records/leads/own-lead/precheck?action=set_stage&stage=follow_up');
+ const preview=await f.call('/api/pipeline/records/leads/own-lead/precheck?action=set_stage&stage=payment_pending');
  assert.equal(preview.response.status,200);assert.equal(preview.data.allowed,true);
- const body={action:'set_stage',requestId:crypto.randomUUID(),module:'leads',recordId:'own-lead',expectedRevision:0,stage:'follow_up',acknowledgeWarnings:true};
+ const body={action:'set_stage',requestId:crypto.randomUUID(),module:'leads',recordId:'own-lead',expectedRevision:0,stage:'payment_pending',acknowledgeWarnings:true};
  const saved=await f.call('/api/pipeline/actions',{method:'POST',body});
- assert.equal(saved.response.status,200);assert.equal(saved.data.view.stage.key,'follow_up');assert.equal(saved.data.view.stage.revision,1);
+ assert.equal(saved.response.status,200);assert.equal(saved.data.view.stage.key,'payment_pending');assert.equal(saved.data.view.stage.revision,1);
  const stale=await f.call('/api/pipeline/actions',{method:'POST',body:{...body,requestId:crypto.randomUUID(),stage:'lost'}});
  assert.equal(stale.response.status,409);assert.equal(stale.data.code,'PIPELINE_CONFLICT');
  const foreign=await f.call('/api/pipeline/actions',{method:'POST',body:{...body,requestId:crypto.randomUUID(),recordId:'other-lead'}});

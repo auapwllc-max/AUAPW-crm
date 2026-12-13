@@ -16,7 +16,7 @@ INSERT OR IGNORE INTO ops_pipeline_config(id,activated_at,order_cursor_time) VAL
 CREATE TABLE IF NOT EXISTS ops_record_stages (
  module TEXT NOT NULL CHECK(module IN ('leads','orders')),
  record_id TEXT NOT NULL CHECK(length(record_id) BETWEEN 1 AND 200),
- stage TEXT NOT NULL CHECK(stage IN ('new','contacted','quote_sent','follow_up','won','lost','paid','support_confirming','buying','ready_to_ship','shipped','delivered')),
+ stage TEXT NOT NULL CHECK(stage IN ('new','contacted','quote_sent','follow_up','negotiating','payment_pending','won','lost','paid','support_confirming','buying','ready_to_ship','shipped','delivered')),
  team TEXT NOT NULL CHECK(team IN ('sales','support','buying','shipping')),
  revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 2147483647),
  last_request_id TEXT NOT NULL,

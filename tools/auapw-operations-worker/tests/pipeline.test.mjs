@@ -92,7 +92,7 @@ test('pipeline schema is additive, constrains stages and teams, allows shipping 
   assert.throws(() => f.ops.prepare("INSERT INTO ops_record_stages VALUES('tickets','x','new','sales',1,'r','u','','t','t')").run());
   f.ops.prepare("INSERT INTO ops_handoff_steps(id,module,record_id,team,position,status,last_request_id,created_at,updated_at) VALUES('a','orders','x','shipping',4,'queued','r','t','t')").run();
   assert.throws(() => f.ops.prepare("INSERT INTO ops_stage_prechecks(id,request_id,module,record_id,actor_id,actor_role,action,outcome,created_at) VALUES('p','q','leads','x','a','sales','set_stage','maybe','t')").run());
-  assert.deepEqual(LEAD_STAGES.map(s => s.key), ['new', 'contacted', 'quote_sent', 'follow_up', 'won', 'lost']);
+  assert.deepEqual(LEAD_STAGES.map(s => s.key), ['new', 'contacted', 'quote_sent', 'negotiating', 'payment_pending', 'won', 'lost']);
   assert.deepEqual(ORDER_STAGES.map(s => s.label), ['Paid', 'Support confirming', 'Buying/sourcing', 'Ready to ship', 'Shipped', 'Delivered']);
   assert.deepEqual(RECORD_TAGS.map(s => s.label), ['Called customer', 'Payment link sent', 'VIN requested', 'Quote sent', 'Tracking added', 'Voicemail left', 'No answer', 'Call back requested', 'Customer will call us', 'Price too high', 'Not interested']);
   assert.equal(pipelineMeta(SALES_A).notice, SUGGESTION_NOTICE);
@@ -112,7 +112,7 @@ test('deterministic pre-checks detect card numbers, discounts, late responses an
     { id: 'rule-discount-approval', team: 'sales', check_kind: 'discount_approval_percent', threshold: 10, enabled: 1 },
     { id: 'rule-off', team: 'all', check_kind: 'no_card_numbers', threshold: null, enabled: 0 }
   ];
-  const pass = runPrechecks({ module: 'leads', fromStage: 'contacted', toStage: 'follow_up', ownerTeam: 'sales', targetTeam: 'sales', facts: { hasVin: true, hasZip: true }, rules, texts: ['Called the customer'] });
+  const pass = runPrechecks({ module: 'leads', fromStage: 'contacted', toStage: 'payment_pending', ownerTeam: 'sales', targetTeam: 'sales', facts: { hasVin: true, hasZip: true }, rules, texts: ['Called the customer'] });
   assert.deepEqual(pass, { outcome: 'pass', findings: [] });
   const quote = runPrechecks({ module: 'leads', fromStage: 'contacted', toStage: 'quote_sent', ownerTeam: 'sales', targetTeam: 'sales', facts: { hasVin: false, hasZip: true }, rules, texts: [] });
   assert.equal(quote.outcome, 'warning'); assert.deepEqual(quote.findings.map(x => x.code), ['vin_missing']);
@@ -151,11 +151,11 @@ test('lead stage changes are revisioned, audited, replay-safe and limited to the
   assert.equal(events(f, 'pipeline_stage_changed').length, 1);
   assert.match(events(f, 'pipeline_stage_changed')[0].detail, /New → Contacted/);
   assert.doesNotMatch(JSON.stringify(f.ops.prepare('SELECT detail FROM events').all()), /customer@example|Fixture Customer|5550100/);
-  await rejects(change(f, SALES_A, { action: 'set_stage', module: 'leads', recordId: 'lead-1', expectedRevision: 0, stage: 'follow_up' }), 409, 'PIPELINE_CONFLICT');
-  await rejects(change(f, SALES_B, { action: 'set_stage', module: 'leads', recordId: 'lead-1', expectedRevision: 1, stage: 'follow_up' }), 403, 'PIPELINE_FORBIDDEN');
-  await rejects(change(f, SUPPORT_A, { action: 'set_stage', module: 'leads', recordId: 'lead-1', expectedRevision: 1, stage: 'follow_up' }), 403, 'PIPELINE_FORBIDDEN');
-  await rejects(change(f, BS_MGR, { action: 'set_stage', module: 'leads', recordId: 'lead-1', expectedRevision: 1, stage: 'follow_up' }), 403, 'PIPELINE_FORBIDDEN');
-  const override = await change(f, SALES_MGR, { action: 'set_stage', module: 'leads', recordId: 'lead-1', expectedRevision: 1, stage: 'follow_up' });
+  await rejects(change(f, SALES_A, { action: 'set_stage', module: 'leads', recordId: 'lead-1', expectedRevision: 0, stage: 'payment_pending' }), 409, 'PIPELINE_CONFLICT');
+  await rejects(change(f, SALES_B, { action: 'set_stage', module: 'leads', recordId: 'lead-1', expectedRevision: 1, stage: 'payment_pending' }), 403, 'PIPELINE_FORBIDDEN');
+  await rejects(change(f, SUPPORT_A, { action: 'set_stage', module: 'leads', recordId: 'lead-1', expectedRevision: 1, stage: 'payment_pending' }), 403, 'PIPELINE_FORBIDDEN');
+  await rejects(change(f, BS_MGR, { action: 'set_stage', module: 'leads', recordId: 'lead-1', expectedRevision: 1, stage: 'payment_pending' }), 403, 'PIPELINE_FORBIDDEN');
+  const override = await change(f, SALES_MGR, { action: 'set_stage', module: 'leads', recordId: 'lead-1', expectedRevision: 1, stage: 'payment_pending' });
   assert.equal(override.view.stage.revision, 2);
   await rejects(mutatePipeline(f.env, SALES_A, { action: 'set_stage', requestId: rid(), module: 'leads', recordId: 'lead-1', expectedRevision: 2, stage: 'lost' }, { verifySession: live({ ...SALES_A, role: 'staff' }) }), 403, 'PIPELINE_SESSION_CHANGED');
   await rejects(mutatePipeline(f.env, SALES_A, { action: 'set_stage', requestId: rid(), module: 'leads', recordId: 'lead-1', expectedRevision: 2, stage: 'lost' }), 401, 'PIPELINE_SESSION_CHANGED');
@@ -175,11 +175,11 @@ test('pre-checks block card numbers, require acknowledgement for warnings and re
   const acknowledged = await change(f, SALES_A, { action: 'set_stage', module: 'leads', recordId: 'lead-1', expectedRevision: 1, stage: 'quote_sent', acknowledgeWarnings: true });
   assert.equal(acknowledged.applied, true);
   f.ops.prepare("INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,outcome,detail) VALUES('n1',?,?,?,'note_added','leads','lead-1','recorded',?)").run(SALES_A.id, SALES_A.name, 'sales', 'Customer read card ' + CARD);
-  const blocked = await change(f, SALES_A, { action: 'set_stage', module: 'leads', recordId: 'lead-1', expectedRevision: 2, stage: 'follow_up', acknowledgeWarnings: true });
+  const blocked = await change(f, SALES_A, { action: 'set_stage', module: 'leads', recordId: 'lead-1', expectedRevision: 2, stage: 'payment_pending', acknowledgeWarnings: true });
   assert.deepEqual({ applied: blocked.applied, reason: blocked.reason, outcome: blocked.precheck.outcome }, { applied: false, reason: 'blocked', outcome: 'block' });
   assert.equal((await getPipelineRecord(f.env, SALES_A, 'leads', 'lead-1')).stage.key, 'quote_sent');
   const rows = f.ops.prepare('SELECT outcome,applied,acknowledged,to_stage,findings_json FROM ops_stage_prechecks ORDER BY created_at,rowid').all().map(r => ({ ...r }));
-  assert.deepEqual(rows.map(r => [r.outcome, r.applied, r.acknowledged, r.to_stage]), [['warning', 1, 1, 'contacted'], ['warning', 0, 0, 'quote_sent'], ['warning', 1, 1, 'quote_sent'], ['block', 0, 1, 'follow_up']]);
+  assert.deepEqual(rows.map(r => [r.outcome, r.applied, r.acknowledged, r.to_stage]), [['warning', 1, 1, 'contacted'], ['warning', 0, 0, 'quote_sent'], ['warning', 1, 1, 'quote_sent'], ['block', 0, 1, 'payment_pending']]);
   assert.match(rows[0].findings_json, /lead_response_late/, 'a lead first contacted an hour later is flagged by the seeded response rule');
   assert.doesNotMatch(JSON.stringify(rows), /4111/);
   assert.equal(events(f, 'pipeline_precheck_blocked').length, 1);

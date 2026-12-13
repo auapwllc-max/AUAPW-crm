@@ -11,6 +11,7 @@
 import { rank, staffList } from './data.js';
 import { teamScope, businessDayStart, isoTime, coachingAlert, OVERSIGHT_TEAMS, TEAM_LABELS } from './oversight.js';
 import { chatProviders } from './chat-providers.js';
+import { writeDayReports } from './day-report-ai.js';
 
 export const OWNER_SECRETS=Object.freeze(['JUSTCALL_API_KEY','JUSTCALL_API_SECRET','JUSTCALL_FROM_NUMBER','OWNER_PHONE']);
 // Confirmed in JustCall's public API reference ("Send SMS/MMS", v2.1): POST /v2.1/texts/new with
@@ -292,7 +293,28 @@ export async function closeBusinessDay(env,{now=Date.now(),cronState={}}={}){
  const {start,end}=dayRange(yesterday),list=await shiftCounts(env,{start,end});if(!list)return {day:yesterday,reports:0,unavailable:true};
  const time=iso(now);let reports=0;
  for(const person of list.slice(0,500)){try{await upsertShift(env,person,yesterday,'end_of_day',time);reports++;}catch{return {day:yesterday,reports,unavailable:true};}}
- return {day:yesterday,reports,closed:true};
+ const posted=await postDayReportsToTeamChat(env,list,yesterday,time,{start,end});
+ return {day:yesterday,reports,closed:true,posted};
+}
+/** Each agent's end-of-day report, posted to the Everyone team channel (the owner's choice: the whole team reads them).
+ * One message per agent per day: the request id is fixed, so a rerun never posts twice. Counts only, no customer data.
+ * Calls are not counted because the JustCall API does not report them here yet. */
+export function dayReportText(person,day,written=null){
+ const c=person.counts||{},name=String(person.name||'Team member').slice(0,80),date=new Date(day+'T00:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'});
+ return [`Day report: ${name}, ${date}`+(written?` (written by ${written.assistant})`:''),...(written?[written.text]:[]),
+  `Stage moves ${count(c.stageMoves)}, status updates ${count(c.statusUpdates)}, notes ${count(c.notes)}, follow-ups ${count(c.followups)}`,
+  `Handoff steps ${count(c.handoffSteps)}, shipping and claims ${count(c.logistics)}, records opened ${count(c.recordsOpened)}`,
+  `Warnings ${count(c.warnings)}, blocks ${count(c.blocks)}. Calls are not counted yet.`].join('\n');
+}
+async function postDayReportsToTeamChat(env,list,day,time,range){
+ const agents=(list||[]).filter(person=>['sales','staff'].includes(person.role)&&count(person.counts?.actions)>0).slice(0,200);
+ if(!agents.length)return 0;
+ const written=await writeDayReports(env,agents,range);
+ const rows=agents.map(person=>({id:crypto.randomUUID(),body:dayReportText(person,day,written.get(person.userId)).slice(0,2000),requestId:`dayreport:${day}:${person.userId}`.slice(0,80)}));
+ try{
+  const result=await env.OPS.prepare("INSERT OR IGNORE INTO ops_team_chat_messages(id,channel,dm_a,dm_b,sender_id,sender_name,sender_role,body,request_id,created_at) SELECT json_extract(value,'$.id'),'general','','','system','AUAPW CRM','system',json_extract(value,'$.body'),json_extract(value,'$.requestId'),? FROM json_each(?)").bind(time,JSON.stringify(rows)).run();
+  return Number(result.meta?.changes||0);
+ }catch{return 0;}
 }
 async function viewerScope(env,user){
  const members=await optional(env.OPS,'SELECT user_id,team,is_manager FROM ops_team_members WHERE user_id=?',[user.id]);
@@ -362,8 +384,10 @@ const SCHEMA_TABLES=Object.freeze([
  ['logistics-schema.sql','Logistics','OPS',['ops_suppliers','ops_shipments','ops_shipment_tasks']],
  ['inventory-schema.sql','Inventory editor','OPS',['ops_catalog_product_edits','ops_catalog_field_history','ops_catalog_publish_queue','ops_catalog_index','ops_catalog_index_state']],
  ['finance-schema.sql','Invitations, finance desk and email','OPS',['ops_user_invites','ops_finance_members','ops_invoices','ops_invoice_payments','ops_email_messages']],
+ ['access-plan-schema.sql','Sales Dialer switch and invitation choices','OPS',['ops_dialer_access','ops_invite_options']],
  ['team-chat-schema.sql','Team chat and notifications','OPS',['ops_team_chat_messages','ops_team_chat_reads','ops_notification_reads']],['order-desk-schema.sql','Order desk','OPS',['ops_order_worksheets','ops_order_cases','ops_dnc_yards']],['contact-badges-schema.sql','Contact badges','OPS',['ops_contact_badges']],['comms-schema.sql','Gmail and JustCall','OPS',['ops_gmail_accounts','ops_gmail_oauth_states','ops_comms_log']],['worktools-schema.sql','Call tags and part prices','OPS',['ops_custom_tags','ops_part_prices']],
  ['owner-alerts-schema.sql','Owner alerts','OPS',['ops_owner_alert_sends','ops_owner_escalations','ops_shift_reports']],
+ ['dashboards-schema.sql','Manager checks, work limits and access levels','OPS',['ops_stage_requests','ops_assignment_limits','ops_member_access']],
  ['users-schema.sql','Team account receipts','IDENTITY',['portal_user_creation_requests']]
 ]);
 export const HEALTH_SCHEMAS=SCHEMA_TABLES;
