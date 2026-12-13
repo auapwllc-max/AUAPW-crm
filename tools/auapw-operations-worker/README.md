@@ -487,3 +487,21 @@ agent's own monthly report, so orders without entered costs are left out. An
 agent can open only their own page; managers and the administrator can open
 every agent's page and the list at `GET /api/agents`. In the portal these are
 **My results** and **Agent results**.
+
+## Manager check, operations page and automatic assignment (dashboard build phase 5)
+
+- **Manager check:** when a Sales or Staff agent moves a lead to Negotiating,
+  the move is saved as a request (`ops_lead_stage_requests`, in
+  `lead-board-schema.sql`) and the lead stays put until a manager or the
+  administrator approves or declines it (`GET /api/leads/approvals`,
+  `POST /api/leads/approvals/{id}`). While it waits, the agent can't move that
+  lead. Managers move leads to Negotiating directly.
+- **Operations page** (`GET /api/operations`, **Operations** in the portal for
+  managers and the administrator): lead moves waiting for approval, orders
+  nobody has taken, open disputes, each team queue by stage and leads by stage.
+- **Automatic assignment:** agents switch on Available as before. New leads and
+  orders now go only to available agents on the Sales team (or with no team
+  saved yet). Untaken orders in the Billing, Buying & Shipping and Support
+  queues go to the available agent on that team with the fewest open orders.
+  Both run on the existing routing passes: presence heartbeats, the 15-minute
+  schedule, and right after an order enters or moves between queues.

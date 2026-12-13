@@ -113,3 +113,13 @@ test('before the team workspaces update is applied, queues show as not set up',a
  f.setSession({user:SALES});const won=await f.call('/api/leads/stage',{method:'POST',body:{requestId:crypto.randomUUID(),recordId:'own-lead',stage:'won',lostReason:'',expectedRevision:0}});
  assert.equal(won.response.status,200);assert.deepEqual(won.data.billing,{queued:false});
 });
+
+test('an untaken team order goes to the available agent on that team',async t=>{
+ const f=fixture(t);await setTeam(f,OTHER.id,'billing');
+ const lease=new Date(Date.now()+300000).toISOString();
+ f.ops.prepare("INSERT INTO ops_work_availability(user_id,user_role,available,revision,last_request_id,heartbeat_at,lease_expires_at,updated_at) VALUES(?,'staff',1,1,'fixture',?,?,?)").run(OTHER.id,new Date().toISOString(),lease,new Date().toISOString());
+ await winLead(f);
+ const row=f.ops.prepare('SELECT assigned_to,assigned_name FROM ops_order_flow').get();assert.equal(row.assigned_to,OTHER.id);assert.equal(row.assigned_name,OTHER.name);
+ assert.equal(f.ops.prepare("SELECT count(*) AS n FROM events WHERE action='order_auto_assigned'").get().n,1);
+ f.setSession({user:MANAGER});const ops=(await f.call('/api/operations')).data;assert.equal(ops.alerts.ordersNotTaken,0);assert.equal(ops.queues[0].stages[0].count,1);
+});

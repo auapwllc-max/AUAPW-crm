@@ -9,9 +9,10 @@ import { reviewsMeta, getReviewsWorkspace, getReviewConfiguration, mutateReviews
 import { renderPublicReviewPage } from './review-links-page.js';
 import { SOURCE_COLUMNS } from './schema.js';
 import { createTeamUser, getUserCreationReceipt, userManagementMeta } from './team-users.js';
-import { getLeadBoard, moveLeadStage } from './lead-board.js';
+import { getLeadBoard, moveLeadStage, listApprovals, decideApproval } from './lead-board.js';
+import { getOperationsSummary } from './operations.js';
 import { getAgentResults, listAgents } from './agent-results.js';
-import { getTeamQueue, moveFlowStage, assignFlowOrder, addOrderToFlow, flowForRecord, openableTeams } from './order-flow.js';
+import { getTeamQueue, moveFlowStage, assignFlowOrder, addOrderToFlow, flowForRecord, openableTeams, assignAvailableFlowOrders } from './order-flow.js';
 import { withPortalAccess, portalAccessSummary, requireAssistant, assistantAllowed, listPortalAccess, savePortalAccess } from './portal-access.js';
 import { chatMeta, listChatThreads, getChatThread, getChatReceipt, sendChatMessage, searchChatRecords } from './chat.js';
 import { getDashboardMetrics, getOrderCosts, saveOrderCosts, getCostRequest } from './dashboard-metrics.js';
@@ -39,7 +40,7 @@ async function body(request,maxBytes=20000){if(Number(request.headers.get('conte
 function teamFor(key,user){const t=TEAMS.find(x=>x.key===key);if(!t)fail('Assistant team not found.',404);const min=typeof t.minRole==='number'?t.minRole:(ROLE_RANK[t.minRole]||1);requireRank(user,min);return t;}
 function visibleJob(job,user){if(!job)return false;const m=MODULES.find(x=>x.key===job.module);if(!m||!canUseModule(user,m))return false;return rank(user)>=3||job.owner_id===user.id||job.ownerId===user.id;}
 async function dispatchJob(env,id){if(env.AI_QUEUE){await env.AI_QUEUE.send({jobId:id},{contentType:'json'});return true;}return false;}
-async function dispatchWorkRouting(env,ctx,{limit=2}={}){const task=assignAvailableWork(env,{limit}).catch(()=>console.error(JSON.stringify({event:'work_routing_unavailable'})));if(typeof ctx?.waitUntil==='function')ctx.waitUntil(task);else await task;}
+async function dispatchWorkRouting(env,ctx,{limit=2}={}){const task=assignAvailableWork(env,{limit}).catch(()=>console.error(JSON.stringify({event:'work_routing_unavailable'}))).then(()=>assignAvailableFlowOrders(env,{limit:5})).catch(()=>console.error(JSON.stringify({event:'team_queue_routing_unavailable'})));if(typeof ctx?.waitUntil==='function')ctx.waitUntil(task);else await task;}
 async function dispatchDepartmentRouting(env){if(typeof env.AI_QUEUE?.send==='function')await env.AI_QUEUE.send({kind:'department-routing'},{contentType:'json'});}
 async function visibleCurrentJob(env,job,user){
  if(!visibleJob(job,user))return false;
@@ -204,6 +205,14 @@ async function handleApi(request,env,ctx,url){
   if(!result)return json({error:'Assistant request not found.',code:'CHAT_NOT_FOUND'},404,headers);
   return json(result,200,headers);
  }
+ if(path==='/api/operations'){if(request.method!=='GET')return json({error:'The operations overview is read with GET.'},405,headers);return json(await getOperationsSummary(env,user),200,headers);}
+ if(path==='/api/leads/approvals'){if(request.method!=='GET')return json({error:'Approvals are read with GET.'},405,headers);return json(await listApprovals(env,user),200,headers);}
+ const approvalDecision=path.match(/^\/api\/leads\/approvals\/([a-f0-9-]+)$/i);
+ if(approvalDecision){
+  if(request.method!=='POST')return json({error:'Use Approve or Decline on the operations page.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON decision.',415);
+  return json(await decideApproval(env,user,approvalDecision[1].toLowerCase(),await body(request,2048),{verifySession:liveSessionVerifier(env,request)}),200,headers);
+ }
  if(path==='/api/agents'){if(request.method!=='GET')return json({error:'Agent lists are read with GET.'},405,headers);return json(await listAgents(env,user),200,headers);}
  const agentResults=path.match(/^\/api\/agents\/([^/]+)\/results$/);
  if(agentResults){if(request.method!=='GET')return json({error:'Agent results are read with GET.'},405,headers);let id;try{id=decodeURIComponent(agentResults[1]);}catch{fail('Choose a valid agent.');}return json(await getAgentResults(env,user,id),200,headers);}
@@ -217,8 +226,8 @@ async function handleApi(request,env,ctx,url){
   if(request.method!=='POST')return json({error:'Use the team queue to change an order.'},405,headers);
   if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON order change.',415);
   const input=await body(request,4096),verifySession=liveSessionVerifier(env,request);
-  if(!flowAction[1])return json(await addOrderToFlow(env,user,input,{verifySession}),200,headers);
-  return json(flowAction[2]==='stage'?await moveFlowStage(env,user,flowAction[1].toLowerCase(),input,{verifySession}):await assignFlowOrder(env,user,flowAction[1].toLowerCase(),input,{verifySession}),200,headers);
+  const result=!flowAction[1]?await addOrderToFlow(env,user,input,{verifySession}):flowAction[2]==='stage'?await moveFlowStage(env,user,flowAction[1].toLowerCase(),input,{verifySession}):await assignFlowOrder(env,user,flowAction[1].toLowerCase(),input,{verifySession});
+  if(!result.duplicate&&!result.unchanged)await dispatchWorkRouting(env,ctx);return json(result,200,headers);
  }
  if(path==='/api/leads/board'){
   if(request.method!=='GET')return json({error:'The leads board is read with GET.'},405,headers);
@@ -228,7 +237,7 @@ async function handleApi(request,env,ctx,url){
   if(request.method!=='POST')return json({error:'Use the leads board to move a lead.'},405,headers);
   if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON stage change.',415);
   const moved=await moveLeadStage(env,user,await body(request,8192),{verifySession:liveSessionVerifier(env,request)});
-  if(moved.handoff?.created)await dispatchDepartmentRouting(env);return json(moved,200,headers);
+  if(moved.handoff?.created)await dispatchDepartmentRouting(env);if(moved.billing?.queued)await dispatchWorkRouting(env,ctx);return json(moved,200,headers);
  }
  if(path==='/api/admin/portal-access'){
   requireRank(user,4);
@@ -400,7 +409,7 @@ const worker = {
     const nonce=token(),headers=new Headers(SECURITY);headers.set('content-type','text/html; charset=utf-8');headers.set('content-security-policy',`default-src 'self'; script-src 'nonce-${nonce}'; style-src 'self' 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);return new Response(UI_HTML.replaceAll('__CSP_NONCE__',nonce),{headers});
    }
    return json({error:'Not found.'},404);
-  }catch(e){const status=Number(e.status)||500;const incident=crypto.randomUUID();console.error(JSON.stringify({event:'request_failed',incident,path:url.pathname.slice(0,150),status}));const safeKnowledge=e.knowledge===true&&['KNOWLEDGE_STORAGE_INVALID','KNOWLEDGE_STORAGE_UNAVAILABLE','KNOWLEDGE_UNAVAILABLE'].includes(e.code);const safeReviews=e.reviews===true&&['REVIEW_STORAGE_INVALID','REVIEW_STORAGE_UNAVAILABLE','REVIEW_STORAGE_ERROR'].includes(e.code);const safeManual=e.manualRecord===true&&['MANUAL_SAVE_UNCERTAIN','MANUAL_STORAGE_UNAVAILABLE','MANUAL_STORAGE_INVALID'].includes(e.code);const safeUser=e.userCreation===true&&['USER_SAVE_UNCERTAIN','USER_STORAGE_UNAVAILABLE','USER_STORAGE_INVALID'].includes(e.code);const safeChat=e.chat===true&&/^CHAT_[A-Z_]+$/.test(String(e.code||''));const safeDashboard=e.dashboard===true&&/^(?:COST_|SOURCE_ORDER_|DASHBOARD_)[A-Z_]+$/.test(String(e.code||''));const safeRouting=e.routing===true&&/^ROUTING_[A-Z_]+$/.test(String(e.code||''));const safeCrm=e.crm===true&&/^CRM_[A-Z_]+$/.test(String(e.code||''));const safeCollaboration=e.collaboration===true&&/^COLLABORATION_[A-Z_]+$/.test(String(e.code||''));const safePortal=(e.portalAccess===true&&/^(?:PORTAL_ACCESS_[A-Z_]+|ASSISTANT_DISABLED)$/.test(String(e.code||'')))||(e.leadBoard===true&&/^LEAD_[A-Z_]+$/.test(String(e.code||'')))||(e.orderFlow===true&&/^FLOW_[A-Z_]+$/.test(String(e.code||'')))||(e.agentResults===true&&/^AGENT_RESULTS_[A-Z_]+$/.test(String(e.code||'')));return json({error:status<500||safeKnowledge||safeReviews||safeManual||safeUser||safeChat||safeDashboard||safeRouting||safeCrm||safeCollaboration||safePortal?e.message:'The request could not be completed. Please try again.',...((e.knowledge===true||e.reviews===true||e.manualRecord===true||e.userCreation===true||e.chat===true||e.dashboard===true||e.routing===true||e.crm===true||e.collaboration===true||e.portalAccess===true||e.leadBoard===true||e.orderFlow===true||e.agentResults===true)&&typeof e.code==='string'?{code:e.code}:{}),incident},status);}
+  }catch(e){const status=Number(e.status)||500;const incident=crypto.randomUUID();console.error(JSON.stringify({event:'request_failed',incident,path:url.pathname.slice(0,150),status}));const safeKnowledge=e.knowledge===true&&['KNOWLEDGE_STORAGE_INVALID','KNOWLEDGE_STORAGE_UNAVAILABLE','KNOWLEDGE_UNAVAILABLE'].includes(e.code);const safeReviews=e.reviews===true&&['REVIEW_STORAGE_INVALID','REVIEW_STORAGE_UNAVAILABLE','REVIEW_STORAGE_ERROR'].includes(e.code);const safeManual=e.manualRecord===true&&['MANUAL_SAVE_UNCERTAIN','MANUAL_STORAGE_UNAVAILABLE','MANUAL_STORAGE_INVALID'].includes(e.code);const safeUser=e.userCreation===true&&['USER_SAVE_UNCERTAIN','USER_STORAGE_UNAVAILABLE','USER_STORAGE_INVALID'].includes(e.code);const safeChat=e.chat===true&&/^CHAT_[A-Z_]+$/.test(String(e.code||''));const safeDashboard=e.dashboard===true&&/^(?:COST_|SOURCE_ORDER_|DASHBOARD_)[A-Z_]+$/.test(String(e.code||''));const safeRouting=e.routing===true&&/^ROUTING_[A-Z_]+$/.test(String(e.code||''));const safeCrm=e.crm===true&&/^CRM_[A-Z_]+$/.test(String(e.code||''));const safeCollaboration=e.collaboration===true&&/^COLLABORATION_[A-Z_]+$/.test(String(e.code||''));const safePortal=(e.portalAccess===true&&/^(?:PORTAL_ACCESS_[A-Z_]+|ASSISTANT_DISABLED)$/.test(String(e.code||'')))||(e.leadBoard===true&&/^LEAD_[A-Z_]+$/.test(String(e.code||'')))||(e.orderFlow===true&&/^FLOW_[A-Z_]+$/.test(String(e.code||'')))||(e.agentResults===true&&/^AGENT_RESULTS_[A-Z_]+$/.test(String(e.code||'')))||(e.operations===true&&/^OPERATIONS_[A-Z_]+$/.test(String(e.code||'')));return json({error:status<500||safeKnowledge||safeReviews||safeManual||safeUser||safeChat||safeDashboard||safeRouting||safeCrm||safeCollaboration||safePortal?e.message:'The request could not be completed. Please try again.',...((e.knowledge===true||e.reviews===true||e.manualRecord===true||e.userCreation===true||e.chat===true||e.dashboard===true||e.routing===true||e.crm===true||e.collaboration===true||e.portalAccess===true||e.leadBoard===true||e.orderFlow===true||e.agentResults===true||e.operations===true)&&typeof e.code==='string'?{code:e.code}:{}),incident},status);}
  },
  async scheduled(controller,env,ctx){await scheduledRun(env);},
  async queue(batch,env,ctx){
@@ -412,7 +421,7 @@ const worker = {
     continue;
    }
    if(message.body?.kind==='work-routing'){
-    try{await assignAvailableWork(env,{limit:2});message.ack();}catch{console.error(JSON.stringify({event:'work_routing_queue_retry'}));message.retry({delaySeconds:60});}
+    try{await assignAvailableWork(env,{limit:2});await assignAvailableFlowOrders(env,{limit:5}).catch(()=>console.error(JSON.stringify({event:'team_queue_routing_unavailable'})));message.ack();}catch{console.error(JSON.stringify({event:'work_routing_queue_retry'}));message.retry({delaySeconds:60});}
     continue;
    }
    aiEnabled??=(await policy(env)).enabled;if(!aiEnabled){message.ack();continue;}

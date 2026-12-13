@@ -1,4 +1,4 @@
-// Leads board (build phase 2): seven sales stages, kept in OPS, for the leads a
+// Leads board (build phases 2 and 5): seven sales stages, kept in OPS, for the leads a
 // person can already see. Moving a lead to Won hands the deal to Buying and
 // Support through the existing deal-close flow. Lost needs a reason. The source
 // lead in the staging database is never changed.
@@ -18,6 +18,8 @@ export const LEAD_STAGES = Object.freeze([
 const STAGE_KEYS = LEAD_STAGES.map(stage=>stage.key);
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const BOARD_LIMIT = 100;
+// Moves that wait for a manager or the administrator when an agent makes them.
+export const APPROVAL_STAGES = Object.freeze(['negotiating']);
 
 function issue(message,status=400,code='LEAD_STAGE_INVALID'){const error=new Error(message);error.status=status;error.code=code;error.leadBoard=true;throw error;}
 function missingTable(error){return /no such table/i.test(String(error?.message||''));}
@@ -36,6 +38,11 @@ function card(record,saved){
   stage,lostReason:saved?.lost_reason||'',revision:Number(saved?.revision||0),stageUpdatedAt:saved?.updated_at||null,stageUpdatedBy:saved?.updated_by_name||''};
 }
 
+async function pendingFor(env,ids){
+ if(!ids.length)return new Map();
+ try{const list=await rows(env.OPS,"SELECT id,record_id,to_stage,requested_by_name,created_at FROM ops_lead_stage_requests WHERE status='pending' AND record_id IN (SELECT value FROM json_each(?))",[JSON.stringify(ids)]);return new Map(list.map(row=>[row.record_id,{id:row.id,toStage:row.to_stage,requestedBy:row.requested_by_name,requestedAt:row.created_at}]));}
+ catch(error){if(missingTable(error))return new Map();issue('Manager approvals could not be read.',503,'LEAD_STAGE_UNAVAILABLE');}
+}
 export async function getLeadBoard(env,user,searchParams=new URLSearchParams()){
  moduleFor('leads',user);
  const params=new URLSearchParams();
@@ -44,7 +51,8 @@ export async function getLeadBoard(env,user,searchParams=new URLSearchParams()){
  const search=String(searchParams.get('search')||'').trim().slice(0,160);if(search)params.set('search',search);
  const list=await listRecords(env,user,'leads',params,{insights:false});
  const stages=await savedStages(env,list.rows.map(row=>String(row.id)));
- const cards=list.rows.map(row=>card(row,stages.map.get(String(row.id))));
+ const pending=await pendingFor(env,list.rows.map(row=>String(row.id)));
+ const cards=list.rows.map(row=>({...card(row,stages.map.get(String(row.id))),pendingApproval:pending.get(String(row.id))||null}));
  const owner=String(searchParams.get('owner')||'');
  const shown=owner?cards.filter(item=>item.ownerId===owner):cards;
  return {stages:LEAD_STAGES,columns:LEAD_STAGES.map(stage=>{const items=shown.filter(item=>item.stage===stage.key);return {key:stage.key,label:stage.label,count:items.length,cards:items};}),
@@ -64,7 +72,8 @@ function stageInput(input){
  return {requestId:input.requestId.toLowerCase(),recordId:input.recordId,stage:input.stage,lostReason:input.stage==='lost'?lostReason:'',expectedRevision:input.expectedRevision,note};
 }
 
-export async function moveLeadStage(env,user,input,{verifySession}={}){
+export async function moveLeadStage(env,user,input,options={}){
+ const {verifySession}=options;
  moduleFor('leads',user);const value=stageInput(input);
  const record=await readRecord(env,user,'leads',value.recordId);
  if(rank(user)<3&&record.workflow_assigned_to!==user.id)issue('Only the lead’s owner or a manager can move it.',403,'LEAD_STAGE_FORBIDDEN');
@@ -76,6 +85,25 @@ export async function moveLeadStage(env,user,input,{verifySession}={}){
  const from=current?.stage||defaultStage(record);
  if(from===value.stage)return {ok:true,unchanged:true,lead:card(record,current)};
  if(from==='won')issue('A won lead has already gone to Buying and Support and cannot move back.',409,'LEAD_STAGE_FINAL');
+ const waiting=(await pendingFor(env,[value.recordId])).get(value.recordId);
+ if(waiting&&rank(user)<3)issue('This lead is waiting for a manager to approve '+(LEAD_STAGES.find(stage=>stage.key===waiting.toStage)?.label||'the move')+'.',409,'LEAD_APPROVAL_PENDING');
+ if(APPROVAL_STAGES.includes(value.stage)&&rank(user)<3)return requestApproval(env,user,record,value,from,current);
+ return applyStage(env,user,record,value,from,options);
+}
+
+// An agent's move to a checked stage is saved as a request, not a move.
+async function requestApproval(env,user,record,value,from,current){
+ const time=new Date().toISOString(),id=crypto.randomUUID(),name=String(user.name||user.email||'Staff member').slice(0,200);
+ let result;
+ try{result=await env.OPS.batch([
+  env.OPS.prepare("INSERT INTO ops_lead_stage_requests(id,record_id,from_stage,to_stage,request_id,requested_by,requested_by_name,created_at) SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM ops_lead_stage_requests WHERE record_id=? AND status='pending')").bind(id,value.recordId,from,value.stage,value.requestId,user.id,name,time,value.recordId),
+  env.OPS.prepare("INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,outcome,detail) SELECT ?,?,?,?,'lead_stage_approval_requested','leads',?,?,? WHERE changes()=1").bind('lead-approval:'+value.requestId,user.id,name,user.role,value.recordId,value.stage,JSON.stringify({from,to:value.stage})),
+ ]);}catch(error){if(missingTable(error))issue('Manager approvals are not set up yet. Ask an administrator to apply the leads board update.',503,'LEAD_STAGE_UNAVAILABLE');if(/UNIQUE/i.test(String(error?.message||'')))issue('This lead is already waiting for a manager.',409,'LEAD_APPROVAL_PENDING');issue('The approval request could not be saved.',503,'LEAD_STAGE_UNAVAILABLE');}
+ if(Number(result?.[0]?.meta?.changes)!==1)issue('This lead is already waiting for a manager.',409,'LEAD_APPROVAL_PENDING');
+ return {ok:true,pendingApproval:{id,toStage:value.stage,requestedBy:name,requestedAt:time},from,lead:{...card(record,current),pendingApproval:{id,toStage:value.stage,requestedBy:name,requestedAt:time}}};
+}
+
+async function applyStage(env,user,record,value,from,{verifySession}={}){
  if(typeof verifySession==='function'){let live;try{live=await verifySession();}catch{live=null;}if(!live||live.id!==user.id||live.role!==user.role)issue('Your account changed. Reload before moving this lead.',403,'LEAD_STAGE_SESSION_CHANGED');}
  // Won uses the existing deal-close handoff so Buying and Support queues pick
  // the deal up exactly as they do today.
@@ -90,10 +118,43 @@ export async function moveLeadStage(env,user,input,{verifySession}={}){
   :env.OPS.prepare('UPDATE ops_lead_stages SET stage=?,lost_reason=?,revision=revision+1,last_request_id=?,updated_by=?,updated_by_name=?,updated_at=? WHERE record_id=? AND revision=?').bind(value.stage,value.lostReason,value.requestId,user.id,name,time,value.recordId,value.expectedRevision);
  const detail=JSON.stringify({from,to:value.stage,lostReason:value.lostReason||undefined});
  const audit=env.OPS.prepare("INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,outcome,detail) SELECT ?,?,?,?,'lead_stage_changed','leads',?,?,? WHERE changes()=1").bind(eventId,user.id,name,user.role,value.recordId,value.stage,detail);
- let result;try{result=await env.OPS.batch([change,audit]);}catch{issue('The stage change could not be confirmed. Refresh the board to check it.',503,'LEAD_STAGE_UNAVAILABLE');}
+ const statements=[change,audit];
+ if(rank(user)>=3)statements.push(env.OPS.prepare("UPDATE ops_lead_stage_requests SET status='superseded',decided_by=?,decided_by_name=?,decided_at=? WHERE record_id=? AND status='pending' AND EXISTS(SELECT 1 FROM ops_lead_stages WHERE record_id=? AND last_request_id=?)").bind(user.id,name,time,value.recordId,value.recordId,value.requestId));
+ let result;try{result=await env.OPS.batch(statements);}catch(error){if(missingTable(error)&&statements.length>2){try{result=await env.OPS.batch([change,audit]);}catch{issue('The stage change could not be confirmed. Refresh the board to check it.',503,'LEAD_STAGE_UNAVAILABLE');}}else issue('The stage change could not be confirmed. Refresh the board to check it.',503,'LEAD_STAGE_UNAVAILABLE');}
  if(Number(result?.[0]?.meta?.changes)!==1)issue('Someone moved this lead while you were working. Refresh the board.',409,'LEAD_STAGE_CONFLICT');
  const saved=await one(env.OPS,'SELECT record_id,stage,lost_reason,revision,updated_by_name,updated_at FROM ops_lead_stages WHERE record_id=?',[value.recordId]);
  // A won lead becomes an order in the Billing queue (phase 3).
  const billing=value.stage==='won'?await startFlowForWonLead(env,user,value.recordId,value.requestId):false;
  return {ok:true,eventId,from,lead:card(record,saved),handoff:handoff?{created:!handoff.alreadyHandedOff,departments:['buying','support']}:null,billing:value.stage==='won'?{queued:billing}:null};
+}
+
+export async function listApprovals(env,user){
+ if(rank(user)<3)issue('Only managers and the administrator approve lead moves.',403,'LEAD_STAGE_FORBIDDEN');
+ let list;try{list=await rows(env.OPS,"SELECT id,record_id,from_stage,to_stage,requested_by_name,created_at FROM ops_lead_stage_requests WHERE status='pending' ORDER BY created_at,id LIMIT 100");}
+ catch(error){if(missingTable(error))return {rows:[],ready:false};issue('Manager approvals could not be read.',503,'LEAD_STAGE_UNAVAILABLE');}
+ const leads=list.length?await rows(env.READ,'SELECT id,name,part_description FROM parts_requests WHERE id IN (SELECT value FROM json_each(?))',[JSON.stringify(list.map(row=>row.record_id))]):[];
+ const byId=new Map(leads.map(row=>[String(row.id),row]));const label=key=>LEAD_STAGES.find(stage=>stage.key===key)?.label||key;
+ return {ready:true,rows:list.map(row=>({id:row.id,recordId:row.record_id,lead:byId.get(row.record_id)?.name||row.record_id,part:byId.get(row.record_id)?.part_description||'',from:label(row.from_stage),to:label(row.to_stage),requestedBy:row.requested_by_name,requestedAt:row.created_at}))};
+}
+
+export async function decideApproval(env,user,id,input,options={}){
+ if(rank(user)<3)issue('Only managers and the administrator approve lead moves.',403,'LEAD_STAGE_FORBIDDEN');
+ if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>!['requestId','decision'].includes(key)))issue('The approval contains unsupported fields.');
+ if(typeof input.requestId!=='string'||!UUID.test(input.requestId))issue('Use a valid request ID.');
+ if(!['approve','decline'].includes(input.decision))issue('Choose Approve or Decline.');
+ if(typeof id!=='string'||!UUID.test(id))issue('Choose a valid approval.');
+ let request;try{request=await one(env.OPS,'SELECT * FROM ops_lead_stage_requests WHERE id=?',[id]);}catch(error){if(missingTable(error))issue('Manager approvals are not set up yet.',503,'LEAD_STAGE_UNAVAILABLE');throw error;}
+ if(!request)issue('Approval not found.',404,'LEAD_APPROVAL_NOT_FOUND');
+ if(request.status!=='pending')issue('This approval was already decided.',409,'LEAD_APPROVAL_DECIDED');
+ const time=new Date().toISOString(),name=String(user.name||user.email||'Manager').slice(0,200);
+ let moved=null;
+ if(input.decision==='approve'){
+  const current=await one(env.OPS,'SELECT revision FROM ops_lead_stages WHERE record_id=?',[request.record_id]);
+  moved=await moveLeadStage(env,user,{requestId:input.requestId,recordId:request.record_id,stage:request.to_stage,lostReason:'',expectedRevision:Number(current?.revision||0)},options);
+ }
+ await env.OPS.batch([
+  env.OPS.prepare("UPDATE ops_lead_stage_requests SET status=?,decided_by=?,decided_by_name=?,decided_at=? WHERE id=? AND status IN ('pending','superseded')").bind(input.decision==='approve'?'approved':'declined',user.id,name,time,id),
+  env.OPS.prepare("INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,outcome,detail) VALUES(?,?,?,?,'lead_stage_approval_decided','leads',?,?,?)").bind('lead-decision:'+input.requestId.toLowerCase(),user.id,name,user.role,request.record_id,input.decision==='approve'?'approved':'declined',JSON.stringify({to:request.to_stage,requestedBy:request.requested_by})),
+ ]);
+ return {ok:true,decision:input.decision,lead:moved?.lead||null};
 }

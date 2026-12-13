@@ -11,7 +11,7 @@ import { validateDeploymentConfiguration } from './deployment-config.mjs';
 export const MODULE_NAMES = Object.freeze([
   'worker.js', 'ui.js', 'data.js', 'schema.js', 'staging-auth.js', 'clerk-auth.js', 'ai.js',
   'knowledge.js', 'knowledge-data.js', 'manual-records.js', 'reviews.js',
-  'reviews-providers.js', 'review-links-page.js', 'team-users.js', 'chat.js', 'periods.js', 'dashboard-metrics.js', 'work-routing.js', 'crm.js', 'chat-providers.js', 'record-collaboration.js', 'portal-access.js', 'lead-board.js', 'order-flow.js', 'agent-results.js',
+  'reviews-providers.js', 'review-links-page.js', 'team-users.js', 'chat.js', 'periods.js', 'dashboard-metrics.js', 'work-routing.js', 'crm.js', 'chat-providers.js', 'record-collaboration.js', 'portal-access.js', 'lead-board.js', 'order-flow.js', 'agent-results.js', 'operations.js',
 ]);
 
 // These authoring files generate ui.js and knowledge-data.js. Comparing only

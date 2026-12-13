@@ -14,11 +14,12 @@ function leadCardMarkup(card, stages, canMove) {
   const lines = [card.part, card.vehicle, card.owner ? 'Owner: ' + card.owner : 'Not assigned yet'].filter(Boolean).map(line => '<p>' + esc(line) + '</p>').join('');
   const lost = card.stage === 'lost' && card.lostReason ? '<p>Lost: ' + esc(card.lostReason) + '</p>' : '';
   const busy = LEAD_BOARD.moving === card.id;
-  const move = canMove && card.stage !== 'won'
+  const waiting = card.pendingApproval ? '<p><strong>Waiting for a manager</strong> to approve ' + esc(stages.find(s => s.key === card.pendingApproval.toStage)?.label || 'the move') + '</p>' : '';
+  const move = canMove && card.stage !== 'won' && (!card.pendingApproval || ['manager', 'admin'].includes(S.user?.role))
     ? '<label class="sr-only" for="lead-stage-' + esc(card.id) + '">Move ' + esc(card.name || 'lead') + '</label><select id="lead-stage-' + esc(card.id) + '" data-lead-stage="' + esc(card.id) + '"' + (busy ? ' disabled' : '') + '>'
-      + stages.map(stage => '<option value="' + esc(stage.key) + '"' + (stage.key === card.stage ? ' selected' : '') + '>' + (stage.key === card.stage ? 'In ' : 'Move to ') + esc(stage.label) + '</option>').join('') + '</select>'
+      + stages.map(stage => '<option value="' + esc(stage.key) + '"' + (stage.key === card.stage ? ' selected' : '') + '>' + (stage.key === card.stage ? 'In ' : stage.key === 'negotiating' && !['manager', 'admin'].includes(S.user?.role) ? 'Ask a manager: ' : 'Move to ') + esc(stage.label) + '</option>').join('') + '</select>'
     : (card.stage === 'won' ? '<p>Handed to Buying and Support</p>' : '');
-  return '<article class="lead-card"><button type="button" class="record-cell" data-open-module="leads" data-open-id="' + esc(card.id) + '">' + esc(card.name || card.id) + '</button>' + lines + lost + move + '</article>';
+  return '<article class="lead-card"><button type="button" class="record-cell" data-open-module="leads" data-open-id="' + esc(card.id) + '">' + esc(card.name || card.id) + '</button>' + lines + lost + waiting + move + '</article>';
 }
 function paintLeadBoard() {
   const d = LEAD_BOARD.data; if (!d) return;
@@ -59,8 +60,7 @@ async function sendLeadStage(card, stage, lostReason) {
   try {
     const result = await api('/api/leads/stage', { method: 'POST', body: { requestId: crypto.randomUUID(), recordId: card.id, stage, lostReason, expectedRevision: card.revision } });
     if (owner !== sessionIdentity()) return;
-    toast(stage === 'won' ? 'Marked Won and handed to Buying and Support.' : 'Moved to ' + (LEAD_BOARD.data.stages.find(s => s.key === stage)?.label || stage) + '.');
-    void result;
+    toast(result.pendingApproval ? 'Sent to a manager for approval.' : stage === 'won' ? 'Marked Won and handed to Buying and Support.' : 'Moved to ' + (LEAD_BOARD.data.stages.find(s => s.key === stage)?.label || stage) + '.');
   } catch (error) { if (owner === sessionIdentity()) toast(error.message || 'The lead was not moved.', true); }
   finally {
     LEAD_BOARD.moving = null;
@@ -149,4 +149,29 @@ async function renderAgentPage(key, request) {
   $('#page').innerHTML = pageHeader(title, (data.agent.teamLabel ? data.agent.teamLabel + ' team. ' : '') + 'Closed counts leads you marked Won and orders you handed to the next team.', data.viewer === 'self' ? '' : '<button type="button" class="btn" data-route="agents/list">All agents</button>', 'RESULTS')
     + '<div class="team-tiles">' + tiles.map(([label, value]) => '<article><span>' + esc(label) + '</span><strong>' + esc(String(value)) + '</strong></article>').join('') + '</div>'
     + '<p class="label-help">' + esc(data.profitNote) + '</p>';
+}
+
+/* Operations overview and manager approvals (build phase 5). */
+const OPERATIONS = { owner: null, busy: null };
+async function renderOperations(request) {
+  if (!['manager', 'admin'].includes(S.user?.role)) { $('#page').innerHTML = pageHeader('Operations', 'Only managers and the administrator can open this page.') + empty('Operations not available', 'Choose a workspace from the navigation.'); return; }
+  const owner = sessionIdentity(); OPERATIONS.owner = owner;
+  const d = await api('/api/operations'); if (request !== S.request || owner !== sessionIdentity()) return;
+  const tiles = [['Lead moves waiting for you', d.alerts.approvalsWaiting], ['Orders nobody has taken', d.alerts.ordersNotTaken], ['Open disputes and chargebacks', d.alerts.openDisputes]];
+  const approvals = d.approvals.length ? '<div class="table-wrap"><table><thead><tr><th scope="col">Lead</th><th scope="col">Move</th><th scope="col">Asked by</th><th scope="col">Decision</th></tr></thead><tbody>'
+    + d.approvals.map(row => '<tr><th scope="row"><button type="button" class="record-cell" data-open-module="leads" data-open-id="' + esc(row.recordId) + '">' + esc(row.lead) + '</button>' + (row.part ? '<div class="label-help">' + esc(row.part) + '</div>' : '') + '</th><td>' + esc(row.from + ' to ' + row.to) + '</td><td>' + esc(row.requestedBy) + '<div class="label-help">' + esc(datetime(row.requestedAt)) + '</div></td><td>'
+      + '<button type="button" class="btn small primary" data-approval="' + esc(row.id) + '" data-decision="approve"' + (OPERATIONS.busy ? ' disabled' : '') + '>Approve</button> <button type="button" class="btn small" data-approval="' + esc(row.id) + '" data-decision="decline"' + (OPERATIONS.busy ? ' disabled' : '') + '>Decline</button></td></tr>').join('') + '</tbody></table></div>'
+    : '<p class="label-help">No lead moves are waiting for approval.</p>';
+  const queues = d.queues ? '<div class="team-tiles">' + d.queues.map(team => '<article><span>' + esc(team.label) + '</span><strong>' + team.stages.reduce((n, s) => n + s.count, 0) + '</strong><span>' + team.stages.map(s => esc(s.label) + ': ' + s.count).join(' · ') + '</span></article>').join('') + '</div>' : '<p class="label-help">Team queues are not set up yet.</p>';
+  const leads = d.leadsByStage ? '<div class="team-tiles">' + d.leadsByStage.map(stage => '<article><span>' + esc(stage.label) + '</span><strong>' + stage.count + '</strong></article>').join('') + '</div>' : '';
+  $('#page').innerHTML = pageHeader('Operations', 'What needs action now across leads and the team queues.', '', 'MANAGERS')
+    + '<div class="team-tiles">' + tiles.map(([label, value]) => '<article><span>' + esc(label) + '</span><strong>' + value + '</strong></article>').join('') + '</div>'
+    + '<h2>Waiting for your approval</h2>' + approvals + '<h2>Team queues</h2>' + queues + (leads ? '<h2>Leads by stage</h2>' + leads : '')
+    + '<p class="label-help">' + d.notes.map(esc).join(' ') + '</p>';
+}
+async function handleApprovalDecision(id, decision) {
+  if (OPERATIONS.busy) return; const owner = sessionIdentity(), request = S.request; OPERATIONS.busy = id;
+  try { await api('/api/leads/approvals/' + encodeURIComponent(id), { method: 'POST', body: { requestId: crypto.randomUUID(), decision } }); if (owner === sessionIdentity()) toast(decision === 'approve' ? 'Approved. The lead moved to Negotiating.' : 'Declined. The lead stays where it was.'); }
+  catch (error) { if (owner === sessionIdentity()) toast(error.message || 'The decision was not saved.', true); }
+  finally { OPERATIONS.busy = null; if (owner === sessionIdentity() && request === S.request) { try { await renderOperations(request); } catch { } } }
 }

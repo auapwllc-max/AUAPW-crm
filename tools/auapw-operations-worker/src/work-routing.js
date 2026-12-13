@@ -157,7 +157,13 @@ async function candidates(env,settings){
 }
 async function target(env){
  for(let page=0;page<2;page++){
-  const time=now(),available=(await db(env).prepare(`SELECT a.*,c.activated_at,c.last_sequence FROM ops_work_availability a JOIN ops_work_routing_config c ON c.id=1 WHERE c.enabled=1 AND a.available=1 AND a.lease_expires_at>? AND (a.user_role='sales' OR NOT EXISTS(SELECT 1 FROM ops_department_members d WHERE d.user_id=a.user_id)) ORDER BY a.last_assigned_sequence,a.user_id LIMIT 100`).bind(time).all()).results||[];
+  // New leads and orders go only to agents on the Sales team, or with no team
+  // saved yet. Billing, Buying & Shipping and Support agents get their own
+  // team's orders from the team queues instead (order-flow.js).
+  const base=`SELECT a.*,c.activated_at,c.last_sequence FROM ops_work_availability a JOIN ops_work_routing_config c ON c.id=1 WHERE c.enabled=1 AND a.available=1 AND a.lease_expires_at>? AND (a.user_role='sales' OR NOT EXISTS(SELECT 1 FROM ops_department_members d WHERE d.user_id=a.user_id))`,order=' ORDER BY a.last_assigned_sequence,a.user_id LIMIT 100';
+  const time=now();let available;
+  try{available=(await db(env).prepare(base+" AND NOT EXISTS(SELECT 1 FROM ops_portal_access p WHERE p.user_id=a.user_id AND p.team<>'sales')"+order).bind(time).all()).results||[];}
+  catch(error){if(!/no such table: ops_portal_access/i.test(String(error?.message||'')))throw error;available=(await db(env).prepare(base+order).bind(time).all()).results||[];}
   if(!available.length)return null;
   const users=(await env.READ.prepare('SELECT '+SOURCE_USER+' FROM users u WHERE u.id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(available.map(row=>row.user_id))).all()).results||[],map=new Map(users.map(user=>[user.user_id,user]));
   const invalid=available.filter(row=>!sourceReady(map.get(row.user_id),row.user_role));

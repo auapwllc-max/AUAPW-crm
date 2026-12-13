@@ -166,3 +166,32 @@ export async function flowForRecord(env,user,module,recordId){
  if(!row)return null;const index=row.team==='done'?FLOW_TEAMS.length:FLOW_TEAMS.findIndex(team=>team.key===row.team);
  return {id:row.id,team:row.team,stage:row.stage,teams:FLOW_TEAMS.map((team,position)=>({key:team.key,label:team.label,state:position<index?'done':position===index?'current':'waiting',stage:position===index?row.stage:null})),trackingCarrier:row.tracking_carrier,trackingNumber:row.tracking_number,dispute:row.dispute,revision:row.revision};
 }
+
+// Automatic assignment for the team queues: each untaken order goes to an
+// available agent on the team that holds it (the person who switched on
+// Available, with a live presence lease), the least busy first. Managers and
+// the administrator are never picked. Runs with the existing routing passes.
+export async function assignAvailableFlowOrders(env,{limit=5}={}){
+ const summary={assigned:0,ready:true};
+ let open;
+ try{open=await rows(env.OPS,"SELECT id,team,revision FROM ops_order_flow WHERE team IN ('billing','buying_shipping','support') AND assigned_to='' ORDER BY created_at,id LIMIT ?",[Math.max(1,Math.min(20,limit))]);}
+ catch(error){if(/no such table/i.test(String(error?.message||'')))return {...summary,ready:false};throw error;}
+ for(const item of open){
+  if(summary.assigned>=limit)break;
+  let person;
+  try{person=await one(env.OPS,`SELECT a.user_id,(SELECT count(*) FROM ops_order_flow f WHERE f.assigned_to=a.user_id AND f.team<>'done') AS load
+   FROM ops_work_availability a JOIN ops_portal_access p ON p.user_id=a.user_id JOIN ops_work_routing_config c ON c.id=1
+   WHERE c.enabled=1 AND a.available=1 AND a.lease_expires_at>? AND p.team=? ORDER BY load,a.last_assigned_sequence,a.user_id LIMIT 1`,[new Date().toISOString(),item.team]);}
+  catch(error){if(/no such table/i.test(String(error?.message||'')))return {...summary,ready:false};throw error;}
+  if(!person)continue;
+  const staff=await one(env.READ,"SELECT id,name,role,is_active FROM users WHERE id=? AND role IN ('sales','staff')",[person.user_id]);
+  if(!staff||Number(staff.is_active)!==1)continue;
+  const time=new Date().toISOString(),requestId=crypto.randomUUID();
+  const result=await env.OPS.batch([
+   env.OPS.prepare("UPDATE ops_order_flow SET assigned_to=?,assigned_name=?,revision=revision+1,last_request_id=?,updated_by='system',updated_at=? WHERE id=? AND revision=? AND assigned_to=''").bind(staff.id,staff.name||'',requestId,time,item.id,item.revision),
+   env.OPS.prepare("INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,outcome,detail) SELECT ?,'system','Automatic assignment','system','order_auto_assigned',source_module,source_id,'assigned',? FROM ops_order_flow WHERE id=? AND changes()=1").bind('order-flow:'+requestId,JSON.stringify({team:item.team,assignedTo:staff.id}),item.id),
+  ]);
+  if(Number(result?.[0]?.meta?.changes)===1)summary.assigned++;
+ }
+ return summary;
+}
