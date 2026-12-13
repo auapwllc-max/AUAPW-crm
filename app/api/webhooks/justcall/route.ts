@@ -13,8 +13,17 @@ export async function POST(request: Request) {
   const secret = process.env.JUSTCALL_API_SECRET
   if (!secret) return Response.json({ error: 'JustCall is not configured.' }, { status: 503, headers })
   if (Number(request.headers.get('content-length')) > MAX_BYTES) return Response.json({ error: 'Request is too large.' }, { status: 413, headers })
-  const raw = await request.text()
-  if (raw.length > MAX_BYTES) return Response.json({ error: 'Request is too large.' }, { status: 413, headers })
+  // Read the stream with a hard cap so an oversized or length-less body is never fully buffered before signature checks.
+  const reader = request.body?.getReader(), decoder = new TextDecoder()
+  let raw = '', bytes = 0
+  if (reader) for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    bytes += value.byteLength
+    if (bytes > MAX_BYTES) { await reader.cancel(); return Response.json({ error: 'Request is too large.' }, { status: 413, headers }) }
+    raw += decoder.decode(value, { stream: true })
+  }
+  raw += decoder.decode()
   const envelope = parseEnvelope(raw)
   if (!envelope) return Response.json({ error: 'Invalid event.' }, { status: 400, headers })
   const maxAge = Number(process.env.JUSTCALL_WEBHOOK_MAX_AGE_SECONDS)

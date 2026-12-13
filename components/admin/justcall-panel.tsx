@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { MessageSquare, Phone, PhoneIncoming, PhoneOutgoing, RefreshCw, Send } from 'lucide-react'
 
 type CallRow = { call_id: string; direction: string | null; agent_name: string | null; started_at: string | null; call_type: string | null; disposition: string | null; notes: string | null; recording_url: string | null; voicemail_transcription: string | null; duration_seconds: number | string | null; ai_summary: string | null; ai_sentiment: string | null; line_number: string | null; live_state: string }
-type MessageRow = { message_key: string; medium: string; direction: string | null; body: string | null; delivery_status: string | null; sent_at: string | null; agent_name: string | null; line_number: string | null; is_mms: boolean }
+type MessageRow = { message_key: string; medium: string; direction: string | null; body: string | null; delivery_status: string | null; sent_at: string | null; agent_name: string | null; line_number: string | null; is_mms: boolean; media_urls?: unknown }
 type Timeline = { calls: CallRow[]; messages: MessageRow[] }
 
 const button = 'inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50'
@@ -21,6 +21,7 @@ function valid(value: unknown): value is Timeline {
   return Boolean(data && Array.isArray(data.calls) && Array.isArray(data.messages))
 }
 /** Only an https recording link is ever opened from provider data. */
+const mediaLinks = (value: unknown): string[] => Array.isArray(value) ? value.map(item => safeRecording(typeof item === 'string' ? item : null)).filter((u): u is string => Boolean(u)).slice(0, 10) : []
 const safeRecording = (value: string | null) => { try { const url = new URL(value ?? ''); return url.protocol === 'https:' ? url.href : null } catch { return null } }
 
 export function JustCallPanel({ phone }: { phone: string }) {
@@ -50,7 +51,7 @@ export function JustCallPanel({ phone }: { phone: string }) {
   async function send() {
     setNotice(''); setSending(true)
     try {
-      const response = await fetch('/api/admin/justcall', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'send_sms', contactNumber: target, justcallNumber: line, body: text }) })
+      const response = await fetch('/api/admin/justcall', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'send_sms', contactNumber: target, justcallNumber: toE164(line), body: text }) })
       const body = await response.json().catch(() => null)
       if (!response.ok) throw new Error(body?.error || 'The text was not sent.')
       setText(''); setNotice('Text accepted by JustCall. It appears below when JustCall confirms it.')
@@ -86,6 +87,7 @@ export function JustCallPanel({ phone }: { phone: string }) {
               <p className="flex items-center gap-2 font-medium"><MessageSquare className="size-4" aria-hidden="true" />{message.direction ?? 'Text'} {message.medium === 'whatsapp' ? 'WhatsApp' : message.is_mms ? 'MMS' : 'SMS'}</p>
               <p className="text-xs text-muted-foreground">{when(message.sent_at)} · {message.agent_name ?? 'No agent'}{message.delivery_status ? ` · ${message.delivery_status}` : ''}</p>
               {message.body ? <p className="mt-1 whitespace-pre-wrap break-words">{message.body}</p> : null}
+              {mediaLinks(message.media_urls).map((href, index) => <a key={href} href={href} target="_blank" rel="noreferrer" className="mt-1 mr-3 inline-block text-xs text-primary underline">Open attachment {index + 1}</a>)}
             </li>)}
           </ul>
         </>

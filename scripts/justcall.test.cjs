@@ -164,3 +164,11 @@ test('WhatsApp attachments arrive as one object and delivery status never moves 
   assert.equal(moves(null, 'sent'), 'sent'); assert.equal(moves('sent', null), 'sent'); assert.equal(moves('delivered', 'failed'), 'failed')
   assert.match(source, /statusRank\('EXCLUDED\.delivery_status'\)/)
 })
+
+test('contact panel normalizes the sender, shows attachments safely, and the webhook caps streamed bodies', () => {
+  const panel = require('node:fs').readFileSync('components/admin/justcall-panel.tsx', 'utf8')
+  assert.match(panel, /justcallNumber: toE164\(line\)/)
+  assert.match(panel, /media_urls\?: unknown/); assert.match(panel, /Open attachment/)
+  const route = require('node:fs').readFileSync('app/api/webhooks/justcall/route.ts', 'utf8')
+  assert.match(route, /getReader\(\)/); assert.doesNotMatch(route, /request\.text\(\)/)
+})
