@@ -317,14 +317,47 @@ async function renderComms({requestId}){
  if(result==='connected')CM.notice={kind:'success',text:'Gmail connected. Your emails with customers now show here.'};
  else if(result==='failed')CM.notice={kind:'error',text:CM_REASON[params.get('reason')]||'Gmail was not connected. Try again.'};
  if(result){const route=cmRoute();S.route=route;history.replaceState(null,'',routeHref(route));}
- $('#page').innerHTML=pageHeader('Gmail & JustCall','Email a customer from your own Gmail and call or text them with JustCall, all in one place.','','COMMUNICATION')+
+ $('#page').innerHTML=pageHeader('Gmail & JustCall','Email a customer from your own Gmail and call or text them with JustCall, all in one place.',S.meta?.comms?.canMonitor===true?`<button type="button" class="btn" data-cm-go="comms?view=calls">${CM_PHONE_ICON}Call monitoring</button>`:'','COMMUNICATION')+
   `<div class="cm-space"><div id="cm-top"><p class="cm-empty">Loading…</p></div><div class="cm-main"><div id="cm-left"></div><aside class="cm-right" aria-label="Calls and texts"><section class="cm-side cm-dialer"><div id="cm-dial-top"></div><div id="cm-jc-host" class="cm-jc-host" hidden></div><div id="cm-dial-log"></div></section><div id="cm-texts"></div></aside></div></div>`;
+ $('#page').querySelector('[data-cm-go]')?.addEventListener('click',e=>navigate(e.currentTarget.dataset.cmGo));
  await cmLoadStatus(view);
  let auto=false;try{auto=localStorage.getItem(JC_PREF)==='1';}catch{}
  if(auto&&cmCurrent(view))cmDialerOpen();
  await cmLoadAll(view);
 }
 
+/* ---------- Call monitoring (managers and admins): #/comms?view=calls ---------- */
+const CM_PERIODS=[['today','Today'],['7d','Last 7 days'],['30d','Last 30 days']];
+function cmMonitorHtml(){
+ const m=CM.monitor||{},data=m.data;
+ const tabs=`<div class="cm-mon-periods" role="group" aria-label="Period">${CM_PERIODS.map(([k,l])=>`<button type="button" class="btn ${m.period===k?'primary':''}" data-cm-period="${k}" aria-pressed="${m.period===k}">${esc(l)}</button>`).join('')}</div>`;
+ if(m.busy&&!data)return tabs+'<p class="cm-empty">Loading calls…</p>';
+ if(m.error)return tabs+cmAlert('error',m.error);
+ if(!data)return tabs;
+ const t=data.total||{},rate=t.calls?Math.round(t.answered/t.calls*100):0;
+ const tiles=[['Calls',t.calls],['Outgoing',t.outgoing],['Incoming',t.incoming],['Answered',t.answered+' · '+rate+'%'],['Missed',t.missed],['Talk time',cmClock(t.talkSeconds)]];
+ const agents=data.agents||[],calls=data.calls||[];
+ return tabs+(data.partial?cmAlert('warning','Showing the newest 300 calls for this period. Pick a shorter period to see everything.'):'')+
+  `<div class="cm-mon-tiles">${tiles.map(([l,v])=>`<div class="card cm-mon-tile"><span>${esc(l)}</span><strong>${esc(String(v??0))}</strong></div>`).join('')}</div>`+
+  `<section class="card cm-mon-card"><h2 class="section-title">Calls by agent</h2>${agents.length?`<div class="table-wrap"><table class="cm-mon-table"><thead><tr><th>Agent</th><th>Calls</th><th>Outgoing</th><th>Incoming</th><th>Answered</th><th>Missed</th><th>Talk time</th><th>Last call</th></tr></thead><tbody>${agents.map(a=>`<tr><td><strong>${esc(a.agent)}</strong></td><td>${a.calls}</td><td>${a.outgoing}</td><td>${a.incoming}</td><td>${a.answered}</td><td class="${a.missed?'cm-mon-missed':''}">${a.missed}</td><td>${cmClock(a.talkSeconds)}</td><td>${esc(cmAgo(a.lastAt)||'—')}</td></tr>`).join('')}</tbody></table></div>`:'<p class="cm-empty">No calls in this period.</p>'}</section>`+
+  `<section class="card cm-mon-card"><h2 class="section-title">Recent calls</h2>${calls.length?`<ul class="cm-calllog cm-mon-log">${calls.map(c=>`<li><span class="cm-call-ico ${c.missed?'missed':''}" aria-hidden="true">${CM_PHONE_ICON}</span><div><strong>${esc(cmCap(c.type||cmCallResult(c)))}${c.duration?' · '+esc(c.duration):''}</strong><small>${esc([c.agent||'No agent',c.incoming?'Incoming':'Outgoing',c.contact,cmWhen(c.at)].filter(Boolean).join(' · '))}</small>${c.summary||c.notes||c.recording||c.disposition?`<details><summary>Details</summary>${c.summary?`<p><b>AI summary:</b> ${esc(c.summary)}</p>`:''}${c.notes?`<p><b>Notes:</b> ${esc(c.notes)}</p>`:''}${c.disposition?`<p><b>Disposition:</b> ${esc(c.disposition)}</p>`:''}${c.recording?`<a class="cm-link" href="${esc(c.recording)}" target="_blank" rel="noopener noreferrer">${icon('link')}Play recording</a>`:''}</details>`:''}</div></li>`).join('')}</ul>`:'<p class="cm-empty">No calls in this period.</p>'}</section>`;
+}
+function cmDrawMonitor(view){if(!cmCurrent(view))return;const el=$('#cm-monitor');if(!el)return;el.innerHTML=cmMonitorHtml();el.querySelectorAll('[data-cm-period]').forEach(b=>b.addEventListener('click',()=>{if(CM.monitor.period===b.dataset.cmPeriod)return;CM.monitor.period=b.dataset.cmPeriod;CM.monitor.data=null;void cmLoadMonitor(view);}));}
+async function cmLoadMonitor(view){
+ const m=CM.monitor,period=m.period;m.busy=true;m.error='';cmDrawMonitor(view);
+ try{const data=await api('/api/justcall/monitor?period='+encodeURIComponent(period),{quiet:true});if(!cmCurrent(view)||CM.monitor.period!==period)return;m.data=data;}
+ catch(error){if(cmCurrent(view)&&CM.monitor.period===period)m.error=error?.message||'Calls could not be loaded.';}
+ finally{if(cmCurrent(view)&&CM.monitor.period===period){m.busy=false;cmDrawMonitor(view);}}
+}
+async function renderCallMonitor({requestId}){
+ CM.epoch++;const view={epoch:CM.epoch,owner:cmOwner(),requestId};CM.view=view;cmStopTimer();
+ CM.monitor={period:CM.monitor?.period||'today',data:null,busy:false,error:''};
+ $('#page').innerHTML=pageHeader('Call monitoring','Every JustCall call your team made or took: totals, each agent’s calls and talk time, and recordings.',`<button type="button" class="btn" data-cm-go="comms">${CM_PHONE_ICON}Back to dialer</button>`,'SUPPORT DASHBOARD')+'<div class="cm-space"><div id="cm-monitor"></div></div>';
+ $('#page').querySelector('[data-cm-go]')?.addEventListener('click',()=>navigate('comms'));
+ const status=await api('/api/comms/status',{quiet:true}).catch(()=>null);if(!cmCurrent(view))return;
+ if(status&&!status.justcall?.configured){$('#cm-monitor').innerHTML=cmAlert('info','Call monitoring starts once the company JustCall API key and secret are added in Cloudflare.');return;}
+ await cmLoadMonitor(view);
+}
 /* ---------- routing hooks (wrap the shell's router without editing it) ---------- */
 function cmInsertNav(){
  const nav=$('#primary-nav');if(!nav||!S.user||S.meta?.comms?.canRead!==true)return;
@@ -346,6 +379,6 @@ renderRoute=async function(options={}){
  const request=++S.request;
  for(const pause of ['pauseContactBadgesView','pauseOrderDeskView','pauseTeamChatView','pauseChatWorkspaceView','pauseCrmView','pauseCollaborationView','clearTeamPresenceView','pauseReviewsWorkspaceView','pauseLogisticsView','pauseInventoryView','pauseOwnerView','pauseFinanceView'])if(typeof globalThis[pause]==='function')globalThis[pause]();
  cmMarkNav();const crumb=$('#breadcrumb-current');if(crumb)crumb.textContent='Gmail & JustCall';
- try{if(S.meta?.comms?.canRead!==true)throw new Error('Your account cannot open Gmail & JustCall.');await renderComms({requestId:request});}
+ try{if(S.meta?.comms?.canRead!==true)throw new Error('Your account cannot open Gmail & JustCall.');if(new URLSearchParams(splitRoute(S.route||'').query).get('view')==='calls'){if(S.meta?.comms?.canMonitor!==true)throw new Error('Only managers and admins can see call monitoring.');await renderCallMonitor({requestId:request});}else await renderComms({requestId:request});}
  catch(error){if(request===S.request&&S.user)$('#page').innerHTML=pageHeader('Gmail & JustCall unavailable','This page did not load.')+errorPanel(companyText(error?.message||'Try again.'));}
 };

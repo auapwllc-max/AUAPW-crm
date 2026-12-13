@@ -53,7 +53,7 @@ export function normalizePhone(value){
 
 export function gmailConfigured(env){return typeof env?.GOOGLE_CLIENT_ID==='string'&&env.GOOGLE_CLIENT_ID.length>10&&typeof env?.GOOGLE_CLIENT_SECRET==='string'&&env.GOOGLE_CLIENT_SECRET.length>10;}
 export function justcallConfigured(env){return typeof env?.JUSTCALL_API_KEY==='string'&&env.JUSTCALL_API_KEY.length>4&&typeof env?.JUSTCALL_API_SECRET==='string'&&env.JUSTCALL_API_SECRET.length>4;}
-export function commsMeta(user){return {canRead:!!user?.id&&rank(user)>=1};}
+export function commsMeta(user){return {canRead:!!user?.id&&rank(user)>=1,canMonitor:!!user?.id&&rank(user)>=3};}
 
 /* ---------- small crypto helpers (Web Crypto, available in Workers) ---------- */
 const enc=new TextEncoder(),dec=new TextDecoder();
@@ -342,6 +342,40 @@ export async function justcallActivity(env,user,params){
   calls:calls.status==='fulfilled'?listOf(calls.value).map(mapCall):[],texts:texts.status==='fulfilled'?listOf(texts.value).map(mapText):[],
   problems:{calls:calls.status==='rejected'?calls.reason?.message||'Calls could not be loaded.':'',texts:texts.status==='rejected'?texts.reason?.message||'Texts could not be loaded.':''},
   dialer:JUSTCALL_DIALER+'?'+new URLSearchParams({numbers:phone})};
+}
+/* ---------- Call monitoring (managers and admins) ---------- */
+const MONITOR_PERIODS=Object.freeze({today:0,'7d':6,'30d':29});
+const MISSED=/miss|unanswer|no.?answer|voicemail|abandon|reject|busy/i;
+/** Seconds of conversation for one JustCall call, from its numbers or its "4m 12s" text. */
+export function callSeconds(c){
+ const d=c?.call_duration||{};for(const key of ['conversation_time','total_duration','duration']){const n=Number(d[key]);if(Number.isFinite(n)&&n>=0)return Math.round(n);}
+ const text=String(d.friendly_duration||'');let total=0,hit=false;for(const [,n,u] of text.matchAll(/(\d+)\s*([hms])/gi)){hit=true;total+=Number(n)*({h:3600,m:60,s:1}[u.toLowerCase()]);}return hit?total:0;
+}
+/** Only the last four digits of a customer number are shown on the monitoring board. */
+const lastFour=value=>{const digits=String(value||'').replace(/\D/g,'');return digits.length>=4?'•••• '+digits.slice(-4):'';};
+export function summarizeCalls(rows){
+ const agents=new Map(),total={calls:0,outgoing:0,incoming:0,answered:0,missed:0,talkSeconds:0};
+ const calls=rows.map(c=>{const call=mapCall(c),seconds=callSeconds(c),incoming=/^in/i.test(call.direction),missed=MISSED.test(call.type)||(incoming&&seconds===0);return {...call,contact:lastFour(c?.contact_number),seconds,missed,incoming};});
+ for(const call of calls){
+  const name=call.agent||'Not answered by an agent';
+  if(!agents.has(name))agents.set(name,{agent:name,calls:0,outgoing:0,incoming:0,answered:0,missed:0,talkSeconds:0,lastAt:''});
+  for(const bucket of [agents.get(name),total]){bucket.calls++;bucket[call.incoming?'incoming':'outgoing']++;bucket[call.missed?'missed':'answered']++;bucket.talkSeconds+=call.seconds;}
+  const a=agents.get(name);if(call.at>a.lastAt)a.lastAt=call.at;
+ }
+ return {total,agents:[...agents.values()].sort((a,b)=>b.calls-a.calls||a.agent.localeCompare(b.agent)),calls};
+}
+export async function justcallMonitor(env,user,params){
+ actor(user);if(rank(user)<3)issue('Only managers and admins can see call monitoring.',403,'COMMS_FORBIDDEN');needJustCall(env);
+ const period=Object.hasOwn(MONITOR_PERIODS,params.get('period'))?params.get('period'):'today';
+ const now=new Date(),from=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()-MONITOR_PERIODS[period]));
+ const fmt=d=>d.toISOString().slice(0,19).replace('T',' ');
+ const rows=[];let partial=false;
+ for(let page=0;page<3;page++){
+  const data=await justcall(env,'/calls?'+new URLSearchParams({from_datetime:fmt(from),to_datetime:fmt(now),per_page:'100',page:String(page),order:'desc',sort:'datetime'}));
+  const list=listOf(data);rows.push(...list);if(list.length<100)break;if(page===2)partial=true;
+ }
+ const summary=summarizeCalls(rows);
+ return {period,from:from.toISOString(),to:now.toISOString(),partial,...summary,calls:summary.calls.slice(0,100)};
 }
 export async function justcallSendText(env,user,input){
  actor(user);needJustCall(env);fields(input,['requestId','to','body']);

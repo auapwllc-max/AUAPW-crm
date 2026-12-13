@@ -8,8 +8,9 @@ import { processJobs, enqueueJob } from '../src/ai.js';
 import {
   LEAD_STAGES, ORDER_STAGES, RECORD_TAGS, SUGGESTION_NOTICE, chainPlan, containsCardNumber, mentionedDiscount, runPrechecks,
   getPipelineRecord, previewPrecheck, mutatePipeline, savePipelineTags, requestSuggestion, linkScheduledSuggestion,
-  startPaidOrderChains, assignQueuedSteps, suggestionSnapshot, pipelineMeta
+  startPaidOrderChains, assignQueuedSteps, suggestionSnapshot, pipelineMeta, mutateTagOptions, tagOptions
 } from '../src/pipeline.js';
+import { mutatePartPrice, listPartPrices, priceCents } from '../src/part-prices.js';
 
 const ADMIN = { id: 'pipe-admin', name: 'Fixture Admin', role: 'admin', is_active: 1 };
 const SALES_MGR = { id: 'pipe-sales-manager', name: 'Fixture Sales Manager', role: 'manager', is_active: 1 };
@@ -22,7 +23,7 @@ const BUY_A = { id: 'pipe-buy-a', name: 'Fixture Buying A', role: 'staff', is_ac
 const SHIP_A = { id: 'pipe-ship-a', name: 'Fixture Shipping A', role: 'staff', is_active: 1 };
 const PEOPLE = [ADMIN, SALES_MGR, SUPPORT_MGR, BS_MGR, SALES_A, SALES_B, SUPPORT_A, BUY_A, SHIP_A];
 const VIN = '1HGCM82633A004352', EMAIL = 'customer@example.invalid', CARD = '4111 1111 1111 1111';
-const SCHEMAS = ['schema.sql', 'ai-schema.sql', 'manual-records-schema.sql', 'knowledge-schema.sql', 'routing-schema.sql', 'crm-schema.sql', 'collaboration-schema.sql', 'oversight-schema.sql', 'pipeline-schema.sql'];
+const SCHEMAS = ['schema.sql', 'ai-schema.sql', 'manual-records-schema.sql', 'knowledge-schema.sql', 'routing-schema.sql', 'crm-schema.sql', 'collaboration-schema.sql', 'oversight-schema.sql', 'pipeline-schema.sql', 'worktools-schema.sql'];
 const sourceTime = (offsetMs = 0) => new Date(Date.now() + offsetMs).toISOString().replace('T', ' ').slice(0, 19);
 
 function fixture(t, { ai } = {}) {
@@ -93,7 +94,7 @@ test('pipeline schema is additive, constrains stages and teams, allows shipping 
   assert.throws(() => f.ops.prepare("INSERT INTO ops_stage_prechecks(id,request_id,module,record_id,actor_id,actor_role,action,outcome,created_at) VALUES('p','q','leads','x','a','sales','set_stage','maybe','t')").run());
   assert.deepEqual(LEAD_STAGES.map(s => s.key), ['new', 'contacted', 'quote_sent', 'follow_up', 'won', 'lost']);
   assert.deepEqual(ORDER_STAGES.map(s => s.label), ['Paid', 'Support confirming', 'Buying/sourcing', 'Ready to ship', 'Shipped', 'Delivered']);
-  assert.deepEqual(RECORD_TAGS.map(s => s.label), ['Called customer', 'Payment link sent', 'VIN requested', 'Quote sent', 'Tracking added']);
+  assert.deepEqual(RECORD_TAGS.map(s => s.label), ['Called customer', 'Payment link sent', 'VIN requested', 'Quote sent', 'Tracking added', 'Voicemail left', 'No answer', 'Call back requested', 'Customer will call us', 'Price too high', 'Not interested']);
   assert.equal(pipelineMeta(SALES_A).notice, SUGGESTION_NOTICE);
 });
 
@@ -400,4 +401,44 @@ test('an unpaid order is a hard block for agents; only a team manager or adminis
   assert.equal(warned.reason, 'needs_acknowledgement');
   const confirmed = await change(f, SALES_MGR, { action: 'set_stage', module: 'orders', recordId: 'order-unpaid', expectedRevision: 0, stage: 'paid', acknowledgeWarnings: true });
   assert.equal(confirmed.applied, true);
+});
+
+test('managers and admins add their own tags or statuses; staff then use them like the built-in ones', async t => {
+  const f = fixture(t); await teams(f); assignRecord(f, 'leads', 'lead-1', SALES_A.id);
+  const tag = (user, body) => mutateTagOptions(f.env, user, { requestId: rid(), ...body }, { verifySession: live(user) });
+  await rejects(tag(SALES_A, { action: 'create', label: 'Waiting for photos' }), 403, 'PIPELINE_FORBIDDEN');
+  const made = await tag(SALES_MGR, { action: 'create', label: '  Waiting   for photos ' });
+  assert.match(made.key, /^c_waiting_for_photos_[0-9a-f]{6}$/);
+  assert.equal(made.options.find(o => o.key === made.key).label, 'Waiting for photos');
+  await rejects(tag(ADMIN, { action: 'create', label: 'waiting FOR photos' }), 409, 'PIPELINE_CONFLICT');
+  await rejects(tag(ADMIN, { action: 'create', label: 'Voicemail left' }), 409, 'PIPELINE_CONFLICT');
+  await rejects(tag(ADMIN, { action: 'create', label: CARD }), 400);
+  await rejects(tag(ADMIN, { action: 'create', label: '<b>x</b>' }), 400);
+  await rejects(tag(ADMIN, { action: 'create', label: 'x' }), 400);
+  const saved = await savePipelineTags(f.env, SALES_A, { requestId: rid(), module: 'leads', recordId: 'lead-1', expectedRevision: 0, tags: [made.key, 'voicemail_left'] }, { verifySession: live(SALES_A) });
+  assert.deepEqual(saved.tags.selected.sort(), [made.key, 'voicemail_left'].sort());
+  await tag(ADMIN, { action: 'archive', key: made.key });
+  assert.ok(!(await tagOptions(f.env)).some(o => o.key === made.key));
+  assert.ok(events(f, 'pipeline_tag_created').length === 1 && events(f, 'pipeline_tag_archived').length === 1);
+});
+
+test('part prices an agent typed in are saved on the record, cheapest first, without card numbers or other people\'s records', async t => {
+  const f = fixture(t); await teams(f); assignRecord(f, 'leads', 'lead-1', SALES_A.id);
+  assert.equal(priceCents('$1,250.50'), 125050); assert.equal(priceCents(850), 85000);
+  const price = (user, body) => mutatePartPrice(f.env, user, { action: 'create', requestId: rid(), module: 'leads', recordId: 'lead-1', ...body });
+  const requestId = rid();
+  await price(SALES_A, { requestId, seller: 'Fixture Yard A', price: '900', miles: '72,000', grade: 'A' });
+  await price(SALES_A, { requestId, seller: 'Fixture Yard A', price: '900' });
+  const list = await price(SALES_A, { seller: 'Fixture Yard B', price: '$850.00', note: '90 day warranty' });
+  assert.deepEqual(list.prices.map(p => [p.seller, p.priceCents, p.miles]), [['Fixture Yard B', 85000, null], ['Fixture Yard A', 90000, 72000]], 'a repeated request is saved once and the cheapest is first');
+  assert.equal(list.lowest.seller, 'Fixture Yard B'); assert.equal(list.prices[0].source, 'car-part.com');
+  await rejects(price(SALES_A, { seller: 'Fixture Yard C', price: '900', note: 'card ' + CARD }), 400, 'PART_PRICE_CARD_NUMBER');
+  await rejects(price(SALES_A, { seller: '', price: '900' }), 400);
+  await rejects(price(SALES_A, { seller: 'Fixture Yard C', price: 'abc' }), 400);
+  await rejects(price(SALES_A, { seller: 'Fixture Yard C', price: '900', vin: VIN }), 400);
+  await rejects(price(SALES_A, { module: 'tickets', seller: 'Fixture Yard C', price: '900' }), 404);
+  const removed = await mutatePartPrice(f.env, SALES_A, { action: 'remove', requestId: rid(), module: 'leads', recordId: 'lead-1', id: list.prices[0].id });
+  assert.deepEqual(removed.prices.map(p => p.seller), ['Fixture Yard A']);
+  assert.deepEqual((await listPartPrices(f.env, ADMIN, 'leads', 'lead-1')).prices.map(p => p.priceCents), [90000]);
+  assert.equal(events(f, 'part_price_saved').length, 2); assert.equal(events(f, 'part_price_removed').length, 1);
 });

@@ -20,7 +20,38 @@ export const ORDER_STAGES=Object.freeze([
  {key:'ready_to_ship',label:'Ready to ship',team:'shipping'},{key:'shipped',label:'Shipped',team:'shipping'},{key:'delivered',label:'Delivered',team:'shipping'}]);
 export const RECORD_TAGS=Object.freeze([
  {key:'called_customer',label:'Called customer'},{key:'payment_link_sent',label:'Payment link sent'},{key:'vin_requested',label:'VIN requested'},
- {key:'quote_sent',label:'Quote sent'},{key:'tracking_added',label:'Tracking added'}]);
+ {key:'quote_sent',label:'Quote sent'},{key:'tracking_added',label:'Tracking added'},
+ // Call outcomes, so the team can see at a glance what happened on the last call.
+ {key:'voicemail_left',label:'Voicemail left'},{key:'no_answer',label:'No answer'},{key:'call_back_requested',label:'Call back requested'},
+ {key:'customer_will_call',label:'Customer will call us'},{key:'price_too_high',label:'Price too high'},{key:'not_interested',label:'Not interested'}]);
+/** Built-in tags plus the active tags a manager or admin created (worktools-schema.sql). */
+export async function tagOptions(env){
+ const custom=await optional(env?.OPS,'SELECT key,label FROM ops_custom_tags WHERE active=1 ORDER BY created_at,key LIMIT 60')||[];
+ return [...RECORD_TAGS,...custom.map(row=>({key:String(row.key),label:String(row.label),custom:true}))];
+}
+const CUSTOM_TAG_LIMIT=40;
+/** Managers and admins add their own tags or statuses (for example "Waiting for photos"), or archive them. */
+export async function mutateTagOptions(env,user,input,{verifySession}={}){
+ actor(user);if(rank(user)<3)issue('Only managers and admins can create tags.',403,'PIPELINE_FORBIDDEN');
+ fields(input,['requestId','action','label','key']);identifier(input.requestId);
+ await verify(user,verifySession);
+ const time=new Date().toISOString();
+ if(input.action==='archive'){
+  const key=typeof input.key==='string'&&/^c_[a-z0-9_]{1,40}$/.test(input.key)?input.key:issue('Choose a tag you created.');
+  try{await env.OPS.batch([env.OPS.prepare('UPDATE ops_custom_tags SET active=0,updated_at=? WHERE key=? AND active=1').bind(time,key),audit(env,user,'pipeline_tag_archived','','',key,`Tag archived: ${key}.`,time,'1=1',[])]);}catch(error){storage(error);}
+  return {ok:true,options:await tagOptions(env)};
+ }
+ if(input.action!=='create')issue('Choose create or archive.');
+ const label=typeof input.label==='string'?input.label.replace(/\s+/g,' ').trim():'';
+ if(label.length<2||label.length>40||/[<>\u0000-\u001f]/.test(label))issue('Name the tag in 2 to 40 characters.');
+ if(containsCardNumber([label]))issue('A tag cannot contain a card number.');
+ const options=await tagOptions(env);
+ if(options.some(tag=>tag.label.toLowerCase()===label.toLowerCase()))issue('That tag already exists.',409,'PIPELINE_CONFLICT');
+ if(options.filter(tag=>tag.custom).length>=CUSTOM_TAG_LIMIT)issue(`You can have up to ${CUSTOM_TAG_LIMIT} of your own tags. Archive one first.`,409,'PIPELINE_CONFLICT');
+ const key='c_'+(label.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,30)||'tag')+'_'+crypto.randomUUID().slice(0,6);
+ try{await env.OPS.batch([env.OPS.prepare('INSERT INTO ops_custom_tags(key,label,active,created_by,created_at,updated_at) VALUES(?,?,1,?,?,?)').bind(key,label,user.id,time,time),audit(env,user,'pipeline_tag_created','','','saved',`Tag created: ${label}.`,time,'1=1',[])]);}catch(error){storage(error);}
+ return {ok:true,key,options:await tagOptions(env)};
+}
 export const SUGGESTION_NOTICE='AI suggestion — review before using';
 /** When an order advances out of a team's step, it lands on the next team's first stage. */
 const ORDER_ADVANCE={support:'buying',buying:'ready_to_ship',shipping:'delivered'};
@@ -249,6 +280,7 @@ async function teamCard(env,ctx,staff){
 async function buildView(env,user,ctx,{suggestion=true}={}){
  const staff=await staffList(env).catch(()=>[]),perms=permissions(ctx,user);
  let tags=[];try{tags=JSON.parse(ctx.tagRow?.tags_json||'[]');}catch{tags=[];}
+ const options=await tagOptions(env);
  return {
   module:ctx.module,recordId:ctx.id,
   stage:{key:ctx.stage,label:stageInfo(ctx.module,ctx.stage)?.label||'Not started',team:ctx.stage?stageInfo(ctx.module,ctx.stage).team:null,revision:ctx.revision,derived:ctx.derived,updatedAt:ctx.stageRow?.updated_at||null,updatedBy:ctx.stageRow?.updated_name||null},
@@ -256,7 +288,8 @@ async function buildView(env,user,ctx,{suggestion=true}={}){
   permissions:{canAct:perms.canAct,isManager:perms.manager,canAdvance:perms.canAdvance,canReassign:perms.canReassign,canTag:perms.canTag},
   chain:{active:ctx.active?ctx.active.team:null,started:ctx.steps.length>0,steps:CHAIN.map((team,index)=>{const step=ctx.steps.find(row=>row.team===team);return {team,teamLabel:label(team),position:index+1,status:step?.status||'not_started',assignedTo:step?.assigned_to||null,assignedName:step?.assigned_name||null,assignedAt:step?.assigned_at||null,completedAt:step?.completed_at||null};})},
   assignment:await teamCard(env,ctx,staff),
-  tags:{selected:Array.isArray(tags)?tags.filter(tag=>RECORD_TAGS.some(item=>item.key===tag)):[],revision:ctx.tagRow?Number(ctx.tagRow.revision):0,options:RECORD_TAGS},
+  tags:{selected:Array.isArray(tags)?tags.filter(tag=>options.some(item=>item.key===tag)):[],revision:ctx.tagRow?Number(ctx.tagRow.revision):0,options,canManage:rank(user)>=3},
+  vehicle:ctx.module==='leads'?{year:ctx.facts.year||'',make:ctx.facts.make||'',model:ctx.facts.model||'',part:ctx.facts.partType||ctx.facts.partDescription||''}:{items:(ctx.facts.items||[]).slice(0,5)},
   suggestion:suggestion?await suggestionView(env,user,ctx):null
  };
 }
@@ -384,15 +417,16 @@ export async function mutatePipeline(env,user,input,{verifySession}={}){
 export async function savePipelineTags(env,user,input,{verifySession}={}){
  actor(user);fields(input,['requestId','module','recordId','expectedRevision','tags']);
  const requestId=identifier(input.requestId),module=moduleKey(input.module),id=recordKey(input.recordId),expected=revisionValue(input.expectedRevision);
- if(!Array.isArray(input.tags)||input.tags.length>RECORD_TAGS.length||input.tags.some(tag=>!RECORD_TAGS.some(item=>item.key===tag))||new Set(input.tags).size!==input.tags.length)issue('Choose tags from the list.');
+ const options=await tagOptions(env);
+ if(!Array.isArray(input.tags)||input.tags.length>options.length||input.tags.some(tag=>!options.some(item=>item.key===tag))||new Set(input.tags).size!==input.tags.length)issue('Choose tags from the list.');
  await verify(user,verifySession);
  await readRecord(env,user,module,id);
- const tags=RECORD_TAGS.map(item=>item.key).filter(key=>input.tags.includes(key));
+ const tags=options.map(item=>item.key).filter(key=>input.tags.includes(key));
  const current=await first(env,'SELECT * FROM ops_record_tags WHERE module=? AND record_id=?',[module,id]);
- if(current&&current.last_request_id===requestId&&Number(current.revision)===expected+1)return {ok:true,replayed:true,tags:{selected:JSON.parse(current.tags_json),revision:Number(current.revision),options:RECORD_TAGS}};
+ if(current&&current.last_request_id===requestId&&Number(current.revision)===expected+1)return {ok:true,replayed:true,tags:{selected:JSON.parse(current.tags_json),revision:Number(current.revision),options,canManage:rank(user)>=3}};
  if((current?Number(current.revision):0)!==expected)issue('Tags changed since you opened this record. Reload and try again.',409,'PIPELINE_CONFLICT');
  const time=new Date().toISOString(),guard='EXISTS(SELECT 1 FROM ops_record_tags WHERE module=? AND record_id=? AND revision=? AND last_request_id=?)';
- const names=tags.map(key=>RECORD_TAGS.find(item=>item.key===key).label);
+ const names=tags.map(key=>options.find(item=>item.key===key).label);
  try{await env.OPS.batch([
   env.OPS.prepare('INSERT INTO ops_record_tags(module,record_id,tags_json,revision,last_request_id,updated_by,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(module,record_id) DO UPDATE SET tags_json=excluded.tags_json,revision=excluded.revision,last_request_id=excluded.last_request_id,updated_by=excluded.updated_by,updated_at=excluded.updated_at WHERE ops_record_tags.revision=?')
    .bind(module,id,JSON.stringify(tags),expected+1,requestId,user.id,time,expected),
@@ -400,7 +434,7 @@ export async function savePipelineTags(env,user,input,{verifySession}={}){
  ]);}catch(error){storage(error);}
  const saved=await first(env,'SELECT * FROM ops_record_tags WHERE module=? AND record_id=?',[module,id]);
  if(!saved||saved.last_request_id!==requestId||Number(saved.revision)!==expected+1)issue('Tags changed while saving. Reload and try again.',409,'PIPELINE_CONFLICT');
- return {ok:true,tags:{selected:tags,revision:expected+1,options:RECORD_TAGS}};
+ return {ok:true,tags:{selected:tags,revision:expected+1,options,canManage:rank(user)>=3}};
 }
 
 /* ---------- AI suggestion cards ---------- */

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { normalizePhone, validEmail, messageText, htmlToText, buildMime, stripQuoted, messageAttachments, readAttachments, gmailAttachment, mapCall, mapText, commsMeta, commsStatus, gmailConnectStart, gmailConnectFinish, gmailDisconnect, gmailThread, gmailMessage, gmailSend, justcallActivity, justcallSendText, GMAIL_SCOPES, b64url } from '../src/comms.js';
+import { normalizePhone, validEmail, messageText, htmlToText, buildMime, stripQuoted, messageAttachments, readAttachments, gmailAttachment, mapCall, mapText, commsMeta, commsStatus, gmailConnectStart, gmailConnectFinish, gmailDisconnect, gmailThread, gmailMessage, gmailSend, justcallActivity, justcallSendText, justcallMonitor, summarizeCalls, callSeconds, GMAIL_SCOPES, b64url } from '../src/comms.js';
 
 // Synthetic accounts, addresses and numbers only.
 const AGENT={id:'cm-agent',name:'Synthetic Agent',role:'sales',is_active:1,email:'agent@example.invalid'};
@@ -216,4 +216,25 @@ test('only the CRM page may hand the microphone and a frame to JustCall\'s diale
   assert.match(ui, /JC_ORIGIN='https:\/\/app\.justcall\.io'/);
   assert.match(ui, /event\.origin!==JC_ORIGIN/, 'dialer messages are only trusted from JustCall');
   assert.match(ui, /event\.source!==/, 'and only from our own dialer frame');
+});
+
+test('managers and admins see every JustCall call by agent with customer numbers masked; agents cannot', async t => {
+ const {env}=fixture(t);
+ const MANAGER={id:'cm-manager',name:'Synthetic Manager',role:'manager',is_active:1};
+ const row=(id,agent,direction,type,seconds,number)=>({id,agent_name:agent,contact_number:number,justcall_number:'+15555550199',call_date:'2026-01-02',call_time:'10:0'+id+':00',call_info:{direction,type,recording:'https://example.invalid/r'+id+'.mp3'},call_duration:{conversation_time:seconds,friendly_duration:seconds+'s'}});
+ const rows=[row(1,'Agent One','Outgoing','answered',120,'+15555550101'),row(2,'Agent One','Incoming','missed',0,'+15555550102'),row(3,'Agent Two','Outgoing','answered',30,'+15555550103'),row(4,'','Incoming','voicemail',0,'+15555550104')];
+ const calls=fakeFetch(t,[[u=>u.startsWith('https://api.justcall.io/v2.1/calls?'),()=>({body:{data:rows}})]]);
+ await rejects(justcallMonitor(env,AGENT,new URLSearchParams({period:'today'})),403,'COMMS_FORBIDDEN');
+ assert.equal(calls.length,0,'agents never reach JustCall for the team board');
+ const board=await justcallMonitor(env,MANAGER,new URLSearchParams({period:'7d'}));
+ assert.equal(board.period,'7d');
+ assert.deepEqual(board.total,{calls:4,outgoing:2,incoming:2,answered:2,missed:2,talkSeconds:150});
+ assert.deepEqual(board.agents.map(a=>[a.agent,a.calls,a.missed,a.talkSeconds]),[['Agent One',2,1,120],['Agent Two',1,0,30],['Not answered by an agent',1,1,0]]);
+ assert.deepEqual(board.calls.map(c=>c.contact),['•••• 0101','•••• 0102','•••• 0103','•••• 0104']);
+ assert.ok(!JSON.stringify(board).includes('5555550101'),'full customer numbers never reach the board');
+ const url=new URL(calls[0].url);assert.equal(url.searchParams.get('per_page'),'100');assert.ok(url.searchParams.get('from_datetime'));
+ assert.equal((await justcallMonitor(env,MANAGER,new URLSearchParams({period:'forever'}))).period,'today');
+ assert.equal(callSeconds({call_duration:{friendly_duration:'4m 12s'}}),252);
+ assert.equal(summarizeCalls([]).total.calls,0);
+ assert.equal(commsMeta(MANAGER).canMonitor,true);assert.equal(commsMeta(AGENT).canMonitor,false);
 });

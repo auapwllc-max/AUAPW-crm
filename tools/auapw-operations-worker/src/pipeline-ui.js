@@ -22,6 +22,7 @@ async function loadPipelineRecord(state,{suggest=true}={}){
  catch(error){if(epoch!==PIPE.epoch||!pipeCurrent(state))return;state.pipeline={view:null,loading:false,error:error?.message||'The record pipeline could not be loaded.',precheck:null};pipeRender(state);return;}
  if(epoch!==PIPE.epoch||!pipeCurrent(state))return;
  state.pipeline={view,loading:false,error:null,precheck:state.pipeline?.precheck||null};pipeRender(state);
+ if(!state.partPrices)void loadPartPrices(state);
  if(suggest)await requestPipelineSuggestion(state,epoch);
 }
 async function requestPipelineSuggestion(state,epoch=PIPE.epoch){
@@ -64,9 +65,72 @@ function pipeChainHTML(view){
  const chain=view.chain||{steps:[]};
  return `<section class="pipe-card" aria-label="Handoff chain"><h3>Handoff chain</h3>${chain.started?'':`<p class="pipe-muted">${view.module==='orders'?'Starts when the order is paid.':'Starts when the lead is won.'}</p>`}<ol class="pipe-chain">${chain.steps.map(step=>`<li class="is-${esc(step.status)}"><span>${esc(step.teamLabel)}</span><span class="badge ${step.status==='done'?'good':step.status==='assigned'||step.status==='queued'?'warn':''}">${esc(PIPE_STATUS[step.status]||human(step.status))}</span>${step.assignedName&&step.status!=='waiting'?`<small>${esc(step.assignedName)}</small>`:''}</li>`).join('')}</ol>${view.permissions.canAdvance?`<button type="button" class="btn small primary" data-pipeline-action="advance">${icon('check')}Mark ${esc(pipeTeam(chain.active))} step done</button>`:''}</section>`;
 }
-function pipeTagsHTML(view){
- const selected=new Set(view.tags?.selected||[]);
- return `<div class="pipe-tags" role="group" aria-label="Record tags">${(view.tags?.options||[]).map(tag=>`<button type="button" class="pipe-tag ${selected.has(tag.key)?'is-on':''}" data-pipeline-action="tag" data-tag="${esc(tag.key)}" aria-pressed="${selected.has(tag.key)}">${selected.has(tag.key)?icon('check'):''}${esc(tag.label)}</button>`).join('')}</div>`;
+function pipeTagsHTML(view,state){
+ const selected=new Set(view.tags?.selected||[]),w=pipeWork(state);
+ const manage=view.tags?.canManage?`<span class="pipe-newtag"><label class="sr-only" for="pipe-new-tag">New tag name</label><input id="pipe-new-tag" maxlength="40" placeholder="New tag or status…" value="${esc(w.newTag||'')}"><button type="button" class="pipe-tag" data-pipeline-action="new-tag">+ Add tag</button></span>`:'';
+ return `<div class="pipe-tags" role="group" aria-label="Record tags">${(view.tags?.options||[]).map(tag=>`<button type="button" class="pipe-tag ${selected.has(tag.key)?'is-on':''}${tag.custom?' is-custom':''}" data-pipeline-action="tag" data-tag="${esc(tag.key)}" aria-pressed="${selected.has(tag.key)}">${selected.has(tag.key)?icon('check'):''}${esc(tag.label)}</button>`).join('')}${manage}</div>`;
+}
+/* Call-back reminder, car-part.com price check: small work tools under the tags. Typed values live in
+   S.drawer.pipeWork so a re-render of the drawer never loses them. */
+function pipeWork(state){if(!state)return {};state.pipeWork=state.pipeWork||{};return state.pipeWork;}
+function pipeLocalInput(date){const p=n=>String(n).padStart(2,'0');return `${date.getFullYear()}-${p(date.getMonth()+1)}-${p(date.getDate())}T${p(date.getHours())}:${p(date.getMinutes())}`;}
+function pipeReminderHTML(state){
+ const w=pipeWork(state),min=pipeLocalInput(new Date(Date.now()+60000));
+ return `<section class="pipe-card pipe-remind" aria-label="Call back reminder"><h3>${icon('clock')}Call back reminder</h3><p class="pipe-muted">Customer said “call me tomorrow at this time”? Set it here. At that time a bell rings and Popat tells you.</p>
+  <div class="pipe-remind-quick"><button type="button" class="btn small" data-pipeline-action="remind" data-when="1h">In 1 hour</button><button type="button" class="btn small" data-pipeline-action="remind" data-when="3h">In 3 hours</button><button type="button" class="btn small" data-pipeline-action="remind" data-when="tomorrow">Tomorrow, same time</button></div>
+  <div class="pipe-remind-custom"><label>At<input type="datetime-local" id="pipe-remind-at" min="${esc(min)}" value="${esc(w.remindAt||'')}"></label><label>Note<input id="pipe-remind-note" maxlength="200" placeholder="e.g. wants price on 2018 Camry engine" value="${esc(w.remindNote||'')}"></label><button type="button" class="btn small primary" data-pipeline-action="remind" data-when="custom">Set reminder</button></div>
+  ${w.remindDone?`<p class="pipe-ok">${icon('check')}${esc(w.remindDone)}</p>`:''}</section>`;
+}
+function pipeSearchText(view){const v=view.vehicle||{};return (v.items?.length?v.items.join(', '):[v.year,v.make,v.model,v.part].filter(Boolean).join(' ')).slice(0,200);}
+function pipePricesHTML(state){
+ const view=state.pipeline?.view,w=pipeWork(state),p=state.partPrices||{},search=pipeSearchText(view);
+ const list=(p.prices||[]).map((x,i)=>`<li class="${i===0?'is-best':''}"><strong>${esc(pipeMoney(x.priceCents))}</strong><span>${esc(x.seller)}${x.miles!==null?` · ${esc(Number(x.miles).toLocaleString('en-US'))} mi`:''}${x.grade?` · ${esc(x.grade)}`:''}</span>${x.note?`<small>${esc(x.note)}</small>`:''}<small>${esc(x.source)} · ${esc(x.by)}</small><button type="button" class="pipe-x" aria-label="Remove price from ${esc(x.seller)}" data-pipeline-action="price-remove" data-id="${esc(x.id)}">×</button></li>`).join('');
+ return `<section class="pipe-card pipe-prices" aria-label="Part prices"><h3>${icon('search')}Part prices${p.prices?.[0]?` <span class="badge good">Best ${esc(pipeMoney(p.prices[0].priceCents))}</span>`:''}</h3>
+  <p class="pipe-muted">Search Car-Part.com for ${search?`<q>${esc(search)}</q>`:'this part'}, then save the best offers here so the whole team sees them.</p>
+  <div class="pipe-remind-quick"><a class="btn small primary" href="https://www.car-part.com/" target="_blank" rel="noopener noreferrer">Open Car-Part.com</a>${search?`<button type="button" class="btn small" data-pipeline-action="copy-search">Copy “${esc(search.slice(0,40))}${search.length>40?'…':''}”</button>`:''}</div>
+  ${p.error?`<p class="pipe-muted">${esc(p.error)}</p>`:''}${list?`<ol class="pipe-price-list">${list}</ol>`:p.loading?'<p class="pipe-muted">Loading saved prices…</p>':''}
+  <div class="pipe-price-form"><input id="pipe-price-seller" maxlength="120" placeholder="Yard / seller" value="${esc(w.seller||'')}" aria-label="Yard or seller"><input id="pipe-price-amount" inputmode="decimal" placeholder="Price $" value="${esc(w.price||'')}" aria-label="Price in dollars"><input id="pipe-price-miles" inputmode="numeric" placeholder="Miles" value="${esc(w.miles||'')}" aria-label="Miles"><input id="pipe-price-grade" maxlength="40" placeholder="Grade / warranty" value="${esc(w.grade||'')}" aria-label="Grade or warranty"><button type="button" class="btn small primary" data-pipeline-action="price-save">Save price</button></div></section>`;
+}
+async function loadPartPrices(state){
+ if(!state||!PIPE_MODULES.includes(state.module))return;const epoch=PIPE.epoch;state.partPrices={...(state.partPrices||{}),loading:true,error:''};
+ try{const d=await api('/api/part-prices?'+new URLSearchParams({module:state.module,recordId:state.id}),{quiet:true});if(epoch!==PIPE.epoch||!pipeCurrent(state))return;state.partPrices={prices:d.prices||[],loading:false,error:''};}
+ catch(error){if(epoch!==PIPE.epoch||!pipeCurrent(state))return;state.partPrices={prices:[],loading:false,error:error.status===503?'Saved prices are not available yet.':error.message||'Saved prices could not be loaded.'};}
+ pipeRender(state);
+}
+async function pipeRemind(state,when){
+ const w=pipeWork(state),now=new Date();let due;
+ if(when==='1h')due=new Date(now.getTime()+3600e3);else if(when==='3h')due=new Date(now.getTime()+3*3600e3);else if(when==='tomorrow')due=new Date(now.getTime()+24*3600e3);
+ else{const value=$('#pipe-remind-at')?.value||w.remindAt;due=value?new Date(value):null;if(!due||!Number.isFinite(due.getTime())||due.getTime()<Date.now()){toast('Choose a date and time in the future.',true);return;}}
+ const note=String($('#pipe-remind-note')?.value||w.remindNote||'').trim().slice(0,200),label=state.module==='orders'?'order':'lead';
+ return pipeSend(state,'remind:'+pipeKey(state),async epoch=>{
+  try{await api('/api/crm/followups',{method:'POST',quiet:true,body:{action:'create',requestId:crypto.randomUUID(),module:state.module,recordId:state.id,expectedRevision:0,kind:'call',title:`Call back ${label} ${state.id}`.slice(0,160),note,dueAt:due.toISOString()}});
+   if(epoch!==PIPE.epoch||!pipeCurrent(state))return;
+   w.remindAt='';w.remindNote='';w.remindDone='Reminder set for '+due.toLocaleString('en-US',{timeZone:S.timezone||undefined,weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+'. Keep the CRM open to hear it.';
+   toast('Reminder set.');pipeRender(state);}
+  catch(error){toast(error.message||'The reminder could not be saved.',true);}
+ });
+}
+async function pipeSavePrice(state){
+ const w=pipeWork(state),read=id=>String($(id)?.value||w[PIPE_WORK_FIELDS[id.slice(1)]]||'').trim();
+ const body={action:'create',requestId:crypto.randomUUID(),module:state.module,recordId:state.id,source:'car-part.com',seller:read('#pipe-price-seller'),price:read('#pipe-price-amount'),miles:read('#pipe-price-miles'),grade:read('#pipe-price-grade')};
+ if(!body.seller||!body.price){toast('Enter the yard or seller and the price.',true);return;}
+ return pipeSend(state,'price:'+pipeKey(state),async epoch=>{
+  try{const d=await api('/api/part-prices',{method:'POST',quiet:true,body});if(epoch!==PIPE.epoch||!pipeCurrent(state))return;state.partPrices={prices:d.prices||[],loading:false,error:''};Object.assign(w,{seller:'',price:'',miles:'',grade:''});toast('Price saved.');pipeRender(state);}
+  catch(error){toast(error.message||'The price could not be saved.',true);}
+ });
+}
+async function pipeRemovePrice(state,id){
+ return pipeSend(state,'price:'+pipeKey(state),async epoch=>{
+  try{const d=await api('/api/part-prices',{method:'POST',quiet:true,body:{action:'remove',requestId:crypto.randomUUID(),module:state.module,recordId:state.id,id}});if(epoch!==PIPE.epoch||!pipeCurrent(state))return;state.partPrices={prices:d.prices||[],loading:false,error:''};pipeRender(state);}
+  catch(error){toast(error.message||'The price could not be removed.',true);}
+ });
+}
+async function pipeNewTag(state){
+ const label=String($('#pipe-new-tag')?.value||'').trim();if(label.length<2){toast('Type a tag name first.',true);return;}
+ return pipeSend(state,'newtag',async epoch=>{
+  try{const d=await api('/api/pipeline/tag-options',{method:'POST',quiet:true,body:{requestId:crypto.randomUUID(),action:'create',label}});if(epoch!==PIPE.epoch||!pipeCurrent(state)||!state.pipeline?.view)return;state.pipeline.view.tags.options=d.options;pipeWork(state).newTag='';toast(`Tag “${label}” added for everyone.`);pipeRender(state);}
+  catch(error){toast(error.message||'The tag could not be added.',true);}
+ });
 }
 function pipePriceHint(hint){
  if(!hint)return '';
@@ -84,7 +148,7 @@ function pipelineRecordHTML(state){
  if(!p||(!p.view&&p.loading!==false))return `<section class="pipe-panel" aria-busy="true"><div class="loading"><span class="spinner"></span>Loading stage, handoffs and suggestions…</div></section>`;
  if(!p.view)return `<section class="pipe-panel"><div class="alert warning">${icon('info')}<p>${esc(p.error||'The record pipeline could not be loaded.')}</p></div><button type="button" class="btn small" data-pipeline-action="reload">Retry</button></section>`;
  const view=p.view;
- return `<section class="pipe-panel" aria-label="Record pipeline">${pipeStageBar(view)}${p.precheck?pipePrecheckHTML(p.precheck):''}<div class="pipe-grid">${pipeAssignCard(view,state)}${pipeChainHTML(view)}</div>${pipeTagsHTML(view)}${pipeSuggestionHTML(view.suggestion)}</section>`;
+ return `<section class="pipe-panel" aria-label="Record pipeline">${pipeStageBar(view)}${p.precheck?pipePrecheckHTML(p.precheck):''}<div class="pipe-grid">${pipeAssignCard(view,state)}${pipeChainHTML(view)}</div>${pipeTagsHTML(view,state)}${pipeSuggestionHTML(view.suggestion)}<div class="pipe-grid">${pipeReminderHTML(state)}${pipePricesHTML(state)}</div></section>`;
 }
 function pipelineActivityExtras(state){
  if(!PIPE_MODULES.includes(state?.module))return '';
@@ -156,8 +220,15 @@ async function handlePipelineAction(element){
  if(action==='cancel-precheck'){state.pipeline.precheck=null;pipeRender(state);return;}
  if(action==='confirm')return pipeConfirm(state);
  if(action==='tag')return pipeToggleTag(state,element.dataset.tag);
+ if(action==='new-tag')return pipeNewTag(state);
+ if(action==='remind')return pipeRemind(state,element.dataset.when);
+ if(action==='price-save')return pipeSavePrice(state);
+ if(action==='price-remove')return pipeRemovePrice(state,element.dataset.id);
+ if(action==='copy-search'){const text=pipeSearchText(state.pipeline.view);navigator.clipboard?.writeText(text).then(()=>toast('Copied. Paste it into the Car-Part.com search.'),()=>toast(text));return;}
  if(action==='reassign'||action==='assign-record')return pipeReassign(state,action);
 }
+const PIPE_WORK_FIELDS={'pipe-new-tag':'newTag','pipe-remind-at':'remindAt','pipe-remind-note':'remindNote','pipe-price-seller':'seller','pipe-price-amount':'price','pipe-price-miles':'miles','pipe-price-grade':'grade'};
+if(typeof document!=='undefined'&&typeof document.addEventListener==='function')document.addEventListener('input',event=>{const key=PIPE_WORK_FIELDS[event.target?.id];if(key&&S.drawer?.type==='record')pipeWork(S.drawer)[key]=event.target.value;});
 if(typeof document!=='undefined'&&typeof document.addEventListener==='function')document.addEventListener('change',event=>{
  const target=event.target;if(target?.id!=='pipe-reassign'||S.drawer?.type!=='record')return;S.drawer.pipeReassign=target.value;
 });

@@ -18,3 +18,11 @@
 .ovs-sound{margin-right:4px}.ovs-sound svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.ovs-sound[aria-pressed="true"]{opacity:.7}
 @media(max-width:1000px){.ovs-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.ovs-grid,.ovs-grid-wide{grid-template-columns:1fr}.ovs-form-row{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.ovs-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.ovs-form-row{grid-template-columns:1fr}.ovs-list li{flex-wrap:wrap}.ovs-table select{min-width:160px}}
+
+.ovs-reminders{position:fixed;right:18px;top:78px;z-index:130;display:grid;gap:10px;width:min(360px,calc(100vw - 36px))}
+.ovs-reminder{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;align-items:start;padding:14px 16px;border-radius:14px;background:linear-gradient(160deg,#3a2f12,#1d1708);border:1px solid #f2c14e;color:#fff4d6;box-shadow:0 16px 40px #000a;animation:ovs-ring .5s ease-in-out 4}
+.ovs-reminder p{margin:0;font-weight:650;line-height:1.4;overflow-wrap:anywhere}
+.ovs-reminder>div{grid-column:2;display:flex;gap:8px}
+.ovs-bell{font-size:22px;line-height:1}
+@keyframes ovs-ring{0%,100%{transform:rotate(0)}25%{transform:rotate(-1.5deg)}75%{transform:rotate(1.5deg)}}
+@media(prefers-reduced-motion:reduce){.ovs-reminder{animation:none}}

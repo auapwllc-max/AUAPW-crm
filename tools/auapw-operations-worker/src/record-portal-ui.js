@@ -71,7 +71,7 @@ function rportPanel(state){
  const selected=new Set(view.tags?.selected||[]);
  if(portal==='sales'){
   const quote=typeof pipelineTabBody==='function'?pipelineTabBody(state,'quote'):'';
-  return `${pipeStageBar(view)}${precheck}<div class="pipe-grid">${pipeAssignCard(view,state)}<div class="rport-quote">${quote}</div></div>${pipeTagsHTML(view)}`;
+  return `${pipeStageBar(view)}${precheck}<div class="pipe-grid">${pipeAssignCard(view,state)}<div class="rport-quote">${quote}</div></div>${pipeTagsHTML(view,state)}${rportWorkTools(state)}`;
  }
  if(portal==='invoice'){
   if(module==='orders'){
@@ -91,8 +91,10 @@ function rportPanel(state){
  const hasTracking=module==='orders'&&(String(row.tracking_number||'').trim()!==''||selected.has('tracking_added'));
  const missing=(view.suggestion?.missing||[]).filter(item=>/tracking|address|zip|postal/i.test(item));
  const tracking=module==='orders'?`<div class="rport-status-row"><span class="rport-flag ${hasTracking?'is-on':''}">${icon(hasTracking?'check':'clock')}Tracking ${hasTracking?'added':'not added yet'}</span>${missing.map(item=>`<span class="rport-flag is-warn">${icon('info')}${esc(item)}</span>`).join('')}</div>${rportFields(row,RPORT_FIELDS.shipping)}`:`<p class="pipe-muted">Buying and shipping begin after the lead is won and the order is paid.</p>`;
- return `${precheck}<div class="pipe-grid">${rportCard('Buying',rportStep(view,'buying'))}${rportCard('Shipping',rportStep(view,'shipping'))}</div>${rportChainHint(view)}${rportCard(module==='orders'?'Delivery and tracking':'Fulfilment',tracking)}${module==='orders'&&typeof logisticsPortalCard==='function'?logisticsPortalCard(row):''}`;
+ return `${precheck}<div class="pipe-grid">${rportCard('Buying',rportStep(view,'buying'))}${rportCard('Shipping',rportStep(view,'shipping'))}</div>${rportChainHint(view)}${rportCard(module==='orders'?'Delivery and tracking':'Fulfilment',tracking)}${module==='orders'&&typeof logisticsPortalCard==='function'?logisticsPortalCard(row):''}${rportWorkTools(state)}`;
 }
+/** Call-back reminder and Car-Part.com prices from the pipeline module, on the Sales and Buying tabs. */
+function rportWorkTools(state){return typeof pipeReminderHTML==='function'&&typeof pipePricesHTML==='function'?`<div class="pipe-grid rport-tools">${pipeReminderHTML(state)}${pipePricesHTML(state)}</div>`:'';}
 function rportAside(state){
  const view=state.pipeline?.view;
  const body=view?pipeSuggestionHTML(view.suggestion):`<div class="loading"><span class="spinner"></span>Preparing suggestions…</div>`;

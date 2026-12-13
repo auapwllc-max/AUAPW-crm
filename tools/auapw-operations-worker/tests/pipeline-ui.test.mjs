@@ -152,12 +152,12 @@ test('opening a record loads the pipeline, requests a suggestion once and polls 
   const fresh = view({ suggestion: { ...view().suggestion, ai: { status: 'not_requested' } } });
   const box = sandbox({ '/api/pipeline/records/leads/lead-1': () => fresh, '/api/pipeline/suggestions': () => ({ suggestion: view().suggestion }) });
   await box.context.loadPipelineRecord(box.state);
-  assert.deepEqual(box.requests.map(r => r.path), ['/api/pipeline/records/leads/lead-1', '/api/pipeline/suggestions']);
+  assert.deepEqual(box.requests.map(r => r.path), ['/api/pipeline/records/leads/lead-1', '/api/part-prices?module=leads&recordId=lead-1', '/api/pipeline/suggestions']);
   assert.equal(box.timers.length, 1); assert.equal(box.timers[0].ms, 8000);
   box.context.clearPipelineSession();
   await box.timers[0].fn(); await tick();
-  assert.equal(box.requests.length, 2, 'signing out stops polling');
-  box.state.module = 'tickets'; await box.context.loadPipelineRecord(box.state); assert.equal(box.requests.length, 2);
+  assert.equal(box.requests.length, 3, 'signing out stops polling');
+  box.state.module = 'tickets'; await box.context.loadPipelineRecord(box.state); assert.equal(box.requests.length, 3);
 });
 
 test('the reassign picker keeps the chosen person across re-renders until the reassignment is saved', async () => {
@@ -179,4 +179,49 @@ test('the reassign picker keeps the chosen person across re-renders until the re
   await box.context.handlePipelineAction({ dataset: { pipelineAction: 'reassign' }, disabled: false }); await tick();
   assert.equal(box.requests.at(-1)?.body?.userId, 'mgr-1');
   assert.equal(box.state.pipeReassign, null, 'a saved reassignment clears the remembered pick');
+});
+
+test('the record panel offers a call-back reminder and a Car-Part.com price card that only saves what the agent types', async () => {
+  const saved = { prices: [{ id: 'pp1', priceCents: 85000, seller: 'Fixture <Yard>', miles: 64000, grade: 'A', note: '', source: 'car-part.com', by: 'Fixture Agent' }] };
+  const box = sandbox({ '/api/crm/followups': () => ({ ok: true }), '/api/part-prices': (_p, o) => (o.method === 'POST' ? saved : { prices: [] }), '/api/pipeline/records/leads/lead-1': () => view() });
+  box.state.pipeline = { view: view({ vehicle: { year: '2015', make: 'Toyota', model: 'Camry', part: 'Engine' } }), loading: false };
+  const panel = box.context.pipelineRecordHTML(box.state);
+  assert.match(panel, /Call back reminder/); assert.match(panel, /data-when="tomorrow"/); assert.match(panel, /id="pipe-remind-at"/);
+  assert.match(panel, /href="https:\/\/www\.car-part\.com\/" target="_blank" rel="noopener noreferrer"/);
+  assert.match(panel, /2015 Toyota Camry Engine/);
+  const before = Date.now();
+  await box.context.handlePipelineAction({ dataset: { pipelineAction: 'remind', when: 'tomorrow' } });
+  const remind = box.requests.find(r => r.path === '/api/crm/followups');
+  assert.equal(remind.method, 'POST'); assert.equal(remind.body.action, 'create'); assert.equal(remind.body.kind, 'call');
+  assert.equal(remind.body.module, 'leads'); assert.equal(remind.body.recordId, 'lead-1'); assert.match(remind.body.title, /Call back lead lead-1/);
+  const due = Date.parse(remind.body.dueAt); assert.ok(due >= before + 24 * 3600e3 - 1000 && due <= Date.now() + 24 * 3600e3 + 1000);
+  assert.match(box.context.pipelineRecordHTML(box.state), /Reminder set for/);
+  // A custom time in the past is refused without a request.
+  box.state.pipeWork.remindAt = '2000-01-01T10:00';
+  const count = box.requests.length;
+  await box.context.handlePipelineAction({ dataset: { pipelineAction: 'remind', when: 'custom' } });
+  assert.equal(box.requests.length, count); assert.equal(box.toasts.at(-1).e, true);
+  // Saving a price needs a seller and an amount, then shows the list cheapest first.
+  await box.context.handlePipelineAction({ dataset: { pipelineAction: 'price-save' } });
+  assert.equal(box.requests.length, count); assert.match(box.toasts.at(-1).m, /seller and the price/);
+  Object.assign(box.state.pipeWork, { seller: 'Fixture <Yard>', price: '850', miles: '64000', grade: 'A' });
+  await box.context.handlePipelineAction({ dataset: { pipelineAction: 'price-save' } });
+  const post = box.requests.find(r => r.path === '/api/part-prices' && r.method === 'POST');
+  assert.deepEqual(JSON.parse(JSON.stringify(post.body)), { action: 'create', requestId: '11111111-1111-4111-8111-111111111111', module: 'leads', recordId: 'lead-1', source: 'car-part.com', seller: 'Fixture <Yard>', price: '850', miles: '64000', grade: 'A' });
+  const after = box.context.pipelineRecordHTML(box.state);
+  assert.match(after, /Best \$850/); assert.match(after, /Fixture &lt;Yard&gt;/); assert.doesNotMatch(after, /Fixture <Yard>/);
+  assert.equal(box.state.pipeWork.seller, '');
+});
+
+test('managers see a new-tag box and the custom tag is added for everyone; agents do not', async () => {
+  const options = [...view().tags.options, { key: 'c_waiting_photos_abc123', label: 'Waiting for photos', custom: true }];
+  const box = sandbox({ '/api/pipeline/tag-options': () => ({ options }) }, { $: sel => (sel === '#pipe-new-tag' ? { value: 'Waiting for photos' } : null) });
+  box.state.pipeline = { view: view(), loading: false };
+  assert.doesNotMatch(box.context.pipelineRecordHTML(box.state), /pipe-new-tag/);
+  box.state.pipeline.view.tags.canManage = true;
+  assert.match(box.context.pipelineRecordHTML(box.state), /id="pipe-new-tag"/);
+  await box.context.handlePipelineAction({ dataset: { pipelineAction: 'new-tag' } });
+  const req = box.requests.find(r => r.path === '/api/pipeline/tag-options');
+  assert.equal(req.body.action, 'create'); assert.equal(req.body.label, 'Waiting for photos');
+  assert.match(box.context.pipelineRecordHTML(box.state), /is-custom[^>]*>[^<]*Waiting for photos|Waiting for photos/);
 });

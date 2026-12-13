@@ -76,7 +76,21 @@ function stopOversightAlerts(){const A=OVS.alerts;clearTimeout(A.timer);A.timer=
 async function pollOversightAlerts(owner){const A=OVS.alerts;if(A.owner!==owner||!S.user||A.busy)return;A.busy=true;try{const d=await api('/api/alerts'+(A.cursor?'?since='+encodeURIComponent(A.cursor):''),{quiet:true});if(A.owner!==owner)return;if(typeof d.cursor==='string')A.cursor=d.cursor;let fresh=(d.alerts||[]).filter(item=>item&&typeof item.key==='string'&&!A.seen.has(item.key));fresh.forEach(item=>A.seen.add(item.key));if(A.seen.size>1000)A.seen=new Set([...A.seen].slice(-500));// Coaching for your own stage moves is spoken in words by your team AI (or shown as a
 // coaching card when sound is locked or muted) instead of a chime.
 const coaching=fresh.filter(item=>item.kind==='coaching');fresh=fresh.filter(item=>item.kind!=='coaching');
+const reminders=fresh.filter(item=>item.kind==='reminder');fresh=fresh.filter(item=>item.kind!=='reminder');reminders.slice(0,3).forEach(ovsRemind);
 coaching.slice(0,2).forEach(item=>{if(typeof voiceCoach!=='function'||!voiceCoach(item))toast(item.title||'Check your last stage move.');});
 if(fresh.length){playAlertChime();if(typeof voiceRemember==='function')voiceRemember(fresh);const handled=typeof recordPortalAlerts==='function'?recordPortalAlerts(fresh):null;const shown=fresh.filter(item=>item.key!==handled);shown.slice(0,3).forEach(item=>toast(item.title||'New work arrived.'));if(shown.length>3)toast(`${shown.length-3} more new items arrived.`);}}catch{}finally{A.busy=false;if(A.owner===owner&&S.user)A.timer=setTimeout(()=>pollOversightAlerts(owner),Math.max(10,Math.min(120,Number(S.meta.oversight?.alertIntervalSeconds)||20))*1000);}}
 function startOversightAlerts(){stopOversightAlerts();if(!S.user||!S.meta.oversight?.alerts)return;const owner=JSON.stringify([S.user.id||'',S.user.role||'',Date.now()]);OVS.alerts.owner=owner;renderAlertToggle();pollOversightAlerts(owner);}
 ['pointerdown','keydown'].forEach(type=>window.addEventListener(type,()=>{if(S.user)armOversightAudio();},{capture:true,passive:true}));
+
+/* Reminders: when a call-back or follow-up you set comes due, a bell rings, Popat says it out loud
+   and a card stays on screen until you open the record or dismiss it. */
+function playReminderBell(){const ctx=OVS.alerts.audio;if(!ctx||oversightMuted())return false;try{if(ctx.state==='suspended')ctx.resume().catch(()=>{});const t0=ctx.currentTime+0.02;for(let ring=0;ring<2;ring++)for(let i=0;i<10;i++){const at=t0+ring*1.6+i*0.1,osc=ctx.createOscillator(),gain=ctx.createGain();osc.type='triangle';osc.frequency.value=i%2?1250:1000;gain.gain.setValueAtTime(0.0001,at);gain.gain.exponentialRampToValueAtTime(0.22,at+0.01);gain.gain.exponentialRampToValueAtTime(0.0001,at+0.09);osc.connect(gain).connect(ctx.destination);osc.start(at);osc.stop(at+0.1);}return true;}catch{return false;}}
+function ovsReminderHost(){let host=$('#ovs-reminders');if(!host&&document.body){host=document.createElement('div');host.id='ovs-reminders';host.className='ovs-reminders';host.setAttribute('role','alert');document.body.appendChild(host);host.addEventListener('click',event=>{const b=event.target instanceof Element?event.target.closest('[data-reminder]'):null;if(!b)return;const card=b.closest('.ovs-reminder');if(b.dataset.reminder==='open'&&b.dataset.route)navigate(b.dataset.route);card?.remove();});}return host;}
+function ovsRemind(item){
+ const text=String(item.title||'Reminder');playReminderBell();
+ const spoken=typeof voiceSpeak==='function'&&voiceSpeak(text);if(!spoken&&typeof motorBuddySay==='function')motorBuddySay(text);
+ const host=ovsReminderHost();if(!host)return toast(text);
+ const route=item.module&&item.recordId?ovsRecordRoute(item.module,item.recordId):'';
+ host.insertAdjacentHTML('beforeend',`<div class="ovs-reminder"><span class="ovs-bell" aria-hidden="true">🔔</span><p>${esc(text)}</p><div>${route?`<button type="button" class="btn small primary" data-reminder="open" data-route="${esc(route)}">Open</button>`:''}<button type="button" class="btn small" data-reminder="dismiss">Dismiss</button></div></div>`);
+ while(host.children.length>4)host.firstElementChild.remove();
+}

@@ -90,3 +90,4 @@
 @keyframes rport-sheet{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}
 [data-motion="paused"] .drawer.record-portal,[data-motion="paused"] .rport-art-gear,[data-motion="paused"] .rport-art .rport-art-piston{animation:none!important}
 @media(prefers-reduced-motion:reduce){.drawer.record-portal,.rport-art-gear,.rport-art .rport-art-piston{animation:none!important}.rport-tab{transition:none}}
+.rport-panel .rport-tools{margin-top:14px}

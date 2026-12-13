@@ -256,3 +256,18 @@ test('alert polling compares raw timestamps so every query is an index range sca
   for (const call of polled.filter(c => c.name === 'READ')) assert.match(plan(f.source, call.query), /SEARCH .* USING (?:COVERING )?INDEX (?:parts_requests|orders)_by_created/, call.query);
   assert.doesNotMatch(plan(f.ops, messageQuery), /SCAN m\b/);
 });
+
+test('a call-back reminder reaches only the person who set it, once its time has come, and never repeats its note', async t => {
+  const f = fixture(t); await standardTeams(f);
+  const now = Date.now(), iso = ms => new Date(ms).toISOString(), cursor = iso(now - 120000);
+  const row = "INSERT INTO ops_crm_followups(id,module,record_id,kind,title,note,due_at,status,revision,last_request_id,created_by,updated_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,1,'r',?,?,?,?)";
+  f.ops.prepare(row).run('due', 'leads', 'L1', 'call', 'Call back lead L1', 'secret note', iso(now - 60000), 'open', SALES_A.id, SALES_A.id, iso(now - 3600000), iso(now - 3600000));
+  f.ops.prepare(row).run('later', 'leads', 'L1', 'call', 'Call back later', '', iso(now + 3600000), 'open', SALES_A.id, SALES_A.id, iso(now), iso(now));
+  f.ops.prepare(row).run('done', 'leads', 'L1', 'call', 'Done already', '', iso(now - 60000), 'completed', SALES_A.id, SALES_A.id, iso(now), iso(now));
+  f.ops.prepare(row).run('other', 'leads', 'L1', 'call', 'Someone else', '', iso(now - 60000), 'open', SUPPORT_A.id, SUPPORT_A.id, iso(now), iso(now));
+  const mine = (await getAlerts(f.env, SALES_A, cursor)).alerts.filter(a => a.kind === 'reminder');
+  assert.deepEqual(mine.map(a => a.key), ['reminder:due:' + iso(now - 60000)]);
+  assert.equal(mine[0].title, 'Reminder: Call back lead L1'); assert.equal(mine[0].recordId, 'L1');
+  assert.ok(!JSON.stringify(mine).includes('secret note'), 'the note stays in the CRM');
+  assert.deepEqual((await getAlerts(f.env, SUPPORT_A, cursor)).alerts.filter(a => a.kind === 'reminder').map(a => a.key), ['reminder:other:' + iso(now - 60000)]);
+});
