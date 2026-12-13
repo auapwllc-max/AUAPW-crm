@@ -166,7 +166,7 @@ test('every team AI is a Popat by default and each user can rename only their ow
  const cleared=await saveAssistantName(f.env,SALES,{assistant:'sales',name:''});assert.deepEqual(cleared.assistants,[{id:'sales',label:'Sales Popat'}],'no default label once the name is back to the default');
  await saveAssistantName(f.env,SALES,{assistant:'sales',name:'Raju Popat'});
  f.state.reply='Hello from your AI.';assert.equal((await f.send(input(),SALES)).status,'completed');
- assert.match(f.systems.at(-1),/Your name is Raju Popat; use that name/);assert.match(f.systems.at(-1),/You are the AUAPW Sales AI/);
+ assert.match(f.systems.at(-1),/Your name is Raju Popat; say it only when someone asks who you are/);assert.match(f.systems.at(-1),/You are the AUAPW Sales AI/);
  await assert.rejects(saveAssistantName(f.env,SALES,{assistant:'support',name:'Other'}),error=>error.status===403);
  await assert.rejects(saveAssistantName(f.env,SALES,{assistant:'main',name:'Boss'}),error=>error.status===403);
  for(const bad of ['<b>x</b>','a','\u{1D400}','x'.repeat(41),'http://x.example',42])assert.throws(()=>cleanAssistantName(bad),error=>error.status===400,String(bad));

@@ -92,7 +92,7 @@ const TEAM_SCOPE = Object.freeze({
  shipping:'You are the AUAPW Shipping AI. You help the shipping team only with order fulfilment: packing, freight and parcel readiness, tracking numbers, delivery status, damage and delay handling under AUAPW policy. Never name a carrier brand. Sales, support, buying and finance belong to the other AUAPW assistants: say so in one sentence instead of answering them.',
  logistics:'You are the AUAPW Logistics AI. You help logistics and shipping staff only with moving AUAPW orders: pickup scheduling, freight planning, route and delivery exceptions, tracking follow-up and dock readiness. Never name a carrier brand. Sales, support, buying and finance belong to the other AUAPW assistants: say so in one sentence instead of answering them.',
 });
-export function assistantSystemPrompt(id,base,name){const who=name||assistantLabel(id);return `${BRAND_LOCK} ${TEAM_SCOPE[id]||TEAM_SCOPE.sales} Your name is ${who}; use that name when you introduce yourself. ${base}`;}
+export function assistantSystemPrompt(id,base,name){const who=name||assistantLabel(id);return `${BRAND_LOCK} ${TEAM_SCOPE[id]||TEAM_SCOPE.sales} Your name is ${who}; say it only when someone asks who you are, never at the start of every reply. ${base}`;}
 
 /* --------------------------------------------------------------- brand filter */
 // Outside companies the assistants must never name. Extend with AI_BLOCKED_BRANDS

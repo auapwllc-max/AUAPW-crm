@@ -30,6 +30,7 @@ export const SOURCE_INPUT_NAMES = Object.freeze([
   'src/voice-ui.js', 'src/voice-ui.css',
   'src/logistics-ui.js', 'src/logistics-ui.css', 'logistics-schema.sql',
   'src/theme-ui.js', 'src/theme-ui.css',
+  'src/display-ui.js', 'src/display-ui.css',
   'src/inventory-ui.js', 'src/inventory-ui.css', 'inventory-schema.sql',
   'src/owner-alerts-ui.js', 'src/owner-alerts-ui.css', 'owner-alerts-schema.sql',
   'src/finance-ui.js', 'src/finance-ui.css', 'finance-schema.sql',

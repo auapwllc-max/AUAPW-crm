@@ -316,3 +316,21 @@ test('Popat answers anything you say out loud on any page, keeping one spoken co
   assert.equal(calls[3].body.threadId, undefined, 'a full or busy conversation starts a fresh one');
   assert.equal(h.context.voiceHeard('open leads').id, 'open_leads', 'commands still run as commands');
 });
+
+test('spoken page names open pages from the person\'s own menu, and "create a sales agent ID" opens Users for admins only', () => {
+  const nav = [['overview', 'Dashboard'], ['portal/billing', 'Billing'], ['logistics/shipments', 'Shipments'], ['comms', 'Gmail & JustCall']].map(([route, label]) => ({ getAttribute: () => route, textContent: label }));
+  const h = sandbox({ extra: {} });
+  h.context.document.querySelectorAll = () => nav;
+  h.unlock();
+  assert.equal(h.context.voiceHeard('Open billing').id, 'open_page'); assert.equal(h.navigations.at(-1), 'portal/billing'); assert.equal(words(h.spoken.at(-1)), 'Opening Billing.');
+  h.context.voiceHeard('go to the shipments page'); assert.equal(h.navigations.at(-1), 'logistics/shipments');
+  h.context.voiceHeard('show me gmail'); assert.equal(h.navigations.at(-1), 'comms', 'aliases only resolve to pages in the menu');
+  assert.equal(h.context.voicePageCommand('open the pod bay doors'), null, 'unknown pages go to Popat as a question');
+  assert.equal(h.context.voicePageCommand('open finance'), null, 'a page missing from this person\'s menu is not offered');
+  const before = h.navigations.length;
+  assert.equal(h.context.voiceHeard('I want to create sales agent ID').id, 'create_user');
+  assert.equal(h.navigations.length, before, 'a sales agent is not sent to Users'); assert.match(words(h.spoken.at(-1)), /Only an admin can create staff logins/);
+  h.context.S.user.role = 'admin';
+  h.context.voiceHeard('create a new user'); assert.equal(h.navigations.at(-1), 'records/users'); assert.match(words(h.spoken.at(-1)), /Click Create user manually/);
+  for (const phrase of ['make a support agent login', 'how do I create a staff account']) assert.equal(h.context.voicePageCommand(phrase)?.id, 'create_user', phrase);
+});

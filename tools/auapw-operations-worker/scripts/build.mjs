@@ -36,7 +36,7 @@ const dashboardCss=await readFile(path.join(root,'src/dashboard-ui.css'),'utf8')
 if(!html.includes('__DASHBOARD_UI_CODE__')||!html.includes('__DASHBOARD_UI_STYLES__'))throw new Error('Dashboard insertion point missing');
 if(/<\/script/i.test(dashboardUi)||/<\/style/i.test(dashboardCss))throw new Error('Dashboard contains an unsafe HTML terminator.');
 html=html.replace('__DASHBOARD_UI_CODE__',()=>dashboardUi).replace('__DASHBOARD_UI_STYLES__',()=>dashboardCss);
-for(const [name,label] of [['availability','AVAILABILITY'],['crm','CRM'],['collaboration','COLLABORATION'],['oversight','OVERSIGHT'],['pipeline','PIPELINE'],['record-portal','RECORD_PORTAL'],['voice','VOICE'],['logistics','LOGISTICS'],['theme','THEME'],['inventory','INVENTORY'],['owner-alerts','OWNER_ALERTS'],['finance','FINANCE'],['team-chat','TEAM_CHAT'],['order-desk','ORDER_DESK'],['contact-badges','CONTACT_BADGES'],['comms','COMMS']]){
+for(const [name,label] of [['availability','AVAILABILITY'],['crm','CRM'],['collaboration','COLLABORATION'],['oversight','OVERSIGHT'],['pipeline','PIPELINE'],['record-portal','RECORD_PORTAL'],['voice','VOICE'],['logistics','LOGISTICS'],['theme','THEME'],['display','DISPLAY'],['inventory','INVENTORY'],['owner-alerts','OWNER_ALERTS'],['finance','FINANCE'],['team-chat','TEAM_CHAT'],['order-desk','ORDER_DESK'],['contact-badges','CONTACT_BADGES'],['comms','COMMS']]){
  const code=await readFile(path.join(root,`src/${name}-ui.js`),'utf8'),css=await readFile(path.join(root,`src/${name}-ui.css`),'utf8');
  if(!html.includes(`__${label}_UI_CODE__`)||!html.includes(`__${label}_UI_STYLES__`))throw new Error(`${label} insertion point missing`);
  if(/<\/script/i.test(code)||/<\/style/i.test(css))throw new Error(`${label} contains an unsafe HTML terminator.`);

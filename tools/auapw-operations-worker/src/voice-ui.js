@@ -32,6 +32,22 @@ function voiceNormalize(text){return String(text||'').toLowerCase().replace(/[â€
 /** Maps a spoken phrase to a command, or null when it is ordinary dictation. */
 function voiceCommand(text){const phrase=voiceNormalize(text);for(const command of VOICE_COMMANDS){const match=command.pattern.exec(phrase);if(match)return {id:command.id,arg:match[1]||'',write:!!command.write};}return null;}
 
+// "Open billing", "go to the shipments page", "show me Gmail": find the page in the person's own
+// menu (so a page they are not allowed to use is never offered). "Create a sales agent ID" opens Users.
+const VOICE_PAGE_ALIASES=Object.freeze({dashboard:'overview',home:'overview','main page':'overview',users:'records/users',user:'records/users','user ids':'records/users',staff:'records/users',agents:'records/users',tickets:'records/tickets','support tickets':'records/tickets',email:'inbox',emails:'inbox',calls:'inbox','email and calls':'inbox',gmail:'comms',justcall:'comms','just call':'comms',dialer:'comms','call monitoring':'comms?view=calls','call monitor':'comms?view=calls',popat:'assistant/chat',chat:'assistant/chat',shipping:'logistics/shipments',shipments:'logistics/shipments',finance:'finance',guidance:'knowledge/all',knowledge:'knowledge/all',reviews:'reviews/all','team chat':'team-chat','my team':'oversight/team',team:'oversight/team','work rules':'oversight/rules','my crm':'crm/home',crm:'records/leads','order desk':'order-desk'});
+function voiceNavItems(){if(typeof document==='undefined'||typeof document.querySelectorAll!=='function')return [];return [...document.querySelectorAll('#primary-nav [data-route],.workspace-tabs [data-route]')].map(el=>({route:el.getAttribute('data-route'),label:String(el.textContent||'').trim()})).filter(item=>item.route&&item.label);}
+function voicePageCommand(text){
+ const phrase=voiceNormalize(text);if(!phrase)return null;
+ if(/^(?:(?:i want to|i need to|how do i|how can i|help me|please|can you|lets) )*(?:create|make|add|open|set up)(?: a| an| new| the| my)* (?:(?:sales|support|staff|agent|team|employee|user|login|crm) )*(?:user|agent|staff|employee|login|id|account)s?(?: ids?| logins?| accounts?)?(?: please)?$/.test(phrase))return {id:'create_user'};
+ const match=/^(?:please )?(?:open|show(?: me)?|go to|take me to|navigate to|switch to)(?: the| my)? (.{2,40}?)(?: page| tab| screen| dashboard)?(?: please)?$/.exec(phrase);if(!match)return null;
+ const wanted=match[1],items=voiceNavItems(),alias=VOICE_PAGE_ALIASES[wanted];
+ const found=items.find(item=>voiceNormalize(item.label)===wanted)||(alias&&items.find(item=>item.route===alias))||items.find(item=>voiceNormalize(item.label).split(' ').includes(wanted)&&wanted.length>3);
+ if(found)return {id:'open_page',route:found.route,label:found.label};
+ // Pages reached from inside another page (Users, Call monitoring) are checked when they open.
+ if(alias&&['records/users','comms?view=calls','records/tickets'].includes(alias))return {id:'open_page',route:alias,label:wanted};
+ return null;
+}
+
 /* ------------------------------------------------------------------ speech output */
 function voiceSynth(){return typeof window!=='undefined'&&window.speechSynthesis&&typeof window.SpeechSynthesisUtterance==='function'?window.speechSynthesis:null;}
 function voiceRecognitionCtor(){return typeof window==='undefined'?null:window.SpeechRecognition||window.webkitSpeechRecognition||null;}
@@ -217,7 +233,7 @@ function voiceListen(){
 /** Routes a transcript: a known command runs (writes only after confirm); anything else is dictation. */
 function voiceHeard(transcript){
  const text=String(transcript||'').trim().slice(0,4000);if(!text)return null;
- const command=voiceCommand(text);if(command){voiceRun(command);return command;}
+ const command=voiceCommand(text)||voicePageCommand(text);if(command){voiceRun(command);return command;}
  const popatInput=typeof $==='function'?$('#chat-message-input'):null,input=popatInput||(typeof $==='function'?$('#team-chat-input'):null);
  if(input&&!input.readOnly){if(popatInput)VOICE.replyBy=Date.now()+5*60*1000;input.value=(input.value?input.value.replace(/\s*$/,' '):'')+text;input.value=input.value.slice(0,popatInput?4000:2000);if(typeof input.dispatchEvent==='function'&&typeof Event==='function')input.dispatchEvent(new Event('input',{bubbles:true}));
   // On Popat's chat page what you say is sent straight away; his answer is read out (replyBy above).
@@ -265,6 +281,11 @@ function voiceRun(command){
  if(command.id==='open_work'){navigate('oversight/me');return voiceSay('Opening your work.');}
  if(command.id==='open_leads'){navigate('records/leads');return voiceSay('Opening leads.');}
  if(command.id==='open_orders'){navigate('records/orders');return voiceSay('Opening orders.');}
+ if(command.id==='open_page'){navigate(command.route);return voiceSay(`Opening ${command.label}.`);}
+ if(command.id==='create_user'){
+  if((typeof S==='undefined'?null:S.user?.role)!=='admin')return voiceSay('Only an admin can create staff logins. Ask an admin to open Users and click Create user manually.');
+  navigate('records/users');return voiceSay('Opening Users. Click Create user manually, fill in the name, email, team and role, and set a temporary password. Share it privately; they change it at first sign-in.');
+ }
  if(command.id==='read_alerts'){const items=VOICE.recent.slice(-5);return voiceSay(items.length?`You have ${items.length} recent alert${items.length===1?'':'s'}. `+items.join(' '):'You have no new alerts.');}
  const record=voiceRecord(),view=record?.pipeline?.view;
  if(!record||!view)return voiceSay('Open a lead or an order first, then ask again.');
