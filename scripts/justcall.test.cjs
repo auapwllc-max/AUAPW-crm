@@ -188,3 +188,51 @@ test('a first-seen call.exits_queue is live (ringing), not ended', () => {
   const src = require('node:fs').readFileSync('lib/justcall-webhook.ts', 'utf8')
   assert.match(src, /call\.exits_queue'\) return 'ringing'/)
 })
+
+const alerts = load('lib/justcall-alerts.ts', { '@/lib/justcall-api': api })
+const fakeDb = (calls, texts, alreadyClaimed = []) => {
+  const claimed = new Set(alreadyClaimed), log = []
+  return { log, claimed, query: async (sql, params) => {
+    log.push(sql)
+    if (/FROM public\.justcall_calls/.test(sql)) return { rows: calls }
+    if (/FROM public\.justcall_messages/.test(sql)) return { rows: texts }
+    if (/INSERT INTO public\.justcall_alerts_sent/.test(sql)) { const fresh = params[0].filter(k => !claimed.has(k)); fresh.forEach(k => claimed.add(k)); return { rows: fresh.map(alert_key => ({ alert_key })) } }
+    if (/DELETE FROM public\.justcall_alerts_sent/.test(sql)) { params[0].forEach(k => claimed.delete(k)); return { rows: [] } }
+    throw new Error('unexpected query')
+  } }
+}
+const env = { JUSTCALL_AI_LINE: '+14695238694', JUSTCALL_ALERT_TO: '+15550001111' }
+const calls = [{ call_id: '1', contact_name: 'Ana', call_type: 'missed' }, { call_id: '2', contact_number: '+15551234567', call_type: 'voicemail' }]
+const texts = [{ message_key: 'm1', contact_name: 'Bo' }]
+
+test('AI alerts stay off until the AI line and owner number are set and valid', async () => {
+  assert.equal((await alerts.runAlertSweep(fakeDb(calls, texts), { env: {} })).status, 'disabled')
+  assert.equal((await alerts.runAlertSweep(fakeDb(calls, texts), { env: { ...env, JUSTCALL_ALERT_TO: '555' } })).status, 'disabled')
+})
+
+test('AI alerts text the owner once from the AI line and never repeat an event', async () => {
+  const sent = [], db = fakeDb(calls, texts), send = async input => { sent.push(input); return { id: '1' } }
+  const first = await alerts.runAlertSweep(db, { env, send })
+  assert.deepEqual([first.status, first.alerted], ['sent', 3])
+  assert.equal(sent[0].justcallNumber, '+14695238694'); assert.equal(sent[0].contactNumber, '+15550001111')
+  assert.match(sent[0].body, /1 missed call, 1 voicemail, 1 unanswered text/)
+  assert.equal((await alerts.runAlertSweep(db, { env, send })).status, 'quiet'); assert.equal(sent.length, 1)
+})
+
+test('a failed alert text is released so the next run retries it', async () => {
+  const db = fakeDb(calls, texts)
+  const failed = await alerts.runAlertSweep(db, { env, send: async () => { throw new Error('down') } })
+  assert.equal(failed.status, 'send_failed'); assert.equal(db.claimed.size, 0)
+  assert.equal((await alerts.runAlertSweep(db, { env, send: async () => ({ id: '1' }) })).status, 'sent')
+})
+
+test('staff email validates input, logs sends, and the cron route requires the secret', async () => {
+  const email = load('lib/staff-email.ts', { 'server-only': {}, react: require('react'), '@react-email/components': { Text: 'p' }, '@/lib/db': { pool: {} }, '@/lib/mailer': {}, zod: require('zod') })
+  assert.equal(email.sendEmailSchema.safeParse({ action: 'send_email', to: 'a@b.co', subject: 'Hi\nBcc: x@y.z', body: 'x' }).success, false)
+  const rows = [], client = { query: async (sql, params) => { rows.push(params); return { rows: [] } } }
+  const ok = await email.sendStaffEmail({ action: 'send_email', to: 'Cust@Ex.com', subject: 'Hi', body: 'Line1\nLine2' }, { email: 'staff@auapw.com' }, { client, send: async o => { assert.equal(o.replyTo, 'staff@auapw.com'); return { ok: true, providerId: 'p1' } } })
+  assert.equal(ok.id, 'p1'); assert.equal(rows[0][1], 'cust@ex.com')
+  await assert.rejects(email.sendStaffEmail({ action: 'send_email', to: 'a@b.co', subject: 'Hi', body: 'x' }, { email: 's@a.com' }, { client, send: async () => ({ ok: false, error: 'boom secret detail' }) }), e => !/secret detail/.test(e.message) && e.status === 502)
+  assert.equal(rows.length, 1)
+  assert.match(require('node:fs').readFileSync('app/api/cron/justcall-alerts/route.ts', 'utf8'), /timingSafeEqual/)
+})

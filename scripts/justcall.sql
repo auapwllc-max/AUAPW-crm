@@ -60,3 +60,22 @@ CREATE TABLE IF NOT EXISTS public.justcall_messages (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS justcall_messages_phone_idx ON public.justcall_messages(phone_key, sent_at DESC);
+
+-- Alerts already texted to the owner from the AI line, so a repeat run never texts the same event twice.
+CREATE TABLE IF NOT EXISTS public.justcall_alerts_sent (
+  alert_key TEXT PRIMARY KEY,
+  sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Email sent by staff from a lead or order screen. Replies are not read; this is a send log.
+CREATE TABLE IF NOT EXISTS public.crm_staff_emails (
+  id BIGSERIAL PRIMARY KEY,
+  to_email TEXT NOT NULL,
+  to_key TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  sent_by TEXT NOT NULL,
+  provider_id TEXT,
+  sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS crm_staff_emails_to_idx ON public.crm_staff_emails(to_key, sent_at DESC);

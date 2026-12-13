@@ -2,6 +2,7 @@ import { isSameOriginRequest } from '@/lib/request-origin'
 import { getAdminSession } from '@/lib/admin-auth'
 import { JustCallApiError, sendSms, sendSmsSchema, syncContactSchema, syncContactToJustCall } from '@/lib/justcall-api'
 import { readLiveCalls, readPhoneTimeline } from '@/lib/justcall-store'
+import { readEmailHistory, sendEmailSchema, sendStaffEmail } from '@/lib/staff-email'
 
 export const runtime = 'nodejs'
 const headers = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
@@ -16,6 +17,8 @@ export async function GET(request: Request) {
     if (!await getAdminSession()) return Response.json({ error: 'Unauthorized' }, { status: 401, headers })
     const url = new URL(request.url)
     if (url.searchParams.get('view') === 'live') return Response.json(await readLiveCalls(), { headers })
+    const email = url.searchParams.get('email')
+    if (email) return Response.json(await readEmailHistory(email.slice(0, 200)), { headers })
     const phone = url.searchParams.get('phone')
     if (!phone || phone.length > 40) return Response.json({ error: 'Choose view=live or provide a phone number.' }, { status: 400, headers })
     return Response.json(await readPhoneTimeline(phone), { headers })
@@ -25,7 +28,8 @@ export async function GET(request: Request) {
 /** POST sends one SMS or pushes one contact to JustCall. Each requires a signed-in administrator and a same-origin request. */
 export async function POST(request: Request) {
   try {
-    if (!await getAdminSession()) return Response.json({ error: 'Unauthorized' }, { status: 401, headers })
+    const session = await getAdminSession()
+    if (!session) return Response.json({ error: 'Unauthorized' }, { status: 401, headers })
     if (!isSameOriginRequest(request)) return Response.json({ error: 'Invalid origin' }, { status: 403, headers })
     if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) return Response.json({ error: 'Send JSON.' }, { status: 415, headers })
     const raw = await request.text()
@@ -37,6 +41,11 @@ export async function POST(request: Request) {
       const parsed = sendSmsSchema.safeParse(input)
       if (!parsed.success) return Response.json({ error: parsed.error.issues[0]?.message || 'Invalid SMS request.' }, { status: 400, headers })
       return Response.json({ ok: true, ...await sendSms(parsed.data) }, { headers })
+    }
+    if (action === 'send_email') {
+      const parsed = sendEmailSchema.safeParse(input)
+      if (!parsed.success) return Response.json({ error: parsed.error.issues[0]?.message || 'Invalid email.' }, { status: 400, headers })
+      return Response.json({ ok: true, ...await sendStaffEmail(parsed.data, session) }, { headers })
     }
     if (action === 'sync_contact') {
       const parsed = syncContactSchema.safeParse(input)

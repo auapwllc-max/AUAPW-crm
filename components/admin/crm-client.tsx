@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Plus, RefreshCw, Search, ClipboardList, Phone, ArrowUpRight } from 'lucide-react'
 import { JustCallPanel } from '@/components/admin/justcall-panel'
+import { StaffEmailPanel } from '@/components/admin/staff-email-panel'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import type { CrmContact, CrmContactDetail, CrmLead, CrmOrder, CrmSnapshot, CrmTask, CrmTaskStatus, CrmView } from '@/lib/crm-policy'
 
@@ -320,6 +321,7 @@ export function CrmClient({ initialQuery }: { initialQuery?: string } = {}) {
             <dl className="grid gap-3 rounded-lg bg-muted/30 p-4 text-sm sm:grid-cols-2">{([['email', detail.contact.email], ['phone', detail.contact.phone], ['company', detail.contact.company], ['paidTotal', money(detail.contact.paidTotal)]] as [ContactField, string | null][]).map(([context, value]) => <div key={context}><dt className="text-xs text-muted-foreground">{CONTACT_LABELS[context]}{context === 'paidTotal' ? ' (USD)' : ''}</dt><dd className="mt-1 break-all font-medium"><button type="button" className={cellAction} disabled={saving || uncertain} onClick={() => { setDetailContext(context); if (isEditableContactField(context) && detail.contact.manualValues) openManualContact(context) }}>{value ?? '—'}</button></dd></div>)}</dl>
             {validManual(detail.contact.manualValues) ? <div className="rounded-lg border border-border p-3"><p className="text-xs leading-5 text-muted-foreground">{detail.contact.origin === 'mixed' ? 'This contact also groups source customer records. The editor uses only the separately saved manual profile; source-derived fallback values are not copied into it.' : 'A separately saved manual profile is available for editing.'} Identity keys, source counts and audit dates remain read-only.</p><button type="button" className={`${button} mt-3`} disabled={saving || uncertain} onClick={() => openManualContact()}>Edit manual contact</button></div> : <p className="text-xs text-muted-foreground">Source-derived customer identity has no editable manual profile. Use the exact source links below.</p>}
             {detail.contact.phone ? <JustCallPanel phone={detail.contact.phone} /> : null}
+            {detail.contact.email ? <StaffEmailPanel email={detail.contact.email} /> : null}
             <p className="break-all text-xs text-muted-foreground">Read-only contact key: {detail.contact.key}</p>
             <p className="text-xs text-muted-foreground">Checked {when(detail.checkedAt)}. Paid-order totals reflect recorded paid, shipped and delivered orders; they are not reconciled revenue.</p>
             {saveError ? <p role="alert" className="rounded border border-destructive/30 p-3 text-sm text-destructive">{saveError}</p> : null}
