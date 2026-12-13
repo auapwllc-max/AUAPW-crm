@@ -19,7 +19,7 @@ export async function findAlertEvents(client: Queryable, lookbackHours: number, 
     `SELECT m.message_key, m.contact_name, m.contact_number FROM public.justcall_messages m
      WHERE m.medium='sms' AND lower(coalesce(m.direction,'')) IN ('incoming','inbound')
        AND m.sent_at > NOW() - make_interval(mins => $1::int * 60 + $2::int) AND m.sent_at < NOW() - make_interval(mins => $2::int)
-       AND NOT EXISTS (SELECT 1 FROM public.justcall_messages o WHERE o.phone_key=m.phone_key AND lower(coalesce(o.direction,'')) IN ('outgoing','outbound') AND o.sent_at > m.sent_at)
+       AND NOT EXISTS (SELECT 1 FROM public.justcall_messages o WHERE o.phone_key=m.phone_key AND lower(coalesce(o.direction,'')) IN ('outgoing','outbound') AND lower(coalesce(o.delivery_status,'')) NOT IN ('failed','undelivered') AND o.sent_at > m.sent_at)
        AND NOT EXISTS (SELECT 1 FROM public.justcall_alerts_sent x WHERE x.alert_key = 'text:' || m.message_key AND (x.delivered_at IS NOT NULL OR x.sent_at > NOW() - make_interval(mins => ${CLAIM_MINUTES})))
      ORDER BY m.sent_at DESC LIMIT 500`, [lookbackHours, quietMinutes])
   const label = (name: unknown, number: unknown) => String(name || number || 'unknown caller').slice(0, 40)

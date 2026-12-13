@@ -329,3 +329,9 @@ test('a retried email send writes one history row', async () => {
   const sql = require('node:fs').readFileSync('scripts/justcall.sql', 'utf8')
   assert.match(sql, /UNIQUE INDEX IF NOT EXISTS crm_staff_emails_send_key_idx/); assert.match(sql, /delivered_at TIMESTAMPTZ/)
 })
+
+test('a failed or undelivered staff reply does not silence an unanswered-text alert, and the dialer resets its selection per page', () => {
+  const fs = require('node:fs'), src = fs.readFileSync('lib/justcall-alerts.ts', 'utf8'), page = fs.readFileSync('app/staff/dialer/page.tsx', 'utf8')
+  assert.match(src, /NOT IN \('failed','undelivered'\) AND o\.sent_at > m\.sent_at/)
+  assert.match(page, /<SalesDialer key=\{`\$\{query \?\? ''\}:\$\{page\}`\}/)
+})

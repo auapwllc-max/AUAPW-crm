@@ -15,5 +15,6 @@ export default async function DialerPage({ searchParams }: { searchParams: Promi
   const page = typeof params.page === 'string' && Number.isSafeInteger(Number(params.page)) && Number(params.page) > 0 ? Number(params.page) : 1
   const workspace = await getAssignedWorkspace(query, page).catch(() => null)
   const customers = (workspace?.customers ?? []).map(c => ({ key: c.key, name: c.name, phone: c.phone, email: c.email }))
-  return <SalesDialer customers={customers} unavailable={!workspace} query={query ?? ''} page={workspace?.page ?? page} hasMore={workspace?.hasMore.customers ?? false} />
+  // Keyed by search and page so the selected customer is reset when the list changes.
+  return <SalesDialer key={`${query ?? ''}:${page}`} customers={customers} unavailable={!workspace} query={query ?? ''} page={workspace?.page ?? page} hasMore={workspace?.hasMore.customers ?? false} />
 }
