@@ -12,7 +12,7 @@ export const MODULE_NAMES = Object.freeze([
   'worker.js', 'ui.js', 'data.js', 'schema.js', 'staging-auth.js', 'clerk-auth.js', 'ai.js',
   'knowledge.js', 'knowledge-data.js', 'manual-records.js', 'reviews.js',
   'reviews-providers.js', 'review-links-page.js', 'team-users.js', 'chat.js', 'periods.js', 'dashboard-metrics.js', 'work-routing.js', 'crm.js', 'chat-providers.js', 'record-collaboration.js', 'oversight.js', 'pipeline.js', 'logistics.js', 'inventory.js',
-  'assistant-scope.js', 'backdrops.js', 'owner-alerts.js', 'day-report-ai.js', 'mailer.js', 'invites.js', 'invite-page.js', 'finance.js', 'team-activity.js', 'team-chat.js','order-desk.js','contact-badges.js','comms.js','part-prices.js',
+  'assistant-scope.js', 'backdrops.js', 'owner-alerts.js', 'day-report-ai.js', 'team-controls.js', 'mailer.js', 'invites.js', 'invite-page.js', 'finance.js', 'team-activity.js', 'team-chat.js','order-desk.js','contact-badges.js','comms.js','part-prices.js',
 ]);
 
 // These authoring files generate ui.js and knowledge-data.js. Comparing only

@@ -12,6 +12,8 @@ import {
   listStageRequests, decideStageRequest, APPROVAL_STAGES
 } from '../src/pipeline.js';
 import { closeBusinessDay, dayReportText } from '../src/owner-alerts.js';
+import { saveWorkLimit, saveMemberAccess, workControls, withMemberAccess, getAgentResults, atLimit, requireAssistant } from '../src/team-controls.js';
+import { listRecords, readRecord } from '../src/data.js';
 import { mutatePartPrice, listPartPrices, priceCents } from '../src/part-prices.js';
 
 const ADMIN = { id: 'pipe-admin', name: 'Fixture Admin', role: 'admin', is_active: 1 };
@@ -201,4 +203,60 @@ test('the assistant card shows availability from the offers the team saved and a
   const job = f.ops.prepare('SELECT input_json FROM ai_jobs ORDER BY created_at DESC LIMIT 1').get();
   assert.match(job.input_json, /Supplier offers saved by the team: 2, lowest 980.00 USD with 110000 miles/);
   assert.match(job.input_json, /never quote supplier prices to the customer/);
+});
+
+test('a manager sets an agent’s work limit and automatic assignment skips the agent once the limit is reached', async t => {
+  const f = fixture(t); await teams(f); available(f, SUPPORT_A);
+  await rejects(saveWorkLimit(f.env, SALES_A, { requestId: rid(), userId: SUPPORT_A.id, maxOpen: 1, expectedRevision: 0 }, { verifySession: live(SALES_A) }), 403, 'OVERSIGHT_FORBIDDEN');
+  await rejects(saveWorkLimit(f.env, SALES_MGR, { requestId: rid(), userId: SUPPORT_A.id, maxOpen: 1, expectedRevision: 0 }, { verifySession: live(SALES_MGR) }), 403, 'OVERSIGHT_FORBIDDEN');
+  await rejects(saveWorkLimit(f.env, SUPPORT_MGR, { requestId: rid(), userId: SUPPORT_A.id, maxOpen: 0, expectedRevision: 0 }, { verifySession: live(SUPPORT_MGR) }), 400);
+  const saved = await saveWorkLimit(f.env, SUPPORT_MGR, { requestId: rid(), userId: SUPPORT_A.id, maxOpen: 1, expectedRevision: 0 }, { verifySession: live(SUPPORT_MGR) });
+  assert.equal(saved.control.maxOpen, 1); assert.equal(saved.control.limitRevision, 1); assert.equal(saved.control.openWork, 0);
+  await rejects(saveWorkLimit(f.env, SUPPORT_MGR, { requestId: rid(), userId: SUPPORT_A.id, maxOpen: 2, expectedRevision: 0 }, { verifySession: live(SUPPORT_MGR) }), 409, 'OVERSIGHT_CONFLICT');
+  assignRecord(f, 'leads', 'lead-1', SALES_A.id); assignRecord(f, 'leads', 'lead-2', SALES_A.id);
+  const first = await move(f, SALES_MGR, 'lead-2', 'won', 0);
+  assert.equal(first.assigned.userId, SUPPORT_A.id, 'under the limit: assigned');
+  assert.deepEqual([...await atLimit(f.env, [SUPPORT_A.id, SUPPORT_MGR.id])], [SUPPORT_A.id]);
+  const second = await move(f, SALES_MGR, 'lead-1', 'won', 0);
+  assert.equal(second.assigned, null, 'at the limit: the step waits in the team queue');
+  assert.equal(f.ops.prepare("SELECT status FROM ops_handoff_steps WHERE module='leads' AND record_id='lead-1' AND team='support'").get().status, 'queued');
+  const removed = await saveWorkLimit(f.env, ADMIN, { requestId: rid(), userId: SUPPORT_A.id, maxOpen: null, expectedRevision: 1 }, { verifySession: live(ADMIN) });
+  assert.equal(removed.control.maxOpen, null);
+  assert.ok(f.ops.prepare("SELECT 1 FROM events WHERE action='work_limit_changed'").get());
+});
+
+test('an administrator makes an agent Limited and turns their assistant off; Limited agents see only their own leads', async t => {
+  const f = fixture(t); await teams(f); assignRecord(f, 'leads', 'lead-2', SALES_A.id);
+  await rejects(saveMemberAccess(f.env, SALES_MGR, { requestId: rid(), userId: SALES_A.id, accessLevel: 'limited', assistantEnabled: false, expectedRevision: 0 }, { verifySession: live(SALES_MGR) }), 403, 'OVERSIGHT_FORBIDDEN');
+  await rejects(saveMemberAccess(f.env, ADMIN, { requestId: rid(), userId: SALES_MGR.id, accessLevel: 'limited', assistantEnabled: true, expectedRevision: 0 }, { verifySession: live(ADMIN) }), 400);
+  const before = await listRecords(f.env, withMemberAccess(f.env, SALES_A), 'leads', new URLSearchParams());
+  assert.equal(before.total, 2, 'All access sees every lead'); assert.equal(before.limitedToAssigned, false);
+  const saved = await saveMemberAccess(f.env, ADMIN, { requestId: rid(), userId: SALES_A.id, accessLevel: 'limited', assistantEnabled: false, expectedRevision: 0 }, { verifySession: live(ADMIN) });
+  assert.equal(saved.control.accessLevel, 'limited'); assert.equal(saved.control.assistantEnabled, false);
+  const agent = withMemberAccess(f.env, SALES_A);
+  const after = await listRecords(f.env, agent, 'leads', new URLSearchParams('scope=all'));
+  assert.deepEqual(after.rows.map(r => String(r.id)), ['lead-2']); assert.equal(after.limitedToAssigned, true);
+  assert.equal(String((await readRecord(f.env, agent, 'leads', 'lead-2')).id), 'lead-2');
+  await rejects(readRecord(f.env, agent, 'leads', 'lead-1'), 404);
+  await rejects(getPipelineRecord(f.env, agent, 'leads', 'lead-1'), 404);
+  await rejects(requireAssistant(agent), 403, 'OVERSIGHT_ASSISTANT_OFF');
+  const card = await requestSuggestion(f.env, agent, { requestId: rid(), module: 'leads', recordId: 'lead-2' }, { verifySession: live(agent) });
+  assert.equal(card.assistantOff, true); assert.equal(f.ops.prepare('SELECT count(*) AS n FROM ai_jobs').get().n, 0, 'no assistant work for an agent whose assistant is off');
+  const manager = withMemberAccess(f.env, SALES_MGR);assert.equal((await listRecords(f.env, manager, 'leads', new URLSearchParams())).total, 2, 'managers always see everything');
+  const controls = await workControls(f.env, [SALES_A.id, SALES_B.id]);
+  assert.equal(controls.ready, true); assert.equal(controls.byUser.get(SALES_B.id).accessLevel, 'all');
+});
+
+test('agents see their own results; team managers see their team’s; closed counts Won leads and handed-on order steps', async t => {
+  const f = fixture(t); await teams(f); assignRecord(f, 'leads', 'lead-2', SALES_A.id); assignRecord(f, 'leads', 'lead-1', SALES_A.id);
+  await move(f, SALES_A, 'lead-2', 'won', 0); await move(f, SALES_A, 'lead-1', 'quote_sent', 0);
+  const own = await getAgentResults(f.env, SALES_A, 'me');
+  assert.equal(own.viewer, 'self'); assert.deepEqual(own.closed.thisMonth, { wonLeads: 1, orderSteps: 0, total: 1 });
+  assert.equal(own.pending, 0); assert.equal(own.inProgress, 1);
+  await rejects(getAgentResults(f.env, SALES_A, SALES_B.id), 403, 'OVERSIGHT_FORBIDDEN');
+  await rejects(getAgentResults(f.env, SUPPORT_MGR, SALES_A.id), 403, 'OVERSIGHT_FORBIDDEN');
+  const manager = await getAgentResults(f.env, SALES_MGR, SALES_A.id);
+  assert.equal(manager.viewer, 'manager'); assert.equal(manager.agent.name, SALES_A.name);
+  assert.equal((await getAgentResults(f.env, ADMIN, SALES_B.id)).closed.thisMonth.total, 0);
+  await rejects(getAgentResults(f.env, ADMIN, SALES_MGR.id), 404);
 });

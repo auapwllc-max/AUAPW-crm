@@ -8,6 +8,7 @@ import { TEAMS as AI_TEAMS, enqueueJob, getJob } from './ai.js';
 import { brandClean } from './assistant-scope.js';
 import { teamScope, isoTime, TEAM_LABELS } from './oversight.js';
 import { isManualRecordId } from './manual-records.js';
+import { atLimit, assistantAllowed } from './team-controls.js';
 
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 export const CHAIN=Object.freeze(['sales','support','buying','shipping']);
@@ -167,8 +168,9 @@ function stepId(module,recordId,team){return `${module}:${team}:${recordId}`;}
 
 /** Picks the available, non-manager team member with the fewest assigned steps (then the longest wait). */
 async function pickCandidate(env,team,time,staff){
- const rows=await optional(env.OPS,`SELECT m.user_id FROM ops_team_members m JOIN ops_work_availability a ON a.user_id=m.user_id WHERE m.team=? AND m.is_manager=0 AND a.available=1 AND a.lease_expires_at>? AND EXISTS(SELECT 1 FROM ops_work_routing_config c WHERE c.id=1 AND c.enabled=1) ORDER BY (SELECT COUNT(*) FROM ops_handoff_steps s WHERE s.assigned_to=m.user_id AND s.status='assigned') ASC,COALESCE((SELECT MAX(s.assigned_at) FROM ops_handoff_steps s WHERE s.assigned_to=m.user_id),'') ASC,m.user_id ASC LIMIT 5`,[team,time]);
- for(const row of rows||[]){const person=(staff||[]).find(item=>item.id===row.user_id&&Number(item.is_active)===1);if(person)return {id:person.id,name:String(person.name||'Team member').slice(0,200)};}
+ const rows=await optional(env.OPS,`SELECT m.user_id FROM ops_team_members m JOIN ops_work_availability a ON a.user_id=m.user_id WHERE m.team=? AND m.is_manager=0 AND a.available=1 AND a.lease_expires_at>? AND EXISTS(SELECT 1 FROM ops_work_routing_config c WHERE c.id=1 AND c.enabled=1) ORDER BY (SELECT COUNT(*) FROM ops_handoff_steps s WHERE s.assigned_to=m.user_id AND s.status='assigned') ASC,COALESCE((SELECT MAX(s.assigned_at) FROM ops_handoff_steps s WHERE s.assigned_to=m.user_id),'') ASC,m.user_id ASC LIMIT 20`,[team,time]);
+ const full=await atLimit(env,(rows||[]).map(row=>row.user_id));
+ for(const row of rows||[]){if(full.has(row.user_id))continue;const person=(staff||[]).find(item=>item.id===row.user_id&&Number(item.is_active)===1);if(person)return {id:person.id,name:String(person.name||'Team member').slice(0,200)};}
  return null;
 }
 const AVAILABLE_GUARD='EXISTS(SELECT 1 FROM ops_work_availability WHERE user_id=? AND available=1 AND lease_expires_at>?) AND EXISTS(SELECT 1 FROM ops_team_members WHERE user_id=? AND team=?)';
@@ -548,6 +550,7 @@ export async function requestSuggestion(env,user,input,{verifySession}={}){
  const candidate=teams.length?await optionalOne(env.OPS,`SELECT id,team,module,record_id,owner_id,automatic FROM ai_jobs WHERE module=? AND record_id=? AND created_at>=? AND status IN ('queued','running','completed') AND team IN (${teams.map(()=>'?').join(',')}) AND (?=1 OR owner_id=? OR automatic=1) ORDER BY created_at DESC LIMIT 1`,[module,id,since,...teams,manager,user.id]):null;
  const reuse=candidate&&await suggestionJobVisible(env,user,ctx,candidate)?candidate:null;
  if(reuse){await save('linked',reuse.id,reuse.team,'Linked the current assistant analysis to the suggestion card.');return finish({created:false,linked:true});}
+ if(!(await assistantAllowed(user)))return finish({created:false,assistantOff:true});
  const p=await policy(env);
  if(!p.enabled){await save('paused','','','Assistant automation is paused; rule-based suggestion shown.');return finish({created:false,paused:true});}
  if(!env.AI||typeof env.AI.run!=='function'){await save('unavailable','','','Workers AI is not connected; rule-based suggestion shown.');return finish({created:false});}
