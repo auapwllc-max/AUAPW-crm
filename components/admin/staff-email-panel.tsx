@@ -7,7 +7,7 @@ type SentEmail = { id: number | string; to_email: string; subject: string; body:
 const button = 'inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-medium disabled:opacity-50'
 const when = (value: string) => { const d = new Date(value); return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString() }
 
-export function StaffEmailPanel({ email }: { email: string }) {
+export function StaffEmailPanel({ email, endpoint = '/api/admin/justcall' }: { email: string; endpoint?: string }) {
   const [emails, setEmails] = useState<SentEmail[]>([])
   const [error, setError] = useState('')
   const [subject, setSubject] = useState('')
@@ -18,18 +18,18 @@ export function StaffEmailPanel({ email }: { email: string }) {
   const load = useCallback(async (signal?: AbortSignal) => {
     setError('')
     try {
-      const response = await fetch(`/api/admin/justcall?email=${encodeURIComponent(email)}`, { cache: 'no-store', signal })
+      const response = await fetch(`${endpoint}?email=${encodeURIComponent(email)}`, { cache: 'no-store', signal })
       const data = await response.json().catch(() => null)
       if (!response.ok || !Array.isArray(data?.emails)) throw new Error(data?.error || 'Email history is unavailable.')
       setEmails(data.emails)
     } catch (cause) { if (!signal?.aborted) setError(cause instanceof Error ? cause.message : 'Email history is unavailable.') }
-  }, [email])
+  }, [email, endpoint])
   useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort() }, [load])
 
   async function send() {
     setNotice(''); setSending(true)
     try {
-      const response = await fetch('/api/admin/justcall', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'send_email', to: email, subject, body }) })
+      const response = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'send_email', to: email, subject, body }) })
       const data = await response.json().catch(() => null)
       if (!response.ok) throw new Error(data?.error || 'The email was not sent.')
       setSubject(''); setBody(''); setNotice('Email sent. Replies go to your own address.'); void load()

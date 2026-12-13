@@ -26,7 +26,7 @@ function valid(value: unknown): value is Timeline {
 const mediaLinks = (value: unknown): string[] => Array.isArray(value) ? value.map(item => safeRecording(typeof item === 'string' ? item : null)).filter((u): u is string => Boolean(u)).slice(0, 10) : []
 const safeRecording = (value: string | null) => { try { const url = new URL(value ?? ''); return url.protocol === 'https:' ? url.href : null } catch { return null } }
 
-export function JustCallPanel({ phone }: { phone: string }) {
+export function JustCallPanel({ phone, endpoint = '/api/admin/justcall', lineManaged = false }: { phone: string; endpoint?: string; lineManaged?: boolean }) {
   const [data, setData] = useState<Timeline | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -39,7 +39,7 @@ export function JustCallPanel({ phone }: { phone: string }) {
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true); setError('')
     try {
-      const response = await fetch(`/api/admin/justcall?phone=${encodeURIComponent(phone)}`, { cache: 'no-store', signal })
+      const response = await fetch(`${endpoint}?phone=${encodeURIComponent(phone)}`, { cache: 'no-store', signal })
       const body = await response.json().catch(() => null)
       if (!response.ok || !valid(body)) throw new Error((body as { error?: string } | null)?.error || 'Call history is unavailable.')
       setData(body)
@@ -47,13 +47,13 @@ export function JustCallPanel({ phone }: { phone: string }) {
       setLine(current => current || toE164(known ? `+${known.replace(/\D/g, '')}` : ''))
     } catch (cause) { if (!signal?.aborted) { setData(null); setError(cause instanceof Error ? cause.message : 'Call history is unavailable.') } }
     finally { if (!signal?.aborted) setLoading(false) }
-  }, [phone])
+  }, [phone, endpoint])
   useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort() }, [load])
 
   async function send() {
     setNotice(''); setSending(true)
     try {
-      const response = await fetch('/api/admin/justcall', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'send_sms', contactNumber: target, justcallNumber: toE164(line), body: text }) })
+      const response = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'send_sms', contactNumber: target, justcallNumber: lineManaged ? '+10000000000' : toE164(line), body: text }) })
       const body = await response.json().catch(() => null)
       if (!response.ok) throw new Error(body?.error || 'The text was not sent.')
       setText(''); setNotice('Text accepted by JustCall. It appears below when JustCall confirms it.')
@@ -95,10 +95,10 @@ export function JustCallPanel({ phone }: { phone: string }) {
         </>
       ) : null}
       <div className="space-y-2 border-t border-border pt-3">
-        <label className="block text-xs font-medium">Send a text from JustCall line<input className="mt-1 block w-full rounded-lg border border-input bg-background px-3 py-2 text-sm" value={line} maxLength={20} placeholder="+12135550199" onChange={event => setLine(event.target.value)} /></label>
+        {lineManaged ? <p className="text-xs font-medium">Texts go out from the company sales line.</p> : <label className="block text-xs font-medium">Send a text from JustCall line<input className="mt-1 block w-full rounded-lg border border-input bg-background px-3 py-2 text-sm" value={line} maxLength={20} placeholder="+12135550199" onChange={event => setLine(event.target.value)} /></label>}
         <label className="block text-xs font-medium">Message{target ? ` to ${target}` : ''}<textarea className="mt-1 block w-full rounded-lg border border-input bg-background px-3 py-2 text-sm" rows={3} maxLength={1600} value={text} onChange={event => setText(event.target.value)} /></label>
         {!target ? <p className="text-xs text-muted-foreground">This phone number needs a country code (for example +1…) before a text can be sent.</p> : null}
-        <button type="button" className={button} disabled={sending || !target || !toE164(line) || !text.trim()} onClick={() => void send()}><Send className="size-4" aria-hidden="true" />{sending ? 'Sending…' : 'Send text'}</button>
+        <button type="button" className={button} disabled={sending || !target || (!lineManaged && !toE164(line)) || !text.trim()} onClick={() => void send()}><Send className="size-4" aria-hidden="true" />{sending ? 'Sending…' : 'Send text'}</button>
         {notice ? <p role="status" className="text-xs text-muted-foreground">{notice}</p> : null}
       </div>
     </section>

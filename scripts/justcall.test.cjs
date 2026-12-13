@@ -167,7 +167,7 @@ test('WhatsApp attachments arrive as one object and delivery status never moves 
 
 test('contact panel normalizes the sender, shows attachments safely, and the webhook caps streamed bodies', () => {
   const panel = require('node:fs').readFileSync('components/admin/justcall-panel.tsx', 'utf8')
-  assert.match(panel, /justcallNumber: toE164\(line\)/)
+  assert.ok(panel.includes("justcallNumber: lineManaged ? '+10000000000' : toE164(line)"))
   assert.match(panel, /media_urls\?: unknown/); assert.match(panel, /Open attachment/)
   const route = require('node:fs').readFileSync('app/api/webhooks/justcall/route.ts', 'utf8')
   assert.match(route, /getReader\(\)/); assert.doesNotMatch(route, /request\.text\(\)/)
@@ -235,4 +235,20 @@ test('staff email validates input, logs sends, and the cron route requires the s
   await assert.rejects(email.sendStaffEmail({ action: 'send_email', to: 'a@b.co', subject: 'Hi', body: 'x' }, { email: 's@a.com' }, { client, send: async () => ({ ok: false, error: 'boom secret detail' }) }), e => !/secret detail/.test(e.message) && e.status === 502)
   assert.equal(rows.length, 1)
   assert.match(require('node:fs').readFileSync('app/api/cron/justcall-alerts/route.ts', 'utf8'), /timingSafeEqual/)
+})
+
+test('Sales Dialer only reaches customers assigned to the signed-in sales agent', async () => {
+  const dialer = load('lib/staff-dialer.ts', { 'server-only': {}, '@/lib/db': { pool: {} } })
+  const seen = []
+  const client = rows => ({ query: async (sql, params) => { seen.push({ sql, params }); return { rows } } })
+  const staff = { id: 's1', role: 'sales_agent', email: 'a@auapw.com' }
+  assert.equal(await dialer.staffCanReach(staff, { phone: '+1 (555) 123-4567' }, client([{}])), true)
+  assert.equal(seen[0].params[0], 's1'); assert.equal(seen[0].params[3], '5551234567')
+  assert.match(seen[0].sql, /a\.staff_id=\$1 AND s\.role=\$2 AND s\.email=\$3 AND s\.status='active'/)
+  assert.equal(await dialer.staffCanReach(staff, { phone: '5551234567' }, client([])), false)
+  assert.equal(await dialer.staffCanReach(staff, { phone: '123' }, client([{}])), false)
+  const route = require('node:fs').readFileSync('app/api/staff/dialer/route.ts', 'utf8')
+  assert.match(route, /staff\.role === 'sales_agent' && staff\.accessLevel !== 'all'/)
+  assert.match(route, /justcallNumber: line/); assert.equal((route.match(/staffCanReach/g) || []).length >= 5, true)
+  assert.match(route, /isSameOriginRequest/)
 })
