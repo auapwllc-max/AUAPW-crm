@@ -277,3 +277,12 @@ test('AI alerts go to every listed number and only retry when nobody received th
   assert.equal((await alerts.runAlertSweep(none, { env: two, send: async () => { throw new Error('x') } })).status, 'send_failed'); assert.equal(none.claimed.size, 0)
   assert.equal((await alerts.runAlertSweep(fakeDb(calls, texts), { env: { ...env, JUSTCALL_ALERT_TO: '+15550001111,bad' } })).status, 'disabled')
 })
+
+test('alert candidates exclude already-alerted events before the limit, and the dialer pages and searches assigned customers', () => {
+  const fs = require('node:fs'), alertsSrc = fs.readFileSync('lib/justcall-alerts.ts', 'utf8')
+  assert.equal((alertsSrc.match(/NOT EXISTS \(SELECT 1 FROM public\.justcall_alerts_sent/g) || []).length, 2)
+  assert.doesNotMatch(alertsSrc, /LIMIT 50`/)
+  const page = fs.readFileSync('app/staff/dialer/page.tsx', 'utf8'), view = fs.readFileSync('components/staff/sales-dialer.tsx', 'utf8')
+  assert.match(page, /getAssignedWorkspace\(query, page\)/); assert.match(page, /hasMore\.customers/)
+  assert.match(view, /Next page/); assert.match(view, /name="q"/)
+})

@@ -5,19 +5,21 @@ type Env = Record<string, string | undefined>
 const E164 = /^\+[1-9]\d{6,14}$/
 export type AlertEvent = { key: string; kind: 'missed' | 'voicemail' | 'unanswered_text'; who: string }
 
-/** Finds events that need the owner's attention. Pure reads; nothing is marked as alerted here. Texts are looked up over the lookback plus the quiet period, so one that was too recent for the last sweep is still eligible for the next; alert keys prevent repeats. */
+/** Finds events that need the owner's attention. Pure reads; nothing is marked as alerted here. Already-alerted events are excluded before the limit, so they never crowd out new ones. Texts are looked up over the lookback plus the quiet period, so one that was too recent for the last sweep is still eligible for the next; alert keys prevent repeats. */
 export async function findAlertEvents(client: Queryable, lookbackHours: number, quietMinutes = 15): Promise<AlertEvent[]> {
   const calls = await client.query(
     `SELECT call_id, contact_name, contact_number, call_type, voicemail_transcription FROM public.justcall_calls
      WHERE live_state='ended' AND coalesce(started_at,created_at) > NOW() - make_interval(hours => $1::int)
        AND (call_type='missed' OR call_type='voicemail' OR voicemail_transcription IS NOT NULL)
-     ORDER BY coalesce(started_at,created_at) DESC LIMIT 50`, [lookbackHours])
+       AND NOT EXISTS (SELECT 1 FROM public.justcall_alerts_sent x WHERE x.alert_key = 'call:' || justcall_calls.call_id)
+     ORDER BY coalesce(started_at,created_at) DESC LIMIT 500`, [lookbackHours])
   const texts = await client.query(
     `SELECT m.message_key, m.contact_name, m.contact_number FROM public.justcall_messages m
      WHERE m.medium='sms' AND lower(coalesce(m.direction,'')) IN ('incoming','inbound')
        AND m.sent_at > NOW() - make_interval(mins => $1::int * 60 + $2::int) AND m.sent_at < NOW() - make_interval(mins => $2::int)
        AND NOT EXISTS (SELECT 1 FROM public.justcall_messages o WHERE o.phone_key=m.phone_key AND lower(coalesce(o.direction,'')) IN ('outgoing','outbound') AND o.sent_at > m.sent_at)
-     ORDER BY m.sent_at DESC LIMIT 50`, [lookbackHours, quietMinutes])
+       AND NOT EXISTS (SELECT 1 FROM public.justcall_alerts_sent x WHERE x.alert_key = 'text:' || m.message_key)
+     ORDER BY m.sent_at DESC LIMIT 500`, [lookbackHours, quietMinutes])
   const label = (name: unknown, number: unknown) => String(name || number || 'unknown caller').slice(0, 40)
   return [
     ...calls.rows.map(r => ({ key: `call:${r.call_id}`, kind: (r.call_type === 'voicemail' || r.voicemail_transcription ? 'voicemail' : 'missed') as AlertEvent['kind'], who: label(r.contact_name, r.contact_number) })),
