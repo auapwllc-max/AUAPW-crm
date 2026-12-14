@@ -36,6 +36,7 @@ import { backdropResponse } from './backdrops.js';
 import { handleOwnerAlertsApi, ownerAlertsMeta, runOwnerAlertCron, onPrecheckRecorded, recordShiftReport } from './owner-alerts.js';
 import { handleOwnerDailyApi, ownerVoiceBriefing, runOwnerDailyCron, VOICE_PATH } from './owner-daily.js';
 import { saveAssistantName } from './assistant-scope.js';
+import { handleAgentBackupApi, agentBackupMeta, justcallWebhook, agentVoiceContext, runAgentBackupCron, WEBHOOK_PATH as AGENT_BACKUP_WEBHOOK, AGENT_VOICE_PATH } from './agent-backup.js';
 
 export const BUILD = '2026.11.29-cloudflare.3';
 const SECURITY = {
@@ -190,6 +191,7 @@ async function handleApi(request,env,ctx,url){
   if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON work rule request.',415);
   return json(await mutateWorkRule(env,user,await body(request,8192),{verifySession:liveSessionVerifier(env,request)}),200,headers);
  }
+ if(path.startsWith('/api/agent-backup')){const handled=await handleAgentBackupApi(request,env,user,url,{json,body,headers});if(handled)return handled;}
  if(path.startsWith('/api/team-dashboards')){const handled=await handleTeamDashboardsApi(request,env,user,url,{json,headers});if(handled)return handled;}
  if(path.startsWith('/api/logistics/')){const handled=await handleLogisticsApi(request,env,user,url,{json,body,headers,verifySession:liveSessionVerifier(env,request)});if(handled)return handled;}
  if(path.startsWith('/api/owner/daily')){const handled=await handleOwnerDailyApi(request,env,user,url,{json,body,headers,verifySession:liveSessionVerifier(env,request)});if(handled)return handled;}
@@ -445,7 +447,7 @@ async function handleApi(request,env,ctx,url){
  }
 
  if(path==='/api/logout'&&request.method==='POST'){if(auth.session.authMode==='clerk')return json({error:'Sign out through the Clerk client to end this session.'},409,headers);await recordSignIn(env,user,'user_signed_out');const result=await logout(env,request);mergeHeaders(headers,result.headers);headers.append('set-cookie',`${CSRF_COOKIE}=; Max-Age=0; Secure; HttpOnly; Path=/; SameSite=Strict`);await event(env,user,'signed_out','','','completed','Signed out of this portal.');try{await recordShiftReport(env,user,{source:'sign_out'});}catch{console.error(JSON.stringify({event:'shift_report_unavailable'}));}return json({ok:true},200,headers);}
- if(path==='/api/meta'&&request.method==='GET')return json({build:BUILD,modules:metaModules(user),teamDashboards:teamDashboardsMeta(user),orderDesk:orderDeskMeta(user),contactBadges:contactBadgesMeta(user),comms:commsMeta(user),knowledge:knowledgeMeta(user),reviews:reviewsMeta(user),supportReviews:await supportReviewsMeta(env,user),userManagement:await userManagementMeta(env,user),chat:await chatMeta(env,user),crm:{canRead:true},collaboration:{canRead:true,canManageDepartments:rank(user)>=4},oversight:await oversightMeta(env,user),pipeline:pipelineMeta(user),inventory:await inventoryMeta(env,user),ownerAlerts:await ownerAlertsMeta(env,user),workRouting:await workRoutingMeta(env,user),timezone:'Asia/Kolkata',environment:'AUAPW staging',teams:TEAMS.filter(t=>rank(user)>=(typeof t.minRole==='number'?t.minRole:ROLE_RANK[t.minRole]||1)),capabilities:{liveData:true,source:'AUAPW staging',sourceMutations:false,manualLeadCreation:true,manualOrderCreation:true,manualUserCreation:true,personalChat:true,emailDrafting:true,businessDashboard:true,monthlyRecordFilters:true,staffCrm:true,presenceRouting:true,justCallDialer:true,emailWorkspace:true,recordAttribution:true,internalConversations:true,departmentHandoffs:true,teamPresence:true,recordActivityInsights:true,reviewConnections:true,workflowActions:true,aiConfigured:!!env.AI,assistantKnowledge:true,externalActions:false,activityReports:true},identityMode:user.email==='break-glass@local'?'shared admin key':'individual account',measurementStartedAt:(await one(env.OPS,"SELECT value FROM settings WHERE key='measurementStartedAt'"))?.value},200,headers);
+ if(path==='/api/meta'&&request.method==='GET')return json({build:BUILD,modules:metaModules(user),teamDashboards:teamDashboardsMeta(user),agentBackup:agentBackupMeta(user),orderDesk:orderDeskMeta(user),contactBadges:contactBadgesMeta(user),comms:commsMeta(user),knowledge:knowledgeMeta(user),reviews:reviewsMeta(user),supportReviews:await supportReviewsMeta(env,user),userManagement:await userManagementMeta(env,user),chat:await chatMeta(env,user),crm:{canRead:true},collaboration:{canRead:true,canManageDepartments:rank(user)>=4},oversight:await oversightMeta(env,user),pipeline:pipelineMeta(user),inventory:await inventoryMeta(env,user),ownerAlerts:await ownerAlertsMeta(env,user),workRouting:await workRoutingMeta(env,user),timezone:'Asia/Kolkata',environment:'AUAPW staging',teams:TEAMS.filter(t=>rank(user)>=(typeof t.minRole==='number'?t.minRole:ROLE_RANK[t.minRole]||1)),capabilities:{liveData:true,source:'AUAPW staging',sourceMutations:false,manualLeadCreation:true,manualOrderCreation:true,manualUserCreation:true,personalChat:true,emailDrafting:true,businessDashboard:true,monthlyRecordFilters:true,staffCrm:true,presenceRouting:true,justCallDialer:true,emailWorkspace:true,recordAttribution:true,internalConversations:true,departmentHandoffs:true,teamPresence:true,recordActivityInsights:true,reviewConnections:true,workflowActions:true,aiConfigured:!!env.AI,assistantKnowledge:true,externalActions:false,activityReports:true},identityMode:user.email==='break-glass@local'?'shared admin key':'individual account',measurementStartedAt:(await one(env.OPS,"SELECT value FROM settings WHERE key='measurementStartedAt'"))?.value},200,headers);
  if(path==='/api/team'&&request.method==='GET')return json({rows:await staffList(env)},200,headers);
  if(path==='/api/overview'&&request.method==='GET'){
   const result=await overview(env,user);const allowed=MODULES.filter(m=>rank(user)>=m.min).map(m=>m.key);const counts=await rows(env.OPS,`SELECT status,count(*) AS n FROM ai_jobs WHERE module IN (${allowed.map(()=>'?').join(',')})${rank(user)<3?' AND owner_id=? AND '+MANUAL_JOB_SCOPE_SQL:''} GROUP BY status`,[...allowed,...(rank(user)<3?[user.id,user.id]:[])]);result.ai={queued:0,running:0,completed:0,failed:0,...Object.fromEntries(counts.map(x=>[x.status,Number(x.n)]))};result.teams=TEAMS;return json(result,200,headers);
@@ -601,6 +603,9 @@ const worker = {
    if(url.pathname.startsWith('/media/backdrops/')){const media=backdropResponse(url.pathname,request.method,SECURITY);if(media)return media;}
    // Admin Popat's phone report for JustCall's AI Voice Agent. It has its own shared-secret check and answers only the owner's number.
    if(url.pathname===VOICE_PATH)return await ownerVoiceBriefing(request,env);
+   // AI backup for agents: JustCall webhooks (signed with the JustCall API secret) and the AI Voice Agent's caller lookup (shared token).
+   if(url.pathname===AGENT_BACKUP_WEBHOOK)return await justcallWebhook(request,env,ctx);
+   if(url.pathname===AGENT_VOICE_PATH)return await agentVoiceContext(request,env);
    if(url.pathname.startsWith('/api/'))return await handleApi(request,env,ctx,url);
    if(url.pathname==='/'||url.pathname==='/admin'||url.pathname.startsWith('/admin/')){
     const nonce=token(),headers=new Headers(SECURITY);headers.set('content-type','text/html; charset=utf-8');headers.set('permissions-policy',JUSTCALL_PAGE_PERMISSIONS);headers.set('content-security-policy',`default-src 'self'; script-src 'nonce-${nonce}'; style-src 'self' 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; font-src 'self'; frame-src https://app.justcall.io; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);return new Response(UI_HTML.replaceAll('__CSP_NONCE__',nonce),{headers});
@@ -612,6 +617,7 @@ const worker = {
   // Owner alerts run first and on their own: an assistant scheduling failure never stops an away report or escalation.
   try{await runOwnerAlertCron(env);}catch{console.error(JSON.stringify({event:'owner_alert_cron_failed'}));}
   try{await runOwnerDailyCron(env);}catch{console.error(JSON.stringify({event:'owner_daily_cron_failed'}));}
+  try{await runAgentBackupCron(env);}catch{console.error(JSON.stringify({event:'agent_backup_cron_failed'}));}
   await scheduledRun(env);
  },
  async queue(batch,env,ctx){
