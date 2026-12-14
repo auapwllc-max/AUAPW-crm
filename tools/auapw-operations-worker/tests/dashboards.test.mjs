@@ -230,8 +230,11 @@ test('an administrator makes an agent Limited and turns their assistant off; Lim
   await rejects(saveMemberAccess(f.env, SALES_MGR, { requestId: rid(), userId: SALES_A.id, accessLevel: 'limited', assistantEnabled: false, expectedRevision: 0 }, { verifySession: live(SALES_MGR) }), 403, 'OVERSIGHT_FORBIDDEN');
   await rejects(saveMemberAccess(f.env, ADMIN, { requestId: rid(), userId: SALES_MGR.id, accessLevel: 'limited', assistantEnabled: true, expectedRevision: 0 }, { verifySession: live(ADMIN) }), 400);
   const before = await listRecords(f.env, withMemberAccess(f.env, SALES_A), 'leads', new URLSearchParams());
-  assert.equal(before.total, 2, 'All access sees every lead'); assert.equal(before.limitedToAssigned, false);
-  const saved = await saveMemberAccess(f.env, ADMIN, { requestId: rid(), userId: SALES_A.id, accessLevel: 'limited', assistantEnabled: false, expectedRevision: 0 }, { verifySession: live(ADMIN) });
+  assert.equal(before.total, 1, 'no saved access level: Limited by default'); assert.equal(before.limitedToAssigned, true);
+  await saveMemberAccess(f.env, ADMIN, { requestId: rid(), userId: SALES_A.id, accessLevel: 'all', assistantEnabled: true, expectedRevision: 0 }, { verifySession: live(ADMIN) });
+  const all = await listRecords(f.env, withMemberAccess(f.env, SALES_A), 'leads', new URLSearchParams());
+  assert.equal(all.total, 2, 'All access sees every lead'); assert.equal(all.limitedToAssigned, false);
+  const saved = await saveMemberAccess(f.env, ADMIN, { requestId: rid(), userId: SALES_A.id, accessLevel: 'limited', assistantEnabled: false, expectedRevision: 1 }, { verifySession: live(ADMIN) });
   assert.equal(saved.control.accessLevel, 'limited'); assert.equal(saved.control.assistantEnabled, false);
   const agent = withMemberAccess(f.env, SALES_A);
   const after = await listRecords(f.env, agent, 'leads', new URLSearchParams('scope=all'));
@@ -244,7 +247,7 @@ test('an administrator makes an agent Limited and turns their assistant off; Lim
   assert.equal(card.assistantOff, true); assert.equal(f.ops.prepare('SELECT count(*) AS n FROM ai_jobs').get().n, 0, 'no assistant work for an agent whose assistant is off');
   const manager = withMemberAccess(f.env, SALES_MGR);assert.equal((await listRecords(f.env, manager, 'leads', new URLSearchParams())).total, 2, 'managers always see everything');
   const controls = await workControls(f.env, [SALES_A.id, SALES_B.id]);
-  assert.equal(controls.ready, true); assert.equal(controls.byUser.get(SALES_B.id).accessLevel, 'all');
+  assert.equal(controls.ready, true); assert.equal(controls.byUser.get(SALES_B.id).accessLevel, 'limited', 'no saved level shows as Limited, the default');
 });
 
 test('agents see their own results; team managers see their team’s; closed counts Won leads and handed-on order steps', async t => {
@@ -288,6 +291,7 @@ test('the leads board shows visible leads in the seven stage columns, flags mana
   assert.deepEqual(board.columns.find(c => c.key === 'new').cards.map(c => c.id), ['lead-2']);
   assert.equal(board.isManager, true); assert.equal(board.shown, 2);
   assert.ok(board.columns.flatMap(c => c.cards).every(c => c.canMove));
+  await saveMemberAccess(f.env, ADMIN, { requestId: rid(), userId: SALES_A.id, accessLevel: 'all', assistantEnabled: true, expectedRevision: 0 }, { verifySession: live(ADMIN) });
   const agentBoard = await getLeadBoard(f.env, withMemberAccess(f.env, SALES_A));
   const lead1 = agentBoard.columns.flatMap(c => c.cards).find(c => c.id === 'lead-1');
   assert.equal(lead1.revision, 1); assert.equal(agentBoard.isManager, false);
@@ -300,7 +304,7 @@ test('the leads board shows visible leads in the seven stage columns, flags mana
   f.ops.prepare("INSERT INTO ops_record_stages(module,record_id,stage,team,revision,last_request_id,updated_by,created_at,updated_at) VALUES('leads','lead-1','follow_up','sales',2,'r','u','t','t') ON CONFLICT(module,record_id) DO UPDATE SET stage='follow_up'").run();
   const legacy = await getLeadBoard(f.env, withMemberAccess(f.env, SALES_MGR));
   assert.deepEqual(legacy.columns.find(c => c.key === 'negotiating').cards.map(c => c.id), ['lead-1']);
-  await saveMemberAccess(f.env, ADMIN, { requestId: rid(), userId: SALES_A.id, accessLevel: 'limited', assistantEnabled: true, expectedRevision: 0 }, { verifySession: live(ADMIN) });
+  await saveMemberAccess(f.env, ADMIN, { requestId: rid(), userId: SALES_A.id, accessLevel: 'limited', assistantEnabled: true, expectedRevision: 1 }, { verifySession: live(ADMIN) });
   const limited = await getLeadBoard(f.env, withMemberAccess(f.env, SALES_A));
   assert.deepEqual(limited.columns.flatMap(c => c.cards).map(c => c.id), ['lead-2']); assert.equal(limited.limitedToAssigned, true);
   await rejects(getLeadBoard(f.env, SALES_A, { scope: 'everyone' }), 400);

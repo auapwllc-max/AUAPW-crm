@@ -172,3 +172,84 @@ test('accounts without access get no nav item and a plain notice', async () => {
   box.context.S.request = 1; await box.context.renderRoute();
   assert.deepEqual(box.requests, []); assert.match(box.page.innerHTML, /for team managers and administrators/);
 });
+
+import { getMoneyBoard, getAgentsBoard, weekStart, canSeeMoney } from '../src/team-dashboards.js';
+function seedMoney(f) {
+  const o = (table, row) => f.insert(f.ops, table, row);
+  const today = '2026-12-13T09:00:00.000Z', earlier = '2026-12-09T09:00:00.000Z';
+  const sheet = (order_id, created_at, fields) => o('ops_order_worksheets', { order_id, fields_json: JSON.stringify(fields), revision: 1, last_request_id: 'mw-' + order_id, updated_by: ADMIN.id, created_at, updated_at: created_at });
+  sheet('m1', today, { selling_price: 250000, yard_price: 150000, yard_shipping: 20000, yard_paid_on: '2026-12-13', charge_status: 'charged' });
+  sheet('m2', today, { selling_price: 100000, charge_status: 'payment_link' });
+  sheet('m3', earlier, { selling_price: 300000, yard_price: 180000, other_costs: 5000, yard_paid_on: '2026-12-09', charge_status: 'charged' });
+  sheet('m4', lastMonth, { selling_price: 999900, yard_price: 1000, yard_paid_on: '2026-11-20', charge_status: 'charged' });
+  const step = (record_id, assigned_to) => o('ops_handoff_steps', { id: 'h-' + record_id, module: 'orders', record_id, team: 'sales', position: 1, status: 'done', assigned_to, last_request_id: 'hs-' + record_id, created_at: today, updated_at: today });
+  step('m1', SALES_A.id); step('m3', SALES_A.id); step('m2', SALES_MGR.id);
+  o('record_state', { module: 'leads', record_id: 'l5', status: 'confirmed', assigned_to: SALES_A.id, updated_at: at });
+  o('record_state', { module: 'leads', record_id: 'l1', status: 'in_progress', assigned_to: SALES_A.id, updated_at: at });
+  o('ops_order_cases', { id: 'mc1', order_id: 'm1', kind: 'refund', status: 'resolved', issue: 'Fixture', customer_refund_cents: 10000, revision: 1, last_request_id: 'mc-1', opened_by: ADMIN.id, updated_by: ADMIN.id, created_at: today, updated_at: today });
+  const stage = (record_id, stg) => o('ops_record_stages', { module: 'orders', record_id, stage: stg, team: 'buying', revision: 1, last_request_id: 'ms-' + record_id, updated_by: ADMIN.id, created_at: today, updated_at: today });
+  stage('m1', 'buying'); stage('m2', 'paid');
+}
+
+test('the money board totals sold, purchased, profit and after-sale costs for today, this week and this month', async t => {
+  const f = fixture(t); seed(f); seedMoney(f);
+  const m = await getMoneyBoard(f.env, ADMIN, { now: NOW });
+  const by = key => m.periods.find(p => p.key === key);
+  assert.equal(weekStart(NOW), '2026-12-06T18:30:00.000Z', 'the week starts on Monday, India time');
+  assert.deepEqual([by('today').ordersSold, by('today').sold, by('today').purchased, by('today').knownProfit, by('today').afterSaleCost], [2, 3500, 1700, 800, 100]);
+  assert.deepEqual([by('week').ordersSold, by('week').sold, by('week').purchased, by('week').knownProfit], [3, 6500, 3550, 1950]);
+  assert.equal(by('month').sold, 6500, 'last month\'s sale stays out of this month');
+  assert.equal(m.processing.orders, 6, 'four orders from the team seed plus m1 and m2'); assert.equal(m.processing.value, 3500); assert.equal(m.processing.withoutPrice, 4, 'the seeded orders have no selling price yet');
+  assert.deepEqual([m.toProcess.ordersNotCharged, m.toProcess.value], [2, 1000]);
+  assert.equal(m.days.length, 14); assert.deepEqual(m.days.at(-1), { date: '2026-12-13', ordersSold: 2, sold: 3500, purchased: 1700 });
+  assert.equal(m.days.find(d => d.date === '2026-12-09').purchased, 1850);
+  await assert.rejects(getMoneyBoard(f.env, BS_MGR, { now: NOW }), e => e.status === 403);
+  assert.equal(canSeeMoney(SALES_MGR), true); assert.equal(canSeeMoney(SALES_A), false);
+});
+
+test('the agents board lists every agent with deals, sales, profit and open work, scoped to the viewer\'s teams', async t => {
+  const f = fixture(t); seed(f); seedMoney(f);
+  const all = await getAgentsBoard(f.env, ADMIN, new URLSearchParams(), { now: NOW });
+  assert.equal(all.team, 'all'); assert.ok(all.teams.some(x => x.key === 'all'));
+  const a = all.agents.find(x => x.id === SALES_A.id);
+  assert.deepEqual([a.dealsMonth, a.salesToday, a.ordersToday, a.salesMonth, a.ordersMonth, a.profitMonth], [1, 2500, 1, 5500, 2, 1950]);
+  assert.equal(a.openLeads.find(s => s.key === 'new').count, 1);
+  assert.equal(all.agents[0].id, SALES_A.id, 'highest sales first');
+  assert.ok(!all.agents.some(x => x.id === GONE.id), 'inactive staff left out');
+  const sales = await getAgentsBoard(f.env, SALES_MGR, new URLSearchParams('team=sales'), { now: NOW });
+  assert.deepEqual(sales.agents.map(x => x.id), [SALES_A.id], 'a manager sees their team, not themselves');
+  await assert.rejects(getAgentsBoard(f.env, SALES_MGR, new URLSearchParams('team=support'), { now: NOW }), e => e.status === 403);
+  await assert.rejects(getAgentsBoard(f.env, SALES_A, new URLSearchParams(), { now: NOW }), e => e.status === 403);
+  const bs = await getAgentsBoard(f.env, BS_MGR, new URLSearchParams(), { now: NOW });
+  assert.equal(bs.team, 'buying'); assert.deepEqual(bs.teams.map(x => x.key), ['buying', 'shipping']);
+  assert.doesNotMatch(JSON.stringify([all, bs]), new RegExp(EMAIL.replace('.', '\\.')));
+});
+
+test('the Money and Agents tabs draw their boards', async t => {
+  const f = fixture(t); seed(f); seedMoney(f);
+  const money = await getMoneyBoard(f.env, ADMIN, { now: NOW }), board = await getAgentsBoard(f.env, ADMIN, new URLSearchParams(), { now: NOW });
+  const box = uiSandbox({ meta: { teamDashboards: { canRead: true, canSeeMoney: true }, oversight: { canViewTeam: true } }, data: null, agents: null });
+  box.context.api = async path => { box.requests.push(path); return path.includes('/money') ? money : board; };
+  box.context.S.route = 'teams/money'; box.context.S.request = 1; await box.context.renderRoute();
+  assert.deepEqual(box.requests, ['/api/team-dashboards/money']);
+  assert.match(box.page.innerHTML, /aria-current="page">Money</);
+  assert.match(box.body.innerHTML, /<dt>Sold<\/dt><dd>\$3,500\.00/); assert.match(box.body.innerHTML, /Last 14 days/);
+  box.context.S.route = 'teams/agents?team=sales'; await box.context.renderRoute();
+  assert.equal(box.requests.at(-1), '/api/team-dashboards/agents?team=sales');
+  assert.match(box.body.innerHTML, /data-tdb-agent="td-sales-a"[^>]*>Fixture Sales A<\/button>/);
+  box.listeners.click({ target: { closest: s => s === '[data-tdb-agent]' ? { dataset: { tdbAgent: SALES_A.id } } : null } });
+  assert.match(box.body.innerHTML, /orders sold this month/);
+  const noMoney = uiSandbox({ meta: { teamDashboards: { canRead: false, canSeeMoney: false }, oversight: { canViewTeam: true } }, data: null, agents: null });
+  noMoney.context.S.route = 'teams/money'; noMoney.context.S.request = 1; await noMoney.context.renderRoute();
+  assert.deepEqual(noMoney.requests, []); assert.match(noMoney.page.innerHTML, /for administrators and managers/); assert.doesNotMatch(noMoney.page.innerHTML, /data-route="teams\/money"/, 'no Money tab without access');
+});
+
+import { withMemberAccess } from '../src/team-controls.js';
+test('the access lookup fails closed: a read error keeps an agent Limited, only a missing table means All', async () => {
+  const agent = { id: 'td-x', role: 'sales', is_active: 1 };
+  const failing = message => ({ OPS: { prepare: () => ({ bind: () => ({ all: async () => { throw new Error(message); } }) }) } });
+  assert.equal((await withMemberAccess(failing('D1_ERROR: network connection lost'), agent).loadAccess()).accessLevel, 'limited');
+  assert.equal((await withMemberAccess(failing('no such table: ops_member_access'), agent).loadAccess()).accessLevel, 'all');
+  const saved = { OPS: { prepare: () => ({ bind: () => ({ all: async () => ({ results: [{ access_level: 'all', assistant_enabled: 0 }] }) }) }) } };
+  assert.deepEqual(await withMemberAccess(saved, agent).loadAccess(), { accessLevel: 'all', assistantEnabled: false });
+});

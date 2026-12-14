@@ -190,7 +190,7 @@ async function handleApi(request,env,ctx,url){
   if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON work rule request.',415);
   return json(await mutateWorkRule(env,user,await body(request,8192),{verifySession:liveSessionVerifier(env,request)}),200,headers);
  }
- if(path==='/api/team-dashboards'){const handled=await handleTeamDashboardsApi(request,env,user,url,{json,headers});if(handled)return handled;}
+ if(path.startsWith('/api/team-dashboards')){const handled=await handleTeamDashboardsApi(request,env,user,url,{json,headers});if(handled)return handled;}
  if(path.startsWith('/api/logistics/')){const handled=await handleLogisticsApi(request,env,user,url,{json,body,headers,verifySession:liveSessionVerifier(env,request)});if(handled)return handled;}
  if(path.startsWith('/api/owner/daily')){const handled=await handleOwnerDailyApi(request,env,user,url,{json,body,headers,verifySession:liveSessionVerifier(env,request)});if(handled)return handled;}
  if(path.startsWith('/api/owner/')){const handled=await handleOwnerAlertsApi(request,env,user,url,{json,body,headers,verifySession:liveSessionVerifier(env,request)});if(handled)return handled;}
