@@ -67,7 +67,7 @@ function sandbox({ role = 'admin', responses = {}, route = 'overview' } = {}) {
     manualUserDirectoryHelp: () => '<div class="alert">First sign-in help</div>',
   };
   vm.createContext(context);
-  vm.runInContext(crmHelpers + '\n' + source + '\n;globalThis.out={finClaim,FIN,finParseCents,finInputDollars,finInvoicePayload,finPaymentPayload,finInvoiceTotals,finDialerLink,finRelative,finOpenInvoiceForm,finSubmitInvoice,finOpenInvoice,finSendInvoice,finRecordPayment,finVoidInvoice,finInsertNav,finSubmitInvite,finInviteAction,finCopyInviteLink,finSendEmail,finPrepareCall,renderFinanceDesk,renderInboxWorkspace,renderTeamActivity,pauseFinanceView,normalizeRoute,buildNav,navigate,renderRoute,renderOverview,manualUserDirectoryHelp};', context);
+  vm.runInContext(crmHelpers + '\n' + source + '\n;globalThis.out={finClaim,FIN,finParseCents,finInputDollars,finInvoicePayload,finPaymentPayload,finInvoiceTotals,finDialerLink,finRelative,finOpenInvoiceForm,finSubmitInvoice,finOpenInvoice,finSendInvoice,finRecordPayment,finVoidInvoice,finInsertNav,finSubmitInvite,finPhoneValid,finInviteAction,finCopyInviteLink,finSendEmail,finPrepareCall,renderFinanceDesk,renderInboxWorkspace,renderTeamActivity,pauseFinanceView,normalizeRoute,buildNav,navigate,renderRoute,renderOverview,manualUserDirectoryHelp};', context);
   context.out.finClaim(); // startApp builds the nav, which claims the signed-in session
   const flush = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)); };
   const runTimers = async () => { while (timers.length) await timers.shift()(); await flush(); };
@@ -262,7 +262,10 @@ test('administrators get an Invite by email card above the user tools; the one-t
   const post = posts(calls).find(([path]) => path === '/api/invites');
   // Assistant and Sales Dialer stay on unless the administrator switches them off on the form.
   assert.deepEqual(post[1].body, { requestId, name: 'New Agent', email: 'new@example.invalid', dashboard: 'finance', jobTitle: '', assistant: true, dialer: true });
-  assert.match(card, /starts on Limited access|start[s]? on Limited access/); assert.match(card, /data-fin="invite-suggest"/);
+  // The form accepts the same numbers as the server: international with +, or a US number.
+  for (const phone of ['+298212345', '+44 20 7946 0958', '(555) 555-0142', '1 555 555 0142']) assert.equal(ui.finPhoneValid(phone), true, phone);
+  for (const phone of ['555', '+0123456789', '22345678901', 'call me', '+1'.padEnd(31, '0')]) assert.equal(ui.finPhoneValid(phone), false, phone);
+  assert.match(card, /starts on Limited access|start[s]? on Limited access/); assert.match(card, /data-fin="invite-suggest"/); assert.match(card, /id="fin-invite-phone"[^>]*type="tel"/);
   const after = $('[data-fin-invites]').innerHTML;
   assert.match(after, /Email sending isn't connected yet/); assert.match(after, /shown only now/);
   assert.ok(after.includes(`value="${created.link}" data-fin-invite-link`)); assert.match(after, /readonly/); assert.match(after, /data-fin="invite-copy"/);

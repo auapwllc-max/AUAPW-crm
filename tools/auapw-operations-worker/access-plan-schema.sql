@@ -11,6 +11,13 @@ CREATE TABLE IF NOT EXISTS ops_dialer_access (
  updated_at TEXT NOT NULL
 );
 
+-- Phone number given on an invitation, saved to the new account when the person accepts.
+CREATE TABLE IF NOT EXISTS ops_invite_contacts (
+ invite_id TEXT PRIMARY KEY CHECK(length(invite_id) BETWEEN 1 AND 200),
+ phone TEXT NOT NULL CHECK(length(phone) BETWEEN 8 AND 16),
+ created_at TEXT NOT NULL
+);
+
 -- Choices made on the invitation form, applied when the person accepts.
 CREATE TABLE IF NOT EXISTS ops_invite_options (
  invite_id TEXT PRIMARY KEY CHECK(length(invite_id) BETWEEN 1 AND 200),
