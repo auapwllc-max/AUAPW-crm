@@ -389,6 +389,7 @@ const SCHEMA_TABLES=Object.freeze([
  ['owner-alerts-schema.sql','Owner alerts','OPS',['ops_owner_alert_sends','ops_owner_escalations','ops_shift_reports']],
  ['owner-daily-schema.sql','Owner daily report and phone report','OPS',['ops_owner_daily_reports','ops_owner_daily_sends','ops_owner_voice_requests']],
  ['dashboards-schema.sql','Manager checks, work limits and access levels','OPS',['ops_stage_requests','ops_assignment_limits','ops_member_access']],
+ ['support-reviews-schema.sql','Support reviews queue','OPS',['ops_support_reviews','ops_support_review_intake','ops_support_review_turns']],
  ['users-schema.sql','Team account receipts','IDENTITY',['portal_user_creation_requests']]
 ]);
 export const HEALTH_SCHEMAS=SCHEMA_TABLES;
