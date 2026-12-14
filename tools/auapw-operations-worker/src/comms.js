@@ -399,3 +399,8 @@ export async function justcallSendText(env,user,input){
  await batch(env.OPS,[env.OPS.prepare('INSERT INTO ops_comms_log(id,request_id,channel,user_id,user_name,contact,subject,provider_id,created_at) VALUES(?,?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),id,'sms',user.id,String(user.name||'').slice(0,200),to,'',providerId,iso()),eventStatement(env,user,'sms_sent','comms','',to.slice(-4),'Text sent from JustCall.').statement]);
  return {ok:true,id:providerId,from};
 }
+
+// The Support reviews queue reads review notification emails from one connected mailbox (read only).
+// gmailAccessFor(env, {id}) returns { token, email } for that person's connected Gmail;
+// gmailRequest(token, path) sends one Gmail API request and returns its JSON.
+export { gmailAccess as gmailAccessFor, gmail as gmailRequest };
