@@ -52,6 +52,7 @@ async function access(env, user) {
  return { member, handler: member && HANDLER_ROLES.includes(user.role), manage: rank(user) >= 3, admin: user.role === 'admin', read: member || rank(user) >= 3 };
 }
 
+/** What the signed-in person may do in the queue: { canRead, canHandle, canManage, canSetUpIntake }. */
 export async function supportReviewsMeta(env, user) {
  const none = { canRead: false, canHandle: false, canManage: false, canSetUpIntake: false };
  try { const a = await access(env, user); return { canRead: a.read, canHandle: a.handler, canManage: a.manage, canSetUpIntake: a.admin }; } catch { return none; }
@@ -61,17 +62,31 @@ export async function supportReviewsMeta(env, user) {
 function header(payload, name) { return String((payload?.headers || []).find(h => String(h.name).toLowerCase() === name.toLowerCase())?.value || '').slice(0, 2000); }
 function senderAddress(value) { const found = String(value).match(/<([^<>@\s]+@[^<>\s]+)>/) || String(value).match(/([^\s<>"]+@[^\s<>"]+)/); return found ? found[1].toLowerCase() : ''; }
 /** Which provider sent this, checked on the sender address (not the display name) and Gmail's sender checks. */
+/** True when Gmail's Authentication-Results show the sender's own domain passed: DMARC pass for that
+ * From domain, or a DKIM pass signed by that domain or a parent of it. A DKIM pass signed by some
+ * other domain (anyone can sign their own mail) does not count. */
+export function senderAligned(address, authResults = '') {
+ const domain = String(address).split('@')[1] || '';
+ if (!domain) return false;
+ const within = d => { d = String(d || '').toLowerCase().replace(/^@/, ''); return !!d && (domain === d || domain.endsWith('.' + d)); };
+ const results = String(authResults).toLowerCase().split(/;\s*/);
+ return results.some(r => (/^\s*dmarc=pass\b/.test(r) && within(r.match(/header\.from=([a-z0-9.-]+)/)?.[1])) ||
+  (/^\s*dkim=pass\b/.test(r) && within(r.match(/header\.(?:d|i)=@?([a-z0-9.-]+)/)?.[1])));
+}
+/** The review site that sent an email ('google', 'trustpilot' or 'bbb'), or null. Checked on the sender
+ * address itself (never the display name) and on Gmail's sender checks for that address's domain. */
 export function providerFor(from, authResults = '') {
  const address = senderAddress(from);
- if (!/\b(dkim|dmarc)=pass\b/i.test(authResults)) return null;
- if (address === 'businessprofile-noreply@google.com') return 'google';
- if (address === 'noreply.notifications@trustpilot.com') return 'trustpilot';
- if (/^customerreviews@([a-z0-9-]+\.)?bbb\.org$/.test(address)) return 'bbb';
- return null;
+ let provider = null;
+ if (address === 'businessprofile-noreply@google.com') provider = 'google';
+ else if (address === 'noreply.notifications@trustpilot.com') provider = 'trustpilot';
+ else if (/^customerreviews@([a-z0-9-]+\.)?bbb\.org$/.test(address)) provider = 'bbb';
+ return provider && senderAligned(address, authResults) ? provider : null;
 }
 function lines(value) { return String(value).replace(/\r\n/g, '\n').split('\n').map(line => line.trim()); }
 function stripUrls(value) { return String(value).replace(/<https?:\/\/[^>\s]*>/g, ' ').replace(/\[https?:\/\/[^\]\s]*\]/g, ' ').replace(/https?:\/\/\S+/g, ' '); }
 
+/** A Google Business Profile review email to { provider, reviewer, stars, body, replyUrl, providerReviewId }, or null. */
 export function parseGoogle(subject, body) {
  if (!/left a review for/i.test(subject)) return null;
  const starMatch = body.match(/new\s+([1-5])-star review/i);
@@ -88,6 +103,7 @@ export function parseGoogle(subject, body) {
  if (link) { const fid = link[0].match(/[?&]fid=(\d{1,30})/); replyUrl = `https://business.google.com/n/${link[1]}/reviews/${link[2]}${fid ? '?fid=' + fid[1] : ''}`; }
  return { provider: 'google', reviewer, stars: starMatch ? Number(starMatch[1]) : null, body: clean(reviewText, MAX_TEXT), replyUrl, providerReviewId: link ? link[2] : '' };
 }
+/** A Trustpilot new-review email to { provider, reviewer, stars, body, replyUrl, providerReviewId }, or null. */
 export function parseTrustpilot(subject, body) {
  const intro = body.match(/^\s*(.+?) just left a new ([1-5])-star review[^\n]*/m);
  if (!intro && !/new [1-5]-star review/i.test(subject)) return null;
@@ -100,6 +116,7 @@ export function parseTrustpilot(subject, body) {
  const stars = intro ? Number(intro[2]) : Number(subject.match(/new ([1-5])-star/i)?.[1]) || null;
  return { provider: 'trustpilot', reviewer: clean(intro?.[1] || '', 200), stars, body: clean(reviewText, MAX_TEXT), replyUrl: id ? `https://businessapp.b2b.trustpilot.com/reviews/${id[1].toLowerCase()}` : PROVIDERS.trustpilot.site, providerReviewId: id ? id[1].toLowerCase() : '' };
 }
+/** A BBB customer-review email to { provider, reviewer, stars: null, body: '', replyUrl, providerReviewId }, or null. */
 export function parseBbb(subject, body) {
  if (!/customer review/i.test(subject)) return null;
  const id = body.match(/Review ID:\s*\**\s*(\d{1,20})/i), customer = body.match(/Customer:\s*\**\s*([^\n*]{1,200})/i);
@@ -119,6 +136,8 @@ export function parseReviewEmail(message) {
 }
 
 /* ---------- intake from the connected mailbox ---------- */
+/** Reads new review emails from the chosen mailbox and adds each review once.
+ * Returns { ok, added, skipped, failed, complete } or { ok, skipped: 'intake_off' }. */
 export async function runSupportReviewIntake(env, { now = Date.now() } = {}) {
  const setup = await first(env.OPS, 'SELECT * FROM ops_support_review_intake WHERE id=1');
  if (!setup || setup.enabled !== 1 || !setup.mailbox_user_id) return { ok: true, skipped: 'intake_off', added: 0 };
@@ -154,7 +173,7 @@ export async function runSupportReviewIntake(env, { now = Date.now() } = {}) {
  }
  // Move the window forward only when every page was read and nothing failed, so nothing is skipped.
  const through = complete && !failed ? started : setup.checked_through;
- await record(failed ? 'partial' : 'ok', `${added} new review${added === 1 ? '' : 's'} added${failed ? `; ${failed} email${failed === 1 ? '' : 's'} could not be read and will be tried again` : ''}.`, through);
+ await record(failed ? 'partial' : 'ok', `${added} new review${added === 1 ? '' : 's'} added${skipped ? `; ${skipped} email${skipped === 1 ? '' : 's'} skipped (not a review, or the sender could not be verified)` : ''}${failed ? `; ${failed} email${failed === 1 ? '' : 's'} could not be read and will be tried again` : ''}.`, through);
  return { ok: true, added, skipped, failed, complete };
 }
 
@@ -179,6 +198,7 @@ async function availableSupport(env, time) {
 async function activePerson(env, id) {
  try { const p = await env.READ.prepare('SELECT id,name,role,is_active,must_change_password FROM users WHERE id=?').bind(id).first(); return p && HANDLER_ROLES.includes(p.role) && Number(p.is_active) === 1 && Number(p.must_change_password || 0) !== 1 ? p : null; } catch { return null; }
 }
+/** Assigns up to `limit` waiting reviews to available Support members. Returns { ok, assigned, reason? }. */
 export async function assignSupportReviews(env, { limit = 5 } = {}) {
  limit = Math.max(1, Math.min(10, Math.floor(Number(limit)) || 5)); let assigned = 0;
  for (let i = 0; i < limit; i++) {
@@ -199,7 +219,7 @@ export async function assignSupportReviews(env, { limit = 5 } = {}) {
  return { ok: true, assigned };
 }
 
-/** Scheduled step: read new review emails, then assign waiting reviews. Never throws. */
+/** Scheduled step: read new review emails, then assign waiting reviews. Returns { intake, routing }; never throws. */
 export async function scheduledSupportReviews(env) {
  let intake = null, routing = null;
  try { intake = await runSupportReviewIntake(env); } catch { console.error(JSON.stringify({ event: 'support_review_intake_unavailable' })); }
@@ -211,6 +231,8 @@ export async function scheduledSupportReviews(env) {
 function view(row) {
  return { id: row.id, provider: row.provider, providerLabel: PROVIDERS[row.provider]?.label || row.provider, source: row.source, reviewer: row.reviewer, stars: row.stars, body: row.body, replyUrl: row.reply_url || PROVIDERS[row.provider]?.site || '', receivedAt: row.received_at, status: row.status, assignedTo: row.assigned_to, assignedName: row.assigned_name, assignedAt: row.assigned_at, draft: row.draft, reply: row.reply, doneName: row.done_name, doneAt: row.done_at, revision: row.revision };
 }
+/** The queue for the signed-in person: rows for the chosen tab and site, counts, and for managers the
+ * Support members, and for admins the review-email setting. */
 export async function listSupportReviews(env, user, params = new URLSearchParams()) {
  const a = await access(env, user);
  if (!a.read) issue('Only the Support team can open the reviews queue.', 403, 'SUPPORT_REVIEWS_FORBIDDEN');
@@ -276,6 +298,8 @@ async function suggestReply(env, row) {
  return { draft: fallback, source: 'template' };
 }
 
+/** One change to the queue, chosen by input.intent (add, intake, check_now, suggest, save_draft,
+ * mark_replied, close, reopen, take, assign). Returns the changed review or the result of the step. */
 export async function mutateSupportReviews(env, user, input, { verifySession } = {}) {
  const a = await access(env, user);
  if (!a.read) issue('Only the Support team can change the reviews queue.', 403, 'SUPPORT_REVIEWS_FORBIDDEN');

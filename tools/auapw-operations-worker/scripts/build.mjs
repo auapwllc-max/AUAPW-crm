@@ -36,13 +36,13 @@ const dashboardCss=await readFile(path.join(root,'src/dashboard-ui.css'),'utf8')
 if(!html.includes('__DASHBOARD_UI_CODE__')||!html.includes('__DASHBOARD_UI_STYLES__'))throw new Error('Dashboard insertion point missing');
 if(/<\/script/i.test(dashboardUi)||/<\/style/i.test(dashboardCss))throw new Error('Dashboard contains an unsafe HTML terminator.');
 html=html.replace('__DASHBOARD_UI_CODE__',()=>dashboardUi).replace('__DASHBOARD_UI_STYLES__',()=>dashboardCss);
-for(const [name,label] of [['availability','AVAILABILITY'],['crm','CRM'],['collaboration','COLLABORATION'],['oversight','OVERSIGHT'],['pipeline','PIPELINE'],['record-portal','RECORD_PORTAL'],['voice','VOICE'],['logistics','LOGISTICS'],['theme','THEME'],['display','DISPLAY'],['inventory','INVENTORY'],['owner-alerts','OWNER_ALERTS'],['finance','FINANCE'],['team-chat','TEAM_CHAT'],['order-desk','ORDER_DESK'],['contact-badges','CONTACT_BADGES'],['comms','COMMS'],['support-reviews','SUPPORT_REVIEWS']]){
+for(const [name,label] of [['availability','AVAILABILITY'],['crm','CRM'],['collaboration','COLLABORATION'],['oversight','OVERSIGHT'],['pipeline','PIPELINE'],['record-portal','RECORD_PORTAL'],['voice','VOICE'],['logistics','LOGISTICS'],['theme','THEME'],['display','DISPLAY'],['inventory','INVENTORY'],['owner-alerts','OWNER_ALERTS'],['finance','FINANCE'],['team-chat','TEAM_CHAT'],['order-desk','ORDER_DESK'],['team-dashboards','TEAM_DASHBOARDS'],['contact-badges','CONTACT_BADGES'],['comms','COMMS'],['support-reviews','SUPPORT_REVIEWS']]){
  const code=await readFile(path.join(root,`src/${name}-ui.js`),'utf8'),css=await readFile(path.join(root,`src/${name}-ui.css`),'utf8');
  if(!html.includes(`__${label}_UI_CODE__`)||!html.includes(`__${label}_UI_STYLES__`))throw new Error(`${label} insertion point missing`);
  if(/<\/script/i.test(code)||/<\/style/i.test(css))throw new Error(`${label} contains an unsafe HTML terminator.`);
  html=html.replace(`__${label}_UI_CODE__`,()=>code).replace(`__${label}_UI_STYLES__`,()=>css);
 }
-if(/__(?:INVENTORY|OWNER_ALERTS|FINANCE|TEAM_CHAT|ORDER_DESK|CONTACT_BADGES|COMMS|SUPPORT_REVIEWS|THEME|VOICE|RECORD_PORTAL|LOGISTICS|KNOWLEDGE|REVIEWS|USERS|CHAT|DASHBOARD|AVAILABILITY|CRM|COLLABORATION|PIPELINE|OVERSIGHT)_UI_(?:CODE|STYLES)__/.test(html))throw new Error('A workspace asset was not packaged.');
+if(/__(?:INVENTORY|OWNER_ALERTS|TEAM_DASHBOARDS|FINANCE|TEAM_CHAT|ORDER_DESK|CONTACT_BADGES|COMMS|SUPPORT_REVIEWS|THEME|VOICE|RECORD_PORTAL|LOGISTICS|KNOWLEDGE|REVIEWS|USERS|CHAT|DASHBOARD|AVAILABILITY|CRM|COLLABORATION|PIPELINE|OVERSIGHT)_UI_(?:CODE|STYLES)__/.test(html))throw new Error('A workspace asset was not packaged.');
 const requirementsDocument=await readFile(path.resolve(root,'../../docs/AUAPW_MASTER_REQUIREMENTS_INDEX.md'),'utf8');
 const requirements=requirementsDocument.split(/\r?\n/).filter(line=>/^\| [A-Z]+-\d+ \|/.test(line)).map(line=>line.split('|').slice(1,3).map(value=>value.trim()));
 if(requirements.length<31||new Set(requirements.map(row=>row[0])).size!==requirements.length||requirements.some(row=>!row[1]))throw new Error('Master requirements index is incomplete or contains duplicate IDs.');

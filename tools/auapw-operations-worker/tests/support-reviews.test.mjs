@@ -11,7 +11,7 @@ const SALES={id:'sr-sales',name:'Synthetic Sales',email:'s@example.invalid',role
 const MANAGER={id:'sr-manager',name:'Synthetic Manager',email:'m@example.invalid',role:'manager',is_active:1};
 const ADMIN={id:'sr-admin',name:'Synthetic Admin',email:'admin@example.invalid',role:'admin',is_active:1};
 const SECRET='synthetic-google-client-secret-value';
-const PASS='mx.google.com; dkim=pass header.i=@example; spf=pass; dmarc=pass';
+const PASS='mx.google.com; dkim=pass header.i=@google.com header.i=@trustpilot.com; dkim=pass header.d=bbb.org; dmarc=pass (p=REJECT) header.from=google.com; dmarc=pass header.from=trustpilot.com; dmarc=pass header.from=bbb.org';
 const enc=new TextEncoder();
 const b64=bytes=>Buffer.from(bytes).toString('base64url');
 
@@ -49,6 +49,8 @@ test('review emails are recognised only from the real senders with passing sende
  assert.equal(providerFor('Google Business Profile <attacker@example.com>',PASS),null,'display name alone is not trusted');
  assert.equal(providerFor('<businessprofile-noreply@google.com>','mx.google.com; dkim=fail; spf=fail'),null,'failed sender checks are ignored');
  assert.equal(providerFor('<customerreviews@bbb.org.evil.example>',PASS),null);
+ assert.equal(providerFor('<businessprofile-noreply@google.com>','mx.google.com; dkim=pass header.i=@attacker.example; spf=pass smtp.mailfrom=attacker.example; dmarc=fail header.from=google.com'),null,'a DKIM pass for another domain is not enough');
+ assert.equal(providerFor('<customerreviews@nctx.bbb.org>','mx.google.com; dkim=pass header.i=@bbb.org'),'bbb','a parent-domain DKIM signature counts');
 });
 
 test('Google, Trustpilot and BBB notification emails become queue items',()=>{

@@ -401,4 +401,6 @@ export async function justcallSendText(env,user,input){
 }
 
 // The Support reviews queue reads review notification emails from one connected mailbox (read only).
+// gmailAccessFor(env, {id}) returns { token, email } for that person's connected Gmail;
+// gmailRequest(token, path) sends one Gmail API request and returns its JSON.
 export { gmailAccess as gmailAccessFor, gmail as gmailRequest };
