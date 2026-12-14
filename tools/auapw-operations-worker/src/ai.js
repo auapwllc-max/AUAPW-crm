@@ -2,6 +2,8 @@
  * payment, purchasing, publishing, or source-database mutation capability. */
 import { rank, MODULES } from './data.js';
 import { retrieveAssistantKnowledge, assistantKnowledgeCurrent, preloadAssistantKnowledge } from './knowledge.js';
+// A 17-character vehicle identification number (no I, O or Q) holding at least one digit and one letter.
+const VIN_PATTERN=/\b(?=[A-HJ-NPR-Z0-9]{0,16}\d)(?=[A-HJ-NPR-Z0-9]{0,16}[A-HJ-NPR-Z])[A-HJ-NPR-Z0-9]{17}\b/gi;
 export const AI_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 export const TEAMS = Object.freeze([
   {key:'sales',label:'Sales AI',module:'leads',modules:['leads','orders','customers','users','crm'],minRole:1,description:'Lead qualification, fitment questions, agent guidance, and follow-up drafts.'},
@@ -44,6 +46,7 @@ function text(value, max=1600) {
     .replace(/\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]+\b/g,'[credential redacted]')
     .replace(/\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}\b/g,'[credential redacted]')
     .replace(/\b\d{1,6}\s+(?:[A-Za-z0-9.'-]+\s+){1,6}(?:Street|St|Avenue|Ave|Road|Rd|Drive|Dr|Lane|Ln|Boulevard|Blvd|Court|Ct|Way|Parkway|Pkwy)\b(?:\s+(?:Apt|Suite|Unit)\s*[A-Za-z0-9-]+)?/gi,'[address redacted]')
+    .replace(VIN_PATTERN,'[VIN redacted]')
     .replace(/\b(?:\+?\d[\s().-]*){10,16}\b/g,'[number redacted]')
     .replace(/https?:\/\/[^\s<>"']+/gi,match=>{try{const url=new URL(match);url.search='';url.hash='';url.username='';url.password='';return url.toString();}catch{return '[URL redacted]';}})
     .slice(0,max);
@@ -131,8 +134,11 @@ export function validateAIOutput(output,context) {
   const guidance=Array.isArray(context.knowledge)?context.knowledge:[];
   const paths={...fieldPaths(context.record),...fieldPaths(context.activity,'activity'),...fieldPaths(guidance,'knowledge')};
   if(output.evidence.some(p=>!Object.hasOwn(paths,p))) throw new AIError('The AI cited a field that is not in the record snapshot or supplied published guidance.',502,'AI_INVALID_OUTPUT');
-  if(guidance.length&&!output.evidence.some(path=>/^knowledge\.\d+\.content$/.test(path)))throw new AIError('The assistant did not cite the supplied published company guidance. No grounded answer was accepted.',502,'AI_INVALID_OUTPUT');
+  // Rejecting an otherwise valid answer that skipped citing guidance only caused slow retries and
+  // failed analyses; keep it and tell the reader plainly that the guidance was not checked.
+  const guidanceCited=!guidance.length||output.evidence.some(path=>/^knowledge\.\d+\.content$/.test(path));
   const limitations=output.limitations.map(v=>text(v,1500));
+  if(!guidanceCited) limitations.push('This answer did not use the company guidance supplied for it. Check the linked guidance before making a policy commitment.');
   if(context.omittedFields>0) limitations.push('Contact details, sensitive values, unsupported fields, or oversized context were excluded. Verify the full record before acting.');
   if(guidance.some(article=>article.partial))limitations.push('Some company guidance was supplied as a bounded excerpt. Open the linked complete article before making a policy commitment.');
   if(context.knowledgeStorageReady===false)limitations.push('Managed knowledge storage was unavailable. Only permitted built-in published guidance was available for this answer.');

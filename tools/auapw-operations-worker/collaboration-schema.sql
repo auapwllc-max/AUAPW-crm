@@ -57,6 +57,8 @@ CREATE TABLE IF NOT EXISTS ops_record_messages (
  created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ops_record_messages_by_record ON ops_record_messages(module,record_id,created_at,id);
+-- Alert polling reads new messages by time across all records.
+CREATE INDEX IF NOT EXISTS ops_record_messages_by_created ON ops_record_messages(created_at,id);
 CREATE TABLE IF NOT EXISTS ops_collaboration_requests (
  request_id TEXT PRIMARY KEY,
  actor_id TEXT NOT NULL,

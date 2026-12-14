@@ -2,7 +2,7 @@
 const CHAT_UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const CHAT_MODES = [['chat','Ask a question'],['email','Draft an email'],['rewrite','Rewrite text'],['follow_up','Write a follow-up']];
 const CHAT_TONES = [['professional','Professional'],['friendly','Friendly'],['concise','Concise']];
-const CHAT_PROVIDERS=[['built_in','AUAPW Assistant'],['openai','OpenAI'],['anthropic','Claude']];
+const CHAT_PROVIDERS=[['built_in','Popat built-in AI'],['openai','OpenAI'],['anthropic','Claude']];
 const CHAT_STARTERS = [
   ['Customer reply','chat','Help me reply to this customer. Ask for any missing facts before drafting a response:\n'],
   ['Parts fitment checklist','chat','Build a parts fitment checklist for this vehicle and requested part. Identify the information we must verify:\n'],
@@ -10,6 +10,7 @@ const CHAT_STARTERS = [
   ['Email follow-up','follow_up','Draft a helpful follow-up email using these confirmed details. Leave missing information as clearly marked placeholders:\n']
 ];
 const CHAT = {owner:null,epoch:0,view:null,threads:[],work:new Map()};
+function chatStarterHint(label){return ({'Customer reply':'Paste the customer\'s message (and the order or part, if you have it) after the colon, then send.','Parts fitment checklist':'Add the vehicle (year, make, model, engine) and the part after the colon, then send.','Handle an objection':'Type what the customer said after the colon, then send.','Email follow-up':'Add the confirmed details (name, part, price, next step) after the colon, then send.'})[label]||'Add the details after the colon, then send.';}
 
 function chatOwner(){return S.user?JSON.stringify([S.user.id||'',S.user.email||'',S.user.role||'',S.meta.identityMode||'']):null;}
 function chatCanRead(){return !!S.user&&S.meta.chat?.canRead===true;}
@@ -27,7 +28,7 @@ function chatGuard(view){
   return chatCurrent(view)&&chatCanRead();
 }
 function chatWork(key,context=null){
-  if(!CHAT.work.has(key))CHAT.work.set(key,{owner:CHAT.owner,key,threadId:key==='new'||key.startsWith('new:')?null:key,thread:null,provider:chatDefaultProvider(),context:context?Object.freeze({...context}):null,messages:[],draft:'',mode:'chat',tone:'professional',pending:null,notice:'',emailEdits:new Map(),loaded:false,canSend:true,revision:0});
+  if(!CHAT.work.has(key))CHAT.work.set(key,{owner:CHAT.owner,key,threadId:key==='new'||key.startsWith('new:')?null:key,thread:null,provider:chatDefaultProvider(),assistant:chatDefaultAssistant(),context:context?Object.freeze({...context}):null,messages:[],draft:'',mode:'chat',tone:'professional',pending:null,notice:'',emailEdits:new Map(),loaded:false,canSend:true,revision:0});
   return CHAT.work.get(key);
 }
 function chatText(value,max=30000){return typeof value==='string'&&value.length<=max&&!value.includes('\u0000');}
@@ -37,6 +38,26 @@ function chatSafeError(error){return chatText(error?.message,600)?companyText(er
 function chatProviders(){return CHAT_PROVIDERS.map(([id,label])=>{const item=Array.isArray(S.meta.chat?.providers)?S.meta.chat.providers.find(provider=>provider?.id===id):null;return {id,label,configured:item?.configured===true,available:item?.configured===true&&item.available===true,reason:chatText(item?.reason,600)?item.reason:'Connection status is unavailable.'};});}
 function chatDefaultProvider(){const providers=chatProviders(),preferred=S.meta.chat?.defaultProvider;return providers.find(provider=>provider.id===preferred&&provider.available)?.id||providers.find(provider=>provider.available)?.id||'built_in';}
 function chatProvider(work){return chatProviders().find(provider=>provider.id===work.provider)||{id:work.provider,label:'Unavailable assistant',configured:false,available:false,reason:'This conversation uses an unavailable service.'};}
+// Team AIs the server allows this account to use (admin also sees the Main AI).
+function chatAssistants(){return (Array.isArray(S.meta.chat?.assistants)?S.meta.chat.assistants:[]).filter(item=>item&&chatId(item.id,40)&&chatText(item.label,80));}
+function chatDefaultAssistant(){const items=chatAssistants(),preferred=S.meta.chat?.defaultAssistant;return items.find(item=>item.id===preferred)?.id||items[0]?.id||null;}
+function chatAssistantLabel(work){const id=work?.thread?.assistant||work?.assistant,mine=chatAssistants().find(item=>item.id===id)?.label;return mine||(work?.thread?.assistantLabel&&chatText(work.thread.assistantLabel,80)?work.thread.assistantLabel:'AUAPW Popat');}
+// "Popat": the signed-in user's own name for an AI (e.g. Sales Popat, or a name they chose).
+function popatName(id){const items=chatAssistants(),pick=items.find(item=>item.id===id)||items.find(item=>item.id===S.meta.chat?.defaultAssistant)||items[0];return pick?.label||'AUAPW Popat';}
+function popatRename(id){
+  const items=chatAssistants(),item=items.find(entry=>entry.id===id)||items.find(entry=>entry.id===S.meta.chat?.defaultAssistant)||items[0];if(!item)return;
+  const fallback=item.defaultLabel||item.label;
+  showModal('Rename your AI',`<p class="crm-small">Give <strong>${esc(item.label)}</strong> your own name. Only you see it; your teammates keep their own names. Leave it empty to go back to <strong>${esc(fallback)}</strong>.</p><label>AI name<input id="popat-name" type="text" maxlength="40" autocomplete="off" value="${esc(item.defaultLabel?item.label:'')}" placeholder="${esc(fallback)}"></label><p class="crm-small" id="popat-name-error" role="alert"></p>`,'<button type="button" class="btn" data-action="close-modal">Cancel</button><button type="button" class="btn primary" id="popat-name-save">Save name</button>');
+  const save=$('#popat-name-save'),field=$('#popat-name');
+  const run=async()=>{if(save.disabled)return;save.disabled=true;$('#popat-name-error').textContent='';
+    try{const saved=await api('/api/assistant/name',{method:'POST',body:{assistant:item.id,name:field.value}});
+      if(S.meta.chat&&Array.isArray(saved.assistants))S.meta.chat.assistants=saved.assistants;
+      closeModal();toast(`Your AI is now called ${saved.name}.`);
+      if(typeof motorBuddyRename==='function')motorBuddyRename();
+      if(splitRoute(S.route).path==='assistant/chat'&&typeof renderRoute==='function')renderRoute({silent:true});
+    }catch(error){$('#popat-name-error').textContent=error.message||'The name could not be saved.';save.disabled=false;}};
+  save.onclick=run;field.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();run();}};
+}
 function chatContext(raw){if(raw==null)return null;if(!raw||!['leads','orders'].includes(raw.module)||!chatId(raw.recordId,200))throw new Error('The conversation record context could not be verified.');return {module:raw.module,recordId:raw.recordId};}
 function chatContextEqual(a,b){return a==null&&b==null||!!a&&!!b&&a.module===b.module&&a.recordId===b.recordId;}
 function chatNewKey(context){return context?'new:'+JSON.stringify([context.module,context.recordId]):'new';}
@@ -90,7 +111,7 @@ function chatEmailPreview(draft){
 }
 function chatMessageHTML(work,message){
   const user=message.role==='user',unavailable=message.status==='unavailable';
-  return `<article class="chat-message ${user?'is-user':'is-assistant'}" data-chat-message="${esc(message.id)}"><div class="chat-message-byline"><span class="chat-message-avatar">${user?'You':icon('ai')}</span><strong>${user?'You':'AUAPW Assistant'}</strong>${message.status==='failed'?'<span class="badge warn">No response saved</span>':''}${unavailable?'<span class="badge warn">Unavailable</span>':''}</div><div class="chat-bubble"><div class="chat-preserve">${esc(companyText(message.content))}</div>${!user&&!unavailable?chatSourceHTML(message.sources):''}${!user&&!unavailable&&message.emailDraft?chatEmailHTML(work,message):''}</div>${!user&&!unavailable&&message.status==='completed'?`<button type="button" class="chat-copy" data-chat-action="copy-reply" data-message="${esc(message.id)}">${icon('copy')}Copy response</button>`:''}</article>`;
+  return `<article class="chat-message ${user?'is-user':'is-assistant'}" data-chat-message="${esc(message.id)}"><div class="chat-message-byline"><span class="chat-message-avatar">${user?'You':icon('ai')}</span><strong>${user?'You':esc(chatAssistantLabel(work))}</strong>${message.status==='failed'?'<span class="badge warn">No response saved</span>':''}${unavailable?'<span class="badge warn">Unavailable</span>':''}</div><div class="chat-bubble"><div class="chat-preserve">${esc(companyText(message.content))}</div>${!user&&!unavailable?chatSourceHTML(message.sources):''}${!user&&!unavailable&&message.emailDraft?chatEmailHTML(work,message):''}</div>${!user&&!unavailable&&message.status==='completed'?`<button type="button" class="chat-copy" data-chat-action="copy-reply" data-message="${esc(message.id)}">${icon('copy')}Copy response</button>${typeof voiceReplyButton==='function'?voiceReplyButton(message):''}`:''}</article>`;
 }
 function chatPendingHTML(work){
   const pending=work.pending;if(!pending)return '';
@@ -102,7 +123,7 @@ function chatPendingHTML(work){
 }
 function chatSidebar(view){
   const selected=view.work.threadId;
-  return `<details class="chat-history" open><summary>${icon('activity')}Your conversations<span>${CHAT.threads.length}</span></summary><div class="chat-history-body"><button type="button" class="btn primary chat-new" data-chat-action="new">${icon('plus')}New conversation</button>${view.historyError?chatNotice(view.historyError):''}<nav aria-label="Saved conversations">${CHAT.threads.map(thread=>`<button type="button" class="chat-thread ${thread.id===selected?'active':''}" data-chat-action="thread" data-thread="${thread.id}" ${thread.id===selected?'aria-current="page"':''}><span>${esc(companyText(thread.title))}</span><small>${esc(chatDate(thread.updatedAt))}${thread.pendingRequestId?' · Response pending':''}</small></button>`).join('')||'<p class="chat-history-empty">Your saved conversations will appear here.</p>'}</nav><p class="chat-history-note">Private to your AUAPW account.</p></div></details>`;
+  return `<details class="chat-history" open><summary>${icon('activity')}Your conversations<span>${CHAT.threads.length}</span></summary><div class="chat-history-body"><button type="button" class="btn primary chat-new" data-chat-action="new">${icon('plus')}New conversation</button>${view.historyError?chatNotice(view.historyError):''}<nav aria-label="Saved conversations">${CHAT.threads.map(thread=>`<button type="button" class="chat-thread ${thread.id===selected?'active':''}" data-chat-action="thread" data-thread="${thread.id}" ${thread.id===selected?'aria-current="page"':''}><span>${esc(companyText(thread.title))}</span><small>${esc(chatDate(thread.updatedAt))}${thread.assistantLabel&&chatText(thread.assistantLabel,80)?' · '+esc(thread.assistantLabel):''}${thread.pendingRequestId?' · Response pending':''}</small></button>`).join('')||'<p class="chat-history-empty">Your saved conversations will appear here.</p>'}</nav><p class="chat-history-note">Private to your AUAPW account.</p></div></details>`;
 }
 function chatSendAllowed(work){return chatCanRead()&&S.meta.chat?.canSend===true&&S.meta.chat?.storageReady===true&&S.meta.chat?.modelReady===true&&chatProvider(work).available===true&&work.canSend!==false&&!work.pending;}
 function chatAvailability(work){
@@ -113,9 +134,14 @@ function chatAvailability(work){
   if(S.meta.chat?.canSend!==true)return 'Sending is not currently available to your account.';
   return '';
 }
+function chatAssistantHTML(work,locked){
+  const items=chatAssistants();if(!items.length)return '';
+  const current=work.thread?.assistant||work.assistant;
+  return `<div class="chat-assistant-control"><label for="chat-assistant">Your Popat</label><span class="chat-assistant-row"><select id="chat-assistant" ${locked?'disabled':''}>${items.map(item=>`<option value="${esc(item.id)}" ${item.id===current?'selected':''}>${esc(item.label)}${item.id==='main'?' · all teams + finance':''}</option>`).join('')}${current&&!items.some(item=>item.id===current)?`<option value="${esc(current)}" selected disabled>${esc(chatAssistantLabel(work))} · Not available to you</option>`:''}</select><button type="button" class="btn ghost" id="chat-assistant-rename" data-popat-rename="${esc(current||'')}">Rename</button></span><span class="chat-provider-hint">${locked?'This conversation keeps its team AI. Start a new conversation to choose another.':'Only your own team’s AI is listed. It works only on AUAPW business and workflow.'}</span></div>`;
+}
 function chatConfigurationHTML(work){
   const providers=chatProviders(),locked=!!work.threadId||!!work.pending;
-  return `<div class="chat-configuration"><div class="chat-provider-control"><label for="chat-provider">AI service</label><select id="chat-provider" ${locked?'disabled':''}>${providers.map(provider=>`<option value="${provider.id}" ${provider.id===work.provider?'selected':''} ${!provider.available?'disabled':''}>${esc(provider.label)}${provider.available?'':provider.configured?' · Unavailable':' · Not connected'}</option>`).join('')}</select><span class="chat-provider-hint">${locked?'This conversation keeps its original service. Start a new conversation to choose another.':'Choose the service for this conversation. Available services can use accessible company guidance.'}</span></div><div class="chat-provider-readiness" aria-label="AI connection status">${providers.map(provider=>`<span class="chat-provider-status ${provider.available?'is-ready':''}" title="${esc(provider.reason)}"><span class="chat-provider-dot" aria-hidden="true"></span>${esc(provider.label)} · ${provider.available?(provider.id==='built_in'?'Ready':'Configured'):provider.configured?'Unavailable':'Not connected'}</span>`).join('')}</div><p class="chat-provider-reason">${esc(chatProvider(work).reason)}</p><div class="chat-context">${work.context?`<div><strong>Record context</strong>${S.meta.collaboration?.canRead===true?`<button type="button" class="link-button" data-collaboration-record="true" data-collaboration-module="${work.context.module}" data-collaboration-id="${esc(work.context.recordId)}">${work.context.module==='leads'?'Lead':'Order'} · ${esc(work.context.recordId)}</button>`:`<span class="chat-context-ref">${work.context.module==='leads'?'Lead':'Order'} · ${esc(work.context.recordId)}</span>`}<p>The assistant can use this record only while your account has access. This conversation does not change it.</p></div>`:'<div><strong>General conversation</strong><p>To use a specific lead or order, open its record and choose “Ask about this record”.</p></div>'}${work.context&&!locked?'<button type="button" class="btn small" data-chat-action="general">Open general chat</button>':''}</div></div>`;
+  return `<div class="chat-configuration">${chatAssistantHTML(work,locked)}<div class="chat-provider-control"><label for="chat-provider">AI service</label><select id="chat-provider" ${locked?'disabled':''}>${providers.map(provider=>`<option value="${provider.id}" ${provider.id===work.provider?'selected':''} ${!provider.available?'disabled':''}>${esc(provider.label)}${provider.available?'':provider.configured?' · Unavailable':' · Not connected'}</option>`).join('')}</select><span class="chat-provider-hint">${locked?'This conversation keeps its original service. Start a new conversation to choose another.':'Choose the service for this conversation. Available services can use accessible company guidance.'}</span></div><div class="chat-provider-readiness" aria-label="AI connection status">${providers.map(provider=>`<span class="chat-provider-status ${provider.available?'is-ready':''}" title="${esc(provider.reason)}"><span class="chat-provider-dot" aria-hidden="true"></span>${esc(provider.label)} · ${provider.available?(provider.id==='built_in'?'Ready':'Configured'):provider.configured?'Unavailable':'Not connected'}</span>`).join('')}</div><p class="chat-provider-reason">${esc(chatProvider(work).reason)}</p><div class="chat-context">${work.context?`<div><strong>Record context</strong>${S.meta.collaboration?.canRead===true?`<button type="button" class="link-button" data-collaboration-record="true" data-collaboration-module="${work.context.module}" data-collaboration-id="${esc(work.context.recordId)}">${work.context.module==='leads'?'Lead':'Order'} · ${esc(work.context.recordId)}</button>`:`<span class="chat-context-ref">${work.context.module==='leads'?'Lead':'Order'} · ${esc(work.context.recordId)}</span>`}<p>The assistant can use this record only while your account has access. This conversation does not change it.</p></div>`:'<div><strong>General conversation</strong><p>To use a specific lead or order, open its record and choose “Ask about this record”.</p></div>'}${work.context&&!locked?'<button type="button" class="btn small" data-chat-action="general">Open general chat</button>':''}</div></div>`;
 }
 function chatLookupState(view){
   return view.lookup||(view.lookup={module:'orders',query:'',records:[],busy:false,notice:'',error:false,searched:false,hasMore:false});
@@ -148,7 +174,7 @@ function chatPage(view){
   const previousScroll=$('#chat-messages')?.scrollTop||0;
   const work=view.work,allowed=chatSendAllowed(work),availability=chatAvailability(work),pending=!!work.pending;
   const welcome=`<div class="chat-welcome"><span class="chat-welcome-mark">${icon('ai')}</span><p class="eyebrow">YOUR AUAPW ASSISTANT</p><h2>What would you like to work on?</h2><p>Ask a question, improve a reply, or prepare an email using your confirmed details and available company guidance.</p><div class="chat-starters">${CHAT_STARTERS.map(([label,,prompt],index)=>`<button type="button" data-chat-action="starter" data-starter="${index}" aria-label="Start: ${esc(label)}">${icon(index===1?'parts':'arrow')}<span>${esc(label)}</span><small>${esc(prompt.split('.')[0])}</small></button>`).join('')}</div></div>`;
-  $('#page').innerHTML=pageHeader('AUAPW Assistant','A conversation space for questions, useful drafts and your next steps.','','AUAPW WORKSPACE')+`<div id="chat-workspace" class="chat-layout">${chatSidebar(view)}<section class="chat-main" aria-label="AUAPW conversation"><div class="chat-conversation-heading"><div><strong>${esc(companyText(work.thread?.title||'New conversation'))}</strong><span>${work.messages.length?'Saved to your account':'Start with a question or a quick prompt'}</span></div><span class="chat-draft-badge">${icon('shield')}You stay in control</span></div>${chatConfigurationHTML(work)}${chatLookupHTML(view)}<div id="chat-messages" class="chat-messages" role="log" aria-label="Conversation messages" aria-live="polite" aria-relevant="additions">${view.loadError?chatNotice(view.loadError,true):''}${work.messages.length?work.messages.map(message=>chatMessageHTML(work,message)).join(''):!pending&&!view.loadError?welcome:''}${chatPendingHTML(work)}</div><div class="chat-composer-wrap">${work.notice?chatNotice(work.notice,true):''}${availability?chatNotice(availability):''}<form id="chat-compose" class="chat-composer"><div class="chat-composer-controls"><label>Task<select id="chat-mode" ${pending?'disabled':''}>${chatOptions(CHAT_MODES,work.mode)}</select></label><label>Tone<select id="chat-tone" ${pending?'disabled':''}>${chatOptions(CHAT_TONES,work.tone)}</select></label></div><label class="sr-only" for="chat-message-input">Your message to AUAPW Assistant</label><textarea id="chat-message-input" maxlength="4000" rows="4" placeholder="Tell me what you need. Include the details I should use…" ${pending?'readonly':''}>${esc(work.draft)}</textarea><div class="chat-composer-footer"><span id="chat-message-count">${work.draft.length} / 4,000</span><button class="btn primary" id="chat-send" type="submit" ${!allowed?'disabled':''}>${icon('arrow')}Send message</button></div></form><p class="chat-composer-note">Review generated answers and verify part fitment, prices and policies before using them. Email drafts are sent only when you choose Send in your email app.</p></div></section></div>`;
+  $('#page').innerHTML=pageHeader(popatName(),'A conversation space for questions, useful drafts and your next steps.','','AUAPW WORKSPACE')+(typeof popatChannelTabs==='function'?popatChannelTabs('ai'):'')+`<div id="chat-workspace" class="chat-layout"><div class="chat-side">${chatSidebar(view)}${typeof voiceSettingsHTML==='function'?voiceSettingsHTML():''}</div><section class="chat-main" aria-label="AUAPW conversation"><div class="chat-conversation-heading"><div><strong>${esc(companyText(work.thread?.title||'New conversation'))}</strong><span>${work.messages.length?'Saved to your account':'Start with a question or a quick prompt'}</span></div><span class="chat-draft-badge">${icon('shield')}You stay in control</span></div>${chatConfigurationHTML(work)}${chatLookupHTML(view)}<div id="chat-messages" class="chat-messages" role="log" aria-label="Conversation messages" aria-live="polite" aria-relevant="additions">${view.loadError?chatNotice(view.loadError,true):''}${work.messages.length?work.messages.map(message=>chatMessageHTML(work,message)).join(''):!pending&&!view.loadError?welcome:''}${chatPendingHTML(work)}</div><div class="chat-composer-wrap">${work.notice?chatNotice(work.notice,true):''}${availability?chatNotice(availability):''}<form id="chat-compose" class="chat-composer"><div class="chat-composer-controls"><label>Task<select id="chat-mode" ${pending?'disabled':''}>${chatOptions(CHAT_MODES,work.mode)}</select></label><label>Tone<select id="chat-tone" ${pending?'disabled':''}>${chatOptions(CHAT_TONES,work.tone)}</select></label></div><label class="sr-only" for="chat-message-input">Your message to ${esc(popatName())}</label><textarea id="chat-message-input" maxlength="4000" rows="4" placeholder="Tell me what you need. Include the details I should use…" ${pending?'readonly':''}>${esc(work.draft)}</textarea><div class="chat-composer-footer"><span class="chat-composer-tools">${typeof voiceComposerHTML==='function'?voiceComposerHTML():''}<span id="chat-message-count">${work.draft.length} / 4,000</span></span><button class="btn primary" id="chat-send" type="submit" ${!allowed?'disabled':''}>${icon('arrow')}Send message</button></div></form><p class="chat-composer-note">Review generated answers and verify part fitment, prices and policies before using them. Email drafts are sent only when you choose Send in your email app.</p></div></section></div>`;
   chatBind(view);
   $('#chat-messages').scrollTop=previousScroll;
 }
@@ -164,6 +190,9 @@ function chatBind(view){
   };
   $('#chat-mode').onchange=event=>{if(chatGuard(view)&&!work.pending&&CHAT_MODES.some(([key])=>key===event.target.value))work.mode=event.target.value;};
   $('#chat-tone').onchange=event=>{if(chatGuard(view)&&!work.pending&&CHAT_TONES.some(([key])=>key===event.target.value))work.tone=event.target.value;};
+  const renameButton=$('#chat-assistant-rename');if(renameButton)renameButton.onclick=()=>popatRename(renameButton.dataset.popatRename);
+  const assistantSelect=$('#chat-assistant');
+  if(assistantSelect)assistantSelect.onchange=event=>{if(chatGuard(view)&&!work.threadId&&!work.pending&&chatAssistants().some(item=>item.id===event.target.value)){work.assistant=event.target.value;work.notice='';chatPage(view);}};
   $('#chat-provider').onchange=event=>{if(chatGuard(view)&&!work.threadId&&!work.pending&&chatProviders().some(provider=>provider.id===event.target.value&&provider.available)){work.provider=event.target.value;work.notice='';chatPage(view);}};
   const lookupForm=$('#chat-lookup-form'),lookupModule=$('#chat-lookup-module');
   if(lookupForm&&lookupModule){
@@ -222,7 +251,7 @@ function chatConversation(raw,id){
   return {thread,messages:raw.messages.map(message=>chatMessage(message)),canSend:raw.canSend};
 }
 function chatAcceptConversation(work,result){
-  work.thread=result.thread;work.provider=result.thread.provider;work.context=result.thread.context?Object.freeze({...result.thread.context}):null;work.messages=result.messages;work.canSend=result.canSend;work.loaded=true;
+  work.thread=result.thread;work.provider=result.thread.provider;if(result.thread.assistant)work.assistant=result.thread.assistant;work.context=result.thread.context?Object.freeze({...result.thread.context}):null;work.messages=result.messages;work.canSend=result.canSend;work.loaded=true;
   const emailIds=new Set(result.messages.filter(message=>message.status==='completed'&&message.emailDraft).map(message=>message.id));
   for(const key of work.emailEdits.keys())if(!emailIds.has(key))work.emailEdits.delete(key);
   if(result.thread.pendingRequestId&&!work.pending)work.pending={owner:CHAT.owner,requestId:result.thread.pendingRequestId,threadId:work.threadId,provider:work.provider,context:work.context,payload:null,phase:'pending',note:'This conversation has a response in progress. Check the saved result.'};
@@ -256,6 +285,7 @@ async function chatApplyReceipt(work,pending,raw,view){
   }else{
     if(pending.payload&&!work.messages.some(message=>message.role==='user'&&message.requestId===pending.requestId))work.messages.push({id:'user-'+pending.requestId,requestId:pending.requestId,role:'user',content:pending.payload.message,status:'completed',mode:pending.payload.mode,tone:pending.payload.tone});
     work.messages=work.messages.filter(message=>!(message.role==='assistant'&&message.requestId===pending.requestId));work.messages.push(receipt.message);work.pending=null;work.draft='';work.notice='';work.canSend=false;
+    if(typeof voiceAnnounceReply==='function')voiceAnnounceReply(receipt.message);
   }
   if(receipt.status!=='pending')await chatRefreshTerminal(work,pending,view,work.revision);
   const active=chatActiveView(work);
@@ -277,7 +307,10 @@ async function chatSend(view){
   if(!chatGuard(view)||!chatSendAllowed(view.work))return;
   const work=view.work,message=work.draft.trim();
   if(!message||message.length>4000){work.notice='Enter a message containing 1–4,000 characters.';chatPage(view);return;}
-  const payload=Object.freeze({...(work.threadId?{threadId:work.threadId}:{provider:work.provider,...(work.context?{context:Object.freeze({...work.context})}:{})}),requestId:crypto.randomUUID(),message,mode:work.mode,tone:work.tone});
+  // A quick prompt on its own has nothing for Popat to work with: ask for the details instead of sending it empty.
+  const bareStarter=CHAT_STARTERS.find(item=>item[2].trim()===message);
+  if(bareStarter&&!work.context){work.notice=chatStarterHint(bareStarter[0]);chatPage(view);$('#chat-message-input')?.focus();return;}
+  const payload=Object.freeze({...(work.threadId?{threadId:work.threadId}:{provider:work.provider,...(work.assistant?{assistant:work.assistant}:{}),...(work.context?{context:Object.freeze({...work.context})}:{})}),requestId:crypto.randomUUID(),message,mode:work.mode,tone:work.tone});
   const pending={owner:CHAT.owner,requestId:payload.requestId,threadId:work.threadId,provider:work.provider,context:work.context,payload,phase:'sending',note:''};
   work.pending=pending;work.notice='';chatPage(view);chatScroll(view);
   try{const receipt=await api('/api/chat/messages',{method:'POST',body:payload});await chatApplyReceipt(work,pending,receipt,view);}
@@ -315,13 +348,13 @@ async function renderChatWorkspace(input={}){
   const owner=chatClaimOwner(),params=new URLSearchParams(input.params||''),id=params.get('thread');
   const view={owner,epoch:++CHAT.epoch,requestId:input.requestId??S.request,work:null,historyError:'',loadError:''};CHAT.view=view;
   if(!owner)return;
-  if(!chatCanRead()){$('#page').innerHTML=pageHeader('AUAPW Assistant','Conversation access is not available to this account.')+chatNotice('Sign in with an eligible AUAPW team account.',true);return;}
+  if(!chatCanRead()){$('#page').innerHTML=pageHeader(popatName(),'Conversation access is not available to this account.')+chatNotice('Sign in with an eligible AUAPW team account.',true);return;}
   if(id&&!CHAT_UUID.test(id)){$('#page').innerHTML=pageHeader('Conversation unavailable','Choose a saved conversation or start a new one.')+chatNotice('This conversation link is not valid.',true);return;}
   let context=null;
   try{if(!id&&(params.has('module')||params.has('recordId'))){context=chatContext({module:params.get('module'),recordId:params.get('recordId')});if(!S.meta.chat?.contextModules?.includes(context.module))throw new Error('Record conversations are not available for this workspace.');}}
   catch(error){$('#page').innerHTML=pageHeader('Record conversation unavailable','Open an accessible lead or order and choose its assistant action.')+chatNotice(error.message,true);return;}
   const work=chatWork(id||chatNewKey(context),context);if(!id&&!work.pending&&CHAT_MODES.some(([key])=>key===params.get('mode')))work.mode=params.get('mode');view.work=work;const readRevision=work.revision;
-  $('#page').innerHTML=pageHeader('AUAPW Assistant','Opening your conversation workspace…')+'<div id="chat-workspace" class="loading"><span class="spinner"></span>Loading your conversations</div>';
+  $('#page').innerHTML=pageHeader(popatName(),'Opening your conversation workspace…')+'<div id="chat-workspace" class="loading"><span class="spinner"></span>Loading your conversations</div>';
   const results=await Promise.allSettled([api('/api/chat/threads'),...(id?[api('/api/chat/threads/'+encodeURIComponent(id))]:[])]);
   if(!chatGuard(view))return;
   try{

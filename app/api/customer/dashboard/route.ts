@@ -3,6 +3,9 @@ import { pool } from "@/lib/db"
 import { ensureLeadProductColumns, ensureOrderInvoiceColumns } from "@/lib/followup"
 import { parseStatusHistory } from "@/lib/order-status"
 import { getCustomerShipmentHistory } from "@/lib/fulfillment"
+import { BRAND_DIRECTORY } from "@/lib/brand-catalog"
+import { getBrandLogoUrl } from "@/lib/data"
+import { pickCustomerVehicle } from "@/lib/customer-vehicle"
 
 const iso = (value: unknown) => value instanceof Date ? value.toISOString() : value ? String(value) : null
 const safeInternalPath = (value: unknown): string | null => {
@@ -85,8 +88,12 @@ export async function GET(request: Request) {
       updatedAt: iso(row.updated_at),
     }))
 
+    // The customer's own car, from the make/model/year on their own quote requests.
+    const vehicle = pickCustomerVehicle(quotes, BRAND_DIRECTORY, getBrandLogoUrl)
+
     return Response.json({
       customer: { name: session.user.name ?? "", email: session.user.email },
+      vehicle,
       orders,
       quotes,
       limitations: "This dashboard shows records created while signed in to this account. Older guest checkouts or quote requests are not automatically linked by email.",

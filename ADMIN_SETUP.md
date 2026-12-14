@@ -1,420 +1,94 @@
-# AUAPW Enterprise Platform - Admin & Customer Portal Setup
+# Admin portal setup
 
-## Quick Start
+How to set up the AUAPW admin portal (`/admin`) of the Next.js application.
+The separate Cloudflare operations Worker has its own guide in
+[`tools/auapw-operations-worker/README.md`](tools/auapw-operations-worker/README.md).
 
-### Admin Portal Access
-**URL:** `http://localhost:3000/admin/login` (development) or `https://allusedautopartswarehouse.com/admin/login` (production)
+## 1. Configure settings
 
-**Admin Credentials:**
-- Email: `admin@auapw.com`
-- Password: `<value of ADMIN_PASSWORD>`
+Set these in your hosting provider's environment settings for production, or in a
+local `.env.local` for development (it is git-ignored). `.env.example` lists every
+setting with comments.
 
-**Admin Dashboard:** `http://localhost:3000/admin/dashboard` or `https://allusedautopartswarehouse.com/admin/dashboard`
+| Setting | Needed for |
+| --- | --- |
+| `DATABASE_URL` | **Required.** The storefront PostgreSQL database. |
+| `BETTER_AUTH_SECRET` | **Required.** Signs admin, staff and customer sessions. At least 32 random characters: `openssl rand -base64 32`. `ADMIN_SESSION_SECRET` is accepted instead. |
+| `ADMIN_PASSWORD` | **Required for the first sign-in.** Once you change the owner password in **Admin > Security**, the saved password is used and this becomes a fallback only. |
+| `ADMIN_EMAIL` | Owner sign-in email. Defaults to `Info@Allusedautopartswarehouse.com`; `info@auapw.com` is also accepted. |
+| `AUAPW_PUBLIC_URL` | Staff invitation links and the GitHub sign-in callback. Your `https://` site address. |
+| `RESEND_API_KEY` and `EMAIL_FROM` (or `RESEND_EMAIL_DOMAIN`) | Order, quote, staff-invitation and password-reset email. The sender domain must be verified in Resend. |
+| `ADMIN_RESET_SECRET` | "Forgot password" codes for the owner account. Use its own random value. |
+| `CRON_SECRET` | Scheduled jobs (daily report, CRM, fulfillment, marketing). Cron routes reject every request while it is unset. |
+| `BLOB_READ_WRITE_TOKEN` | Catalog spreadsheet uploads. |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_ADMIN_ALLOWED_IDS` | Optional **Continue with GitHub** button. Set all three. The allow list holds numeric GitHub account IDs, not usernames (find yours at `https://api.github.com/users/<username>`). The OAuth app's callback URL is `<AUAPW_PUBLIC_URL>/api/portal/auth/github/callback`. |
+| `AI_GATEWAY_API_KEY` | Optional admin AI assistant, through Vercel AI Gateway. |
 
-**Google Shopping Merchant Center:** `https://allusedautopartswarehouse.com/admin/merchant`
+Never commit real values. Change a setting in your hosting provider, then redeploy.
 
-### Customer Portal Access
-**URL:** `http://localhost:3000/customer/login` (development) or `https://allusedautopartswarehouse.com/customer/login` (production)
+## 2. Create the admin storage
 
-**Demo Customer Credentials:**
-- Email: `demo@auapw.com`
-- Password: `Password123`
+The admin portal keeps its data (team directory, CRM, chats, fulfillment and so on)
+in tables next to the storefront's `orders` and `leads` tables. One command checks
+everything and creates what is missing:
 
-**Customer Dashboard:** `http://localhost:3000/customer/dashboard`
-
----
-
-## Features Implemented
-
-### Phase 2 - Admin Portal & Backend Infrastructure
-
-#### 1. Admin Authentication
-- Location: `/app/admin/login/page.tsx`
-- API: `POST /api/admin/auth/login`
-- Features:
-  - Secure login with token-based authentication
-  - Session management via localStorage
-  - Admin auth utilities in `/lib/admin-auth.ts`
-  - Password validation and error handling
-
-#### 2. Admin Dashboard with KPIs
-- Location: `/app/admin/dashboard/page.tsx`
-- API: `GET /api/admin/kpis?period=today|week|month|year`
-- Live Metrics:
-  - Daily Revenue
-  - Total Orders
-  - Average Order Value
-  - Approval Rate (%)
-  - Fraud Rate (%)
-  - Chargeback Rate (%)
-  - Refund Rate (%)
-  - Customer Satisfaction (rating)
-  - Average Response Time (hours)
-  - Average Shipping Time (days)
-  - Inventory Turnover
-  - Top Selling Categories
-  - Top Customers
-  - Recent Orders
-
-#### 3. Google Shopping Merchant Center
-- Location: `/app/admin/merchant/page.tsx`
-- URL: `https://allusedautopartswarehouse.com/admin/merchant`
-- Features:
-  - Product feed management
-  - Inventory sync with Google Shopping
-  - Campaign performance tracking
-  - Product listing optimization
-  - Real-time status updates
-
-#### 4. Notification System
-- Location: `/lib/notifications.ts`
-- Supports 13+ notification types:
-  - New Customer
-  - New Order
-  - Payment Success/Failure
-  - High-Risk Order Alert
-  - Chargeback Alert
-  - Refund Notification
-  - Contact Form Submission
-  - Quote Request
-  - Support Ticket Created
-  - Shipment Updates
-  - Daily Business Report
-  - Weekly Executive Report
-
-- API: `POST /api/notifications/send`
-- Features:
-  - Email template generation
-  - Multi-channel delivery (Email, Teams, SMS)
-  - Priority levels (low, normal, high, critical)
-  - Audit logging
-  - Retry mechanisms
-  - HTML email templates with branding
-
-#### 5. Customer Portal
-- Location: `/app/customer/login/page.tsx` and `/app/customer/dashboard/page.tsx`
-- Features:
-  - Customer Login/Signup
-  - Order History & Tracking
-  - Wishlist Management
-  - Saved Vehicles
-  - Account Settings
-  - Dashboard with stats
-  - Order status tracking
-  - Real-time notifications
-
----
-
-## Environment Variables Required
-
-Create a `.env.local` file with:
-
-```env
-# Admin Credentials
-ADMIN_EMAIL=admin@auapw.com
-ADMIN_PASSWORD=choose-a-long-random-password
-
-# Database
-DATABASE_URL=postgresql://user:password@localhost:5432/auapw
-
-# Email Service (Resend)
-RESEND_API_KEY=your_resend_api_key_here
-
-# Microsoft Teams Webhook (for internal notifications)
-TEAMS_WEBHOOK_URL=https://outlook.webhook.office.com/webhookb2/...
-
-# Payment Gateway
-STRIPE_SECRET_KEY=sk_test_...
-STRIPE_PUBLIC_KEY=pk_test_...
-
-# Fraud Prevention
-SIGNIFYD_API_KEY=your_signifyd_key
-SIFT_API_KEY=your_sift_key
-
-# CRM
-HUBSPOT_API_KEY=your_hubspot_key
-
-# Analytics
-POWER_BI_KEY=your_power_bi_key
-
-# Google Shopping
-GOOGLE_MERCHANT_ID=your_google_merchant_id
-GOOGLE_API_KEY=your_google_api_key
+```sh
+pnpm install
+npm run setup:admin              # check only: writes nothing
+npm run setup:admin -- --apply   # create the missing admin tables and columns
 ```
 
----
+The command reads settings from the environment, then `.env.local`, then `.env`.
+It prints setting names only, never their values, and shows which database host it
+is about to change.
 
-## API Endpoints
+- **Check only** reports each setting, confirms the database connection, and lists
+  which of the 18 storage migrations look applied. It exits with an error while a
+  required setting is missing.
+- **`--apply`** runs every `scripts/migrate-*.mjs` in dependency order, then checks
+  the result. Every migration is safe to re-run. If one fails, fix the cause and run
+  the command again. It never creates accounts, sets passwords, or copies or
+  deletes orders, leads or customers. It does add the default payment methods
+  (Authorize.Net and Pay by Phone switched on, others off) when that list is empty.
+- If it reports **Missing storefront tables**, `DATABASE_URL` points at a database
+  without the storefront's `orders` and `leads` tables. Point it at the production
+  database, or a restored copy, rather than an empty one.
 
-### Admin APIs
+Run it against a copy of the production database first if you can. To run a single
+migration, use its own npm script, for example `npm run migrate:crm`.
 
-#### Login
-```bash
-POST /api/admin/auth/login
-Content-Type: application/json
+## 3. Sign in
 
-{
-  "username": "admin@auapw.com",
-  "password": "<value of ADMIN_PASSWORD>"
-}
+1. Open `/admin/login` on your site (`https://admin.allusedautopartswarehouse.com`
+   also leads there), or `http://localhost:3000/admin/login` after `npm run dev`.
+2. Sign in with `ADMIN_EMAIL` and `ADMIN_PASSWORD`, or with **Continue with GitHub**
+   if configured.
+3. Open **Admin > Settings & Health** (`/admin/settings`). It checks every setting
+   and every table and column the admin reads, and names anything missing.
+4. Open **Admin > Security** (`/admin/security`) and set a new owner password. It is
+   stored hashed in the database and signs out older sessions.
 
-Response:
-{
-  "success": true,
-  "token": "base64_encoded_token",
-  "user": {
-    "email": "admin@auapw.com",
-    "role": "admin"
-  }
-}
-```
+Owner sessions last 8 hours in an HTTP-only cookie.
 
-#### Get KPIs
-```bash
-GET /api/admin/kpis?period=today
-Authorization: Bearer {token}
+## 4. Add your team
 
-Response:
-{
-  "success": true,
-  "period": "today",
-  "data": {
-    "dailyRevenue": 12450.50,
-    "totalOrders": 287,
-    "approvalRate": 94.2,
-    "fraudRate": 2.1,
-    ...
-  }
-}
-```
+Add staff in **Admin > Team** (`/admin/team`). Each person gets a team (sales,
+support, buying, finance or developer) and an access level:
 
-### Notification APIs
+- **Limited**: only the workspace for their team.
+- **All**: the full admin workspace.
 
-#### Send Notification
-```bash
-POST /api/notifications/send
-Authorization: Bearer {admin_token}
-Content-Type: application/json
+Invitations are emailed and are accepted at `/staff/accept-invite`, so they need
+`RESEND_API_KEY`, a verified sender and `AUAPW_PUBLIC_URL`. Staff sign in on the
+same `/admin/login` page as the owner.
 
-{
-  "type": "new_order",
-  "recipient": ["admin@auapw.com", "sales@auapw.com"],
-  "subject": "New Order Received",
-  "data": {
-    "orderNumber": "AUA-2024-0001",
-    "customerName": "John Doe",
-    "amount": 2450.50,
-    "itemCount": 3
-  },
-  "sendEmail": true,
-  "sendTeams": true,
-  "priority": "high"
-}
-```
+## Troubleshooting
 
----
-
-## Database Schema
-
-### Core Tables
-- `user` - Customer & admin users
-- `session` - Active sessions
-- `account` - Account authentication
-- `verification` - Email verification
-- `auditLog` - Activity logging
-
-### Business Tables (extend as needed)
-- `orders` - Customer orders
-- `orderItems` - Order line items
-- `customers` - Customer profiles
-- `inventory` - Product inventory
-- `notifications` - Notification history
-- `payments` - Payment records
-- `refunds` - Refund records
-
----
-
-## Notification Templates
-
-All notifications include:
-- AUAPW branding and logo
-- Professional HTML/Text formatting
-- Company contact information
-- Secure footer with company details
-- Timestamp of notification
-- Order reference when applicable
-
-### Recipient Configuration
-
-| Event | Recipients |
-|-------|------------|
-| New Customer | auapworld@gmail.com, sale@auapw.com |
-| New Order | auapworld@gmail.com, sale@auapw.com |
-| Payment Success | auapworld@gmail.com, sale@auapw.com |
-| Payment Failure | auapworld@gmail.com, sale@auapw.com |
-| High-Risk Order | auapworld@gmail.com, sale@auapw.com |
-| Chargeback | auapworld@gmail.com, sale@auapw.com |
-| Refund | auapworld@gmail.com, sale@auapw.com |
-| Contact Form | auapworld@gmail.com, sale@auapw.com |
-| Quote Request | auapworld@gmail.com, sale@auapw.com |
-| Daily Report | auapworld@gmail.com, sale@auapw.com |
-| Weekly Report | auapworld@gmail.com, sale@auapw.com |
-
----
-
-## Security Considerations
-
-1. **Admin Token Management**
-   - Tokens stored in localStorage (dev) → use secure httpOnly cookies in production
-   - Token expiration: 24 hours
-   - Token verification on every API call
-
-2. **Password Security**
-   - Use strong passwords with BCRYPT hashing in production
-   - Current setup is demo only - implement proper hashing
-
-3. **Authentication**
-   - Use Better Auth with Neon database for production
-   - Implement MFA for admin accounts
-   - Rate limit login attempts
-
-4. **Data Protection**
-   - Enable HTTPS/SSL in production
-   - Use environment variables for secrets
-   - Implement row-level security (RLS)
-   - Enable audit logging for all admin actions
-
-5. **Email Security**
-   - Use Resend for reliable email delivery
-   - Implement SPF, DKIM, DMARC records
-   - Sign emails with company certificates
-   - Monitor email delivery rates
-
----
-
-## Integration Checklist
-
-- [ ] Connect Neon database
-- [ ] Setup Resend email service
-- [ ] Configure Microsoft Teams webhooks
-- [ ] Integrate Stripe payment gateway
-- [ ] Setup Signifyd fraud detection
-- [ ] Connect HubSpot CRM
-- [ ] Configure Microsoft Power BI analytics
-- [ ] Setup Notio documentation system
-- [ ] Enable audit logging
-- [ ] Setup SSL/HTTPS
-- [ ] Configure email authentication (SPF/DKIM/DMARC)
-- [ ] Enable customer phone verification
-- [ ] Setup SMS notifications (Twilio)
-- [ ] Configure automated daily reports
-- [ ] Setup monitoring and alerting
-- [ ] Integrate Google Shopping Merchant Center
-
----
-
-## File Structure
-
-```
-app/
-├── admin/
-│   ├── login/
-│   │   └── page.tsx                    # Admin login
-│   ├── dashboard/
-│   │   └── page.tsx                    # Admin dashboard with KPIs
-│   └── merchant/
-│       └── page.tsx                    # Google Shopping Merchant Center
-├── customer/
-│   ├── login/
-│   │   └── page.tsx                    # Customer login/signup
-│   └── dashboard/
-│       └── page.tsx                    # Customer dashboard
-├── api/
-│   ├── admin/
-│   │   ├── auth/
-│   │   │   └── login/route.ts         # Admin login API
-│   │   ├── kpis/route.ts              # KPI data API
-│   │   └── merchant/route.ts          # Google Shopping API
-│   └── notifications/
-│       └── send/route.ts              # Send notification API
-
-lib/
-├── admin-auth.ts                       # Admin authentication utilities
-├── notifications.ts                    # Notification system
-├── google-merchant.ts                  # Google Shopping integration
-└── db/
-    └── schema.ts                       # Database schema
-```
-
----
-
-## Development Commands
-
-```bash
-# Install dependencies
-npm install
-
-# Set up environment variables
-cp .env.example .env.local
-
-# Run database migrations
-npm run db:migrate
-
-# Start dev server
-npm run dev
-
-# Build for production
-npm run build
-
-# Start production server
-npm start
-```
-
----
-
-## Next Steps - Phase 3
-
-1. **Payment Integration**
-   - Integrate Stripe/Chase Merchant Services
-   - Implement fraud detection (Signifyd, Sift, SEON)
-   - Setup payment reconciliation
-
-2. **Inventory Management**
-   - Build inventory dashboard
-   - Implement VIN compatibility search
-   - Create warehouse management system
-
-3. **CRM & Email Integration**
-   - Connect HubSpot CRM
-   - Setup automated email sequences
-   - Create customer segmentation
-
-4. **Advanced Analytics**
-   - Integrate Power BI dashboards
-   - Setup real-time KPI updates
-   - Create executive reports
-
-5. **Mobile App**
-   - React Native customer app
-   - Order tracking
-   - Push notifications
-
-6. **Google Shopping Expansion**
-   - Multi-region product feeds
-   - Automated bid management
-   - Performance optimization
-
----
-
-## Support
-
-For issues or questions:
-- Email: support@auapw.com
-- Phone: 1-888-887-4199
-- Hours: 7 days a week, 24-hour response time
-
----
-
-**Last Updated:** July 28, 2026
-**Version:** 2.0
-**Status:** Production Ready
+| Message | Fix |
+| --- | --- |
+| "Admin login is not configured on this server" | Set `ADMIN_PASSWORD` and `BETTER_AUTH_SECRET`, then redeploy. |
+| "Invalid email or password" | Use `ADMIN_EMAIL` (or the default address above). If the password was changed in Admin > Security, `ADMIN_PASSWORD` no longer applies; use **Forgot password**. |
+| "Password reset email is not configured" | Set `ADMIN_RESET_SECRET`, `RESEND_API_KEY` and `EMAIL_FROM`. |
+| "GitHub sign-in is not configured" | Set all three GitHub settings and `AUAPW_PUBLIC_URL`. |
+| "This GitHub account is not authorized" | Add the account's numeric ID to `GITHUB_ADMIN_ALLOWED_IDS`. |
+| An admin page is empty or shows a missing table | Run `npm run setup:admin` and follow what it reports. |

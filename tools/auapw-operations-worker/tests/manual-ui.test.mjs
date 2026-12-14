@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readUiTemplate } from './support/ui-template.mjs';
 import vm from 'node:vm';
 import { randomUUID } from 'node:crypto';
 
-const html = readFileSync(new URL('../src/ui.html', import.meta.url), 'utf8');
+const html = readUiTemplate();
 const script = html.match(/<script nonce="__CSP_NONCE__">([\s\S]*?)<\/script>/)[1];
 const prefix = script.slice(0, script.indexOf("document.addEventListener('click'"));
 

@@ -5,6 +5,13 @@ const ELIGIBLE = ['sales','staff'];
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const LEASE_SECONDS = 300, HEARTBEAT_SECONDS = 60, MAX_ASSIGNMENTS = 5, STREAM_LIMIT = 10;
 const STREAMS = ['source_leads','source_orders','manual_leads','manual_orders'];
+/** Agents whose open work (active handoff steps plus assigned leads not Won or Lost) has reached the limit a
+ * manager set in ops_assignment_limits (dashboards-schema.sql). Missing storage means no limits. */
+async function atLimit(env,ids){
+ if(!ids.length)return new Set();
+ try{const found=(await env.OPS.prepare("SELECT l.user_id FROM ops_assignment_limits l WHERE l.user_id IN (SELECT value FROM json_each(?)) AND l.max_open<=((SELECT count(*) FROM ops_handoff_steps s WHERE s.assigned_to=l.user_id AND s.status='assigned')+(SELECT count(*) FROM record_state r LEFT JOIN ops_record_stages st ON st.module=r.module AND st.record_id=r.record_id WHERE r.module='leads' AND r.assigned_to=l.user_id AND COALESCE(st.stage,'new') NOT IN ('won','lost')))").bind(JSON.stringify(ids)).all()).results||[];return new Set(found.map(row=>row.user_id));}
+ catch{return new Set();}
+}
 const AVAIL_FIELDS = 'user_id,user_role,available,revision,last_request_id,heartbeat_at,lease_expires_at,last_assigned_sequence,updated_at';
 const SOURCE_USER = "u.id AS user_id,u.name AS user_name,u.role AS user_role,u.is_active,u.must_change_password,u.totp_enabled,(SELECT value FROM settings WHERE key='require_2fa_sales') AS require_2fa_sales";
 const RECORD_EDITS = "'workflow_status_changed','note_added','assignment_changed','manual_record_created','order_actual_costs_saved','crm_followup_created','crm_followup_updated','record_attribution_saved','record_message_added','department_handoff_updated','deal_closed_handoff'";
@@ -164,7 +171,9 @@ async function target(env){
   // Reconcile obsolete presence without changing explicit opt-in. Captured
   // role/revision/lease guards preserve a newer verified heartbeat or toggle.
   if(invalid.length)await db(env).prepare("UPDATE ops_work_availability SET lease_expires_at=? WHERE available=1 AND EXISTS(SELECT 1 FROM json_each(?) stale WHERE user_id=json_extract(stale.value,'$.id') AND user_role=json_extract(stale.value,'$.role') AND revision=json_extract(stale.value,'$.revision') AND lease_expires_at=json_extract(stale.value,'$.lease'))").bind(time,JSON.stringify(invalid.map(row=>({id:row.user_id,role:row.user_role,revision:row.revision,lease:row.lease_expires_at})))).run();
-  const found=available.find(row=>sourceReady(map.get(row.user_id),row.user_role));if(found)return {...found,user:map.get(found.user_id)};
+  // Agents already at the work limit a manager set are skipped (dashboards-schema.sql; no limits until applied).
+  const full=await atLimit(env,available.map(row=>row.user_id));
+  const found=available.find(row=>!full.has(row.user_id)&&sourceReady(map.get(row.user_id),row.user_role));if(found)return {...found,user:map.get(found.user_id)};
  }
  return null;
 }
@@ -233,3 +242,4 @@ export async function assignAvailableWork(env,{limit=MAX_ASSIGNMENTS}={}){
   if(!summary.reason)summary.reason=summary.assigned?'assigned':'no_new_unassigned_work';return summary;
  }catch(error){storageFailure(error);}
 }
+

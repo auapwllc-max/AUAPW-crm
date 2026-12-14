@@ -1,13 +1,15 @@
-import { neon } from '@neondatabase/serverless'
+import pg from 'pg'
 
-const sql = neon(process.env.DATABASE_URL)
+if (!process.env.DATABASE_URL) throw new Error('Set DATABASE_URL for the reviewed target database before running this migration.')
+const client = new pg.Client({ connectionString: process.env.DATABASE_URL })
 
 async function main() {
+  await client.connect()
   console.log('[v0] Altering payment_gateways table...')
 
-  await sql`ALTER TABLE payment_gateways ADD COLUMN IF NOT EXISTS "instructions" text`
-  await sql`ALTER TABLE payment_gateways ADD COLUMN IF NOT EXISTS "paymentLink" text`
-  await sql`ALTER TABLE payment_gateways ADD COLUMN IF NOT EXISTS "envVarsRequired" json DEFAULT '[]'::json`
+  await client.query(`ALTER TABLE payment_gateways ADD COLUMN IF NOT EXISTS "instructions" text`)
+  await client.query(`ALTER TABLE payment_gateways ADD COLUMN IF NOT EXISTS "paymentLink" text`)
+  await client.query(`ALTER TABLE payment_gateways ADD COLUMN IF NOT EXISTS "envVarsRequired" json DEFAULT '[]'::json`)
 
   console.log('[v0] Columns ensured. Seeding additional presets...')
 
@@ -73,21 +75,23 @@ async function main() {
   ]
 
   for (const preset of presets) {
-    await sql`
-      INSERT INTO payment_gateways (id, name, slug, type, description, "isEnabled", "isDefault", "sortOrder", instructions, "paymentLink", "envVarsRequired")
-      VALUES (
-        ${preset.id}, ${preset.name}, ${preset.slug}, ${preset.type}, ${preset.description},
-        ${preset.isEnabled}, ${preset.isDefault}, ${preset.sortOrder},
-        ${preset.instructions ?? null}, ${preset.paymentLink ?? null}, ${preset.envVarsRequired}
-      )
-      ON CONFLICT (slug) DO NOTHING
-    `
+    await client.query(
+      `INSERT INTO payment_gateways (id, name, slug, type, description, "isEnabled", "isDefault", "sortOrder", instructions, "paymentLink", "envVarsRequired")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       ON CONFLICT (slug) DO NOTHING`,
+      [
+        preset.id, preset.name, preset.slug, preset.type, preset.description,
+        preset.isEnabled, preset.isDefault, preset.sortOrder,
+        preset.instructions ?? null, preset.paymentLink ?? null, preset.envVarsRequired,
+      ],
+    )
   }
 
   console.log('[v0] Payment gateway presets seeded.')
 }
 
 main()
+  .finally(() => client.end().catch(() => undefined))
   .then(() => {
     console.log('[v0] Migration complete.')
     process.exit(0)

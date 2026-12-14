@@ -30,6 +30,12 @@ release receipt records the accepted Worker version and live verification.
 See the [portal README](tools/auapw-operations-worker/README.md) for configuration,
 permissions, provider setup, and recovery details.
 
+## Set up the admin portal
+
+The Next.js application's admin portal (`/admin`) is set up with
+`npm run setup:admin`, which checks settings and the database and, with `--apply`,
+creates the admin storage. See [ADMIN_SETUP.md](ADMIN_SETUP.md).
+
 ## Build the separate Next.js application
 
 The existing `npm run build` command builds the Eve runtime and Next.js

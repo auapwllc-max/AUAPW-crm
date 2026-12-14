@@ -196,6 +196,24 @@ export async function retrieveAssistantKnowledge(env,user,context={}){
  return {articles,storageReady,checkedAt:new Date().toISOString(),notice:storageReady?'Only current published guidance permitted for this account is supplied.': 'Managed knowledge storage is unavailable; only permitted built-in published guidance is supplied.'};
 }
 
+/** FAQs, sales rebuttals and part history that fit one lead or order (its part, brand and the customer's
+ * question), for the sales help side panel. Published guidance this account may read, best match first. */
+export async function salesTalkingPoints(env,user,{text='',make='',partType=''}={}){
+ authorized(user);
+ const seed=`${text} ${make} ${partType}`.normalize('NFKC').toLowerCase();
+ const terms=[...new Set(seed.split(/[^\p{L}\p{N}_-]+/u).filter(term=>term.length>=3&&term.length<=40&&!SEARCH_STOP.has(term)))].slice(0,12);
+ const brand=String(make||'').toLowerCase().trim(),part=String(partType||'').toLowerCase().trim();
+ const score=values=>assistantScore(values,terms,[])+(brand&&String(values.brand||'').toLowerCase()===brand?8:0)+(part&&String(values.partType||'').toLowerCase()===part?4:0)+(part&&String(values.category||'').startsWith(part)?2:0);
+ const items=STARTERS.filter(values=>permitted(values,user)).map(values=>({values,score:score(values)}));
+ let storageReady=true;
+ try{
+  const records=await rows(database(env),"SELECT id,published_json FROM ops_knowledge_articles a WHERE a.status='published' AND a.published_json IS NOT NULL AND (?=1 OR EXISTS(SELECT 1 FROM json_each(a.published_json,'$.audience') WHERE value=?)) ORDER BY a.published_at DESC,a.id LIMIT 300",[rank(user)>=3?1:0,mappedRole(user)]);
+  for(const row of records){const values={id:row.id,...savedValues(row.published_json)};items.push({values,score:score(values)});}
+ }catch(error){if(storageMissing(error)||error?.code==='KNOWLEDGE_STORAGE_UNAVAILABLE')storageReady=false;else storageFailure(error);}
+ const point=({values})=>{const line=String(values.content||'').replace(/\s+/g,' ').trim();const say=(line.match(/^.{20,300}?[.!?](\s|$)/)?.[0]||line.slice(0,300)).trim();return {id:values.id,title:values.title,summary:String(values.summary||'').slice(0,400),say,sourceLabel:values.sourceLabel||'',category:values.category};};
+ const group=collection=>items.filter(item=>collectionMatch(item.values,collection)).sort((a,b)=>b.score-a.score||String(a.values.title).localeCompare(String(b.values.title))).filter((item,index)=>item.score>0||index<2).slice(0,4).map(point);
+ return {terms,faqs:group('faq'),rebuttals:group('rebuttal'),history:group('history'),storageReady,notice:'Published AUAPW guidance. Check it fits the customer before you use it.'};
+}
 export async function assistantKnowledgeCurrent(env,user,sources,cache=new Map()){
  authorized(user);if(!Array.isArray(sources)||sources.length>4)return false;
  for(const source of sources){
