@@ -21,7 +21,7 @@ const ENDPOINTS=Object.freeze({
 });
 export const GATEWAY_PAGE_ORIGINS=Object.freeze(['https://accept.authorize.net','https://test.authorize.net']);
 
-function issue(message,status=502,code='GATEWAY_FAILED'){const e=new Error(message);e.status=status;e.code=code;throw e;}
+function issue(message,status=502,code='GATEWAY_FAILED'){const e=new Error(message);e.status=status;e.code=code;e.billing=true;throw e;}
 export function authnetMode(env){return env?.AUTHNET_MODE==='sandbox'?'sandbox':'production';}
 export function authnetConfigured(env){return typeof env?.AUTHNET_API_LOGIN_ID==='string'&&env.AUTHNET_API_LOGIN_ID.length>=4&&typeof env?.AUTHNET_TRANSACTION_KEY==='string'&&env.AUTHNET_TRANSACTION_KEY.length>=8;}
 export function authnetStatus(env){return {gateway:'Authorize.Net',configured:authnetConfigured(env),webhooks:typeof env?.AUTHNET_SIGNATURE_KEY==='string'&&env.AUTHNET_SIGNATURE_KEY.length>=16,mode:authnetMode(env)};}

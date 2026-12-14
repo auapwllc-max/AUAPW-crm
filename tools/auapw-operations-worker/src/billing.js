@@ -18,6 +18,7 @@ import { financeAccess } from './finance.js';
 import { rank } from './data.js';
 import { recordCompliance } from './compliance.js';
 import { authnetStatus, authnetConfigured, hostedPaymentToken, transactionDetails, findTransactionsForInvoice, verifyWebhookSignature, webhookTransactionId } from './payment-gateways.js';
+import { BRAND_LOGO_JPEG_BASE64 } from './brand-logo.js';
 import { BRAND, OPTION_LABELS, brandContact, documentEmailHtml, documentEmailText, invoicePage, quotePage, gatewayHandoffPage, messagePage, money } from './billing-pages.js';
 
 export const PAYMENT_OPTIONS=Object.freeze(Object.keys(OPTION_LABELS));
@@ -397,11 +398,10 @@ function sameOrigin(request,url){return request.headers.get('origin')===url.orig
 const nonceValue=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
 
 /** Handles /q/<token>, /i/<token>, /i/<token>/approve, /i/<token>/card and /brand/logo.jpg. Returns null for other paths. */
-export async function handleBillingPublic(request,env,url,{security,logo}){
+export async function handleBillingPublic(request,env,url,{security}){
  const path=url.pathname,nonce=nonceValue(),contact=brandContact(env),logoLink=logoUrl(url.origin);
  if(path==='/brand/logo.jpg'&&['GET','HEAD'].includes(request.method)){
-  const m=/^data:image\/(jpeg|png);base64,([A-Za-z0-9+/=]+)$/.exec(logo||'');if(!m)return new Response('Not found',{status:404});
-  const bytes=Uint8Array.from(atob(m[2]),c=>c.charCodeAt(0)),h=new Headers({'content-type':`image/${m[1]}`,'cache-control':'public, max-age=86400','x-content-type-options':'nosniff'});
+  const bytes=Uint8Array.from(atob(BRAND_LOGO_JPEG_BASE64),c=>c.charCodeAt(0)),h=new Headers({'content-type':'image/jpeg','cache-control':'public, max-age=86400','x-content-type-options':'nosniff'});
   return new Response(request.method==='HEAD'?null:bytes,{headers:h});
  }
  const quoteMatch=/^\/q\/([a-f0-9]{64})$/.exec(path),invoiceMatch=/^\/i\/([a-f0-9]{64})(?:\/(approve|card))?$/.exec(path);
