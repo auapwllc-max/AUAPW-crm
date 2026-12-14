@@ -67,8 +67,13 @@ export async function createInvite(env,user,input,{origin}){
  if(!options.assistant||!options.dialer){try{await db.prepare('SELECT 1 FROM ops_invite_options LIMIT 1').first();}catch{issue('Apply access-plan-schema.sql before switching the assistant or dialer off on an invitation.',503,'INVITE_STORAGE_UNAVAILABLE');}}
  const id=crypto.randomUUID(),now=new Date().toISOString(),placeholder=await sha256('pending:'+id);
  await q(db,"INSERT INTO ops_user_invites(id,request_id,token_hash,email,name,dashboard,status,email_status,created_by,created_by_name,created_at,expires_at) VALUES(?,?,?,?,?,?,'pending','not_sent',?,?,?,?)",[id,requestId,placeholder,email,name,input.dashboard,user.id,String(user.name||'').slice(0,200),now,now],'run');
- await saveInviteOptions(env,id,options);
- await saveInvitePhone(env,id,phone);
+ // The choices and phone must be saved with the invitation. If either fails, remove the invitation so the same form can be sent again.
+ try{await saveInviteOptions(env,id,options);await saveInvitePhone(env,id,phone);}
+ catch(error){
+  for(const sql of ['DELETE FROM ops_invite_contacts WHERE invite_id=?','DELETE FROM ops_invite_options WHERE invite_id=?','DELETE FROM ops_user_invites WHERE id=?'])await db.prepare(sql).bind(id).run().catch(()=>{});
+  if(error?.invite||error?.accessPlan)throw error;
+  issue('The invitation could not be saved. Try again.',503,'INVITE_STORAGE_UNAVAILABLE');
+ }
  const row=await q(db,'SELECT * FROM ops_user_invites WHERE id=?',[id],'first');
  const sent=await issueToken(env,user,row,origin);
  await q(db,"INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,outcome,detail,created_at) VALUES(?,?,?,?,'user_invited','users',?,?,?,?)",[crypto.randomUUID(),user.id,String(user.name||'').slice(0,200),user.role,id,sent.email.status,`Invited ${DASH.get(input.dashboard).label}`,now],'run');

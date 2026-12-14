@@ -191,3 +191,18 @@ test('if the saved phone cannot be read, the invitation stays usable and the pho
   await acceptInvite(f.env, { token, password: 'Gearbox-Orbit-58' });
   assert.equal(f.identity.prepare("SELECT phone FROM users WHERE email='phone@example.invalid'").get().phone, '+15555550142');
 });
+
+test('if saving the phone fails, the invitation is removed so the same form can be sent again with its phone', async t => {
+  const f = fixture(t);
+  const realOps = f.env.OPS;
+  let fail = true;
+  f.env.OPS = { ...realOps, prepare(sql) { if (fail && /INTO ops_invite_contacts/.test(sql)) { fail = false; throw new Error('D1_ERROR: network connection lost'); } return realOps.prepare(sql); }, batch: (...a) => realOps.batch(...a) };
+  const form = { requestId: crypto.randomUUID(), name: 'Phone Agent', email: 'phone@example.invalid', phone: '+15555550142', dashboard: 'sales' };
+  await rejects(createInvite(f.env, ADMIN, form, { origin: ORIGIN }), 503, 'INVITE_STORAGE_UNAVAILABLE');
+  assert.equal(f.ops.prepare('SELECT COUNT(*) AS n FROM ops_user_invites').get().n, 0, 'no half-saved invitation is left');
+  const made = await createInvite(f.env, ADMIN, form, { origin: ORIGIN });
+  assert.notEqual(made.duplicate, true);
+  f.env.OPS = realOps;
+  await acceptInvite(f.env, { token: made.link.split('#')[1], password: 'Gearbox-Orbit-58' });
+  assert.equal(f.identity.prepare("SELECT phone FROM users WHERE email='phone@example.invalid'").get().phone, '+15555550142');
+});
