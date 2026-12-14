@@ -184,7 +184,8 @@ export async function getTeamDashboards(env, user, { now = Date.now() } = {}) {
   };
 }
 
-/** First instant of this week (Monday) in India time, as ISO. */
+/** First instant of this week (Monday) in India time.
+ * @param {number} [now] Milliseconds since the epoch. @returns {string} ISO timestamp. */
 export function weekStart(now = Date.now()) {
   const offset = 330 * 60 * 1000, day = 86400000;
   const localMidnight = Math.floor((now + offset) / day) * day;
@@ -208,7 +209,9 @@ export function canSeeMoney(user) { return rank(user) >= 4 || user?.role === 'ma
 
 /** GET /api/team-dashboards/money — sold, purchased, still processing and still to process.
  * Sold = selling price on order worksheets started in the period. Purchased = yard price, yard shipping and
- * other costs on worksheets whose yard was paid in the period. Processing and to-process are as of now. */
+ * other costs on worksheets whose yard was paid in the period. Processing and to-process are as of now.
+ * @param {object} env Worker bindings. @param {object} user Signed-in portal user. @param {{now?:number}} [options]
+ * @returns {Promise<object>} Period totals, processing, to-process and the last 14 days. */
 export async function getMoneyBoard(env, user, { now = Date.now() } = {}) {
   if (!user?.id) issue('Sign in to see the money board.', 401, 'TEAM_DASHBOARDS_UNAUTHORIZED');
   if (!canSeeMoney(user)) issue('The money board is for administrators and managers.', 403, 'TEAM_DASHBOARDS_FORBIDDEN');
@@ -258,7 +261,9 @@ export async function getMoneyBoard(env, user, { now = Date.now() } = {}) {
 
 /** GET /api/team-dashboards/agents?team= — one row per agent with today's and this month's deals, sales and open work.
  * A won lead counts for the agent it is assigned to (or who moved it to Won). An order's sale counts for its Sales step
- * owner (or the agent assigned the order). Admins see every agent; team managers see their teams' agents. */
+ * owner (or the agent assigned the order). Admins see every agent; team managers see their teams' agents.
+ * @param {object} env Worker bindings. @param {object} user Signed-in portal user. @param {URLSearchParams} [params] team filter.
+ * @param {{now?:number}} [options] @returns {Promise<object>} Team filter options, one row per agent and totals. */
 export async function getAgentsBoard(env, user, params = new URLSearchParams(), { now = Date.now() } = {}) {
   if (!user?.id) issue('Sign in to see the agents board.', 401, 'TEAM_DASHBOARDS_UNAUTHORIZED');
   const scope = await scopeFor(env, user);

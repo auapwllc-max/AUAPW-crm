@@ -243,3 +243,13 @@ test('the Money and Agents tabs draw their boards', async t => {
   noMoney.context.S.route = 'teams/money'; noMoney.context.S.request = 1; await noMoney.context.renderRoute();
   assert.deepEqual(noMoney.requests, []); assert.match(noMoney.page.innerHTML, /for administrators and managers/); assert.doesNotMatch(noMoney.page.innerHTML, /data-route="teams\/money"/, 'no Money tab without access');
 });
+
+import { withMemberAccess } from '../src/team-controls.js';
+test('the access lookup fails closed: a read error keeps an agent Limited, only a missing table means All', async () => {
+  const agent = { id: 'td-x', role: 'sales', is_active: 1 };
+  const failing = message => ({ OPS: { prepare: () => ({ bind: () => ({ all: async () => { throw new Error(message); } }) }) } });
+  assert.equal((await withMemberAccess(failing('D1_ERROR: network connection lost'), agent).loadAccess()).accessLevel, 'limited');
+  assert.equal((await withMemberAccess(failing('no such table: ops_member_access'), agent).loadAccess()).accessLevel, 'all');
+  const saved = { OPS: { prepare: () => ({ bind: () => ({ all: async () => ({ results: [{ access_level: 'all', assistant_enabled: 0 }] }) }) }) } };
+  assert.deepEqual(await withMemberAccess(saved, agent).loadAccess(), { accessLevel: 'all', assistantEnabled: false });
+});
