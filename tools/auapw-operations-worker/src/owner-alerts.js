@@ -388,14 +388,18 @@ const SCHEMA_TABLES=Object.freeze([
  ['user-setup-schema.sql','JustCall and manager choices on invitations, and managers who may invite','OPS',['ops_invite_permissions','ops_invite_setup']],
  ['team-chat-schema.sql','Team chat and notifications','OPS',['ops_team_chat_messages','ops_team_chat_reads','ops_notification_reads']],['order-desk-schema.sql','Order desk','OPS',['ops_order_worksheets','ops_order_cases','ops_dnc_yards']],['contact-badges-schema.sql','Contact badges','OPS',['ops_contact_badges']],['comms-schema.sql','Gmail and JustCall','OPS',['ops_gmail_accounts','ops_gmail_oauth_states','ops_comms_log']],['worktools-schema.sql','Call tags and part prices','OPS',['ops_custom_tags','ops_part_prices']],
  ['owner-alerts-schema.sql','Owner alerts','OPS',['ops_owner_alert_sends','ops_owner_escalations','ops_shift_reports']],
+ ['owner-daily-schema.sql','Owner daily report and phone report','OPS',['ops_owner_daily_reports','ops_owner_daily_sends','ops_owner_voice_requests']],
  ['dashboards-schema.sql','Manager checks, work limits and access levels','OPS',['ops_stage_requests','ops_assignment_limits','ops_member_access']],
+ ['support-reviews-schema.sql','Support reviews queue','OPS',['ops_support_reviews','ops_support_review_intake','ops_support_review_turns']],
  ['users-schema.sql','Team account receipts','IDENTITY',['portal_user_creation_requests']]
 ]);
 export const HEALTH_SCHEMAS=SCHEMA_TABLES;
 const OPTIONAL_SECRETS=Object.freeze([
  ['AI providers',['OPENAI_API_KEY','OPENAI_CHAT_MODEL','ANTHROPIC_API_KEY','ANTHROPIC_CHAT_MODEL']],
  ['Sign-in (Clerk)',['CLERK_JWT_KEY','CLERK_ISSUER','CLERK_AUTHORIZED_PARTIES','CLERK_STAFF_IDS']],
- ['Public reviews',['GOOGLE_PLACES_API_KEY','TRUSTPILOT_API_KEY']]
+ ['Public reviews',['GOOGLE_PLACES_API_KEY','TRUSTPILOT_API_KEY']],
+ ['Owner report by phone and email',['OWNER_VOICE_TOKEN','OWNER_VOICE_PIN','OWNER_EMAIL','RESEND_API_KEY','CRM_EMAIL_FROM']],
+ ['Gmail and JustCall for the team',['GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET']]
 ]);
 async function tablesIn(db,names){
  if(typeof db?.prepare!=='function')return null;
