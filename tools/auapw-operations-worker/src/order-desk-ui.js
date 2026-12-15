@@ -140,7 +140,7 @@ async function deskSubmit(form){
   if(dnc?.canOverride&&confirm(`${dnc.name} is on the do-not-call yard list${dnc.reason?': '+dnc.reason:''}.\n\nUse this yard anyway?`)){try{view.data=await send(true);}catch(e2){deskBusy(form,false,e2.message);return;}}
   else{deskBusy(form,false,e.message);return;}
  }
- if(deskCurrent(view)){deskDrawOrder(view);toast(`${section.label} saved.`);}
+ if(deskCurrent(view)){deskDrawOrder(view);const site=view.data?.websiteSync;toast(site?.message?`${section.label} saved. ${site.message}`:`${section.label} saved.`,!!site&&!site.synced);}
 }
 if(typeof document!=='undefined'&&document.addEventListener){
  document.addEventListener('submit',event=>{const form=event.target?.closest?.('[data-desk-form]');if(!form)return;event.preventDefault();void deskSubmit(form);});

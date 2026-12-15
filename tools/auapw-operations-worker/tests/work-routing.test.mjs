@@ -22,7 +22,7 @@ function fixture(t,{routing=true}={}){
  function adapter(sql,readOnly){return {prepare(query){
   if(readOnly)assert.match(query,/^SELECT\b/,'identity and commerce writes are forbidden');
   function bound(params=[]){
-   function record(){assert.ok(params.length<=100,'D1 parameter bound');queries.push({query,params,readOnly});if(readOnly&&query.includes('JOIN users u ON')&&state.beforeSourceCheck){const callback=state.beforeSourceCheck;state.beforeSourceCheck=null;callback();}}
+   function record(){assert.ok(params.length<=100,'D1 parameter bound');queries.push({query,params,readOnly});if(readOnly&&(query.includes('JOIN users u ON')||/ o WHERE o\.id=\?/.test(query))&&state.beforeSourceCheck){const callback=state.beforeSourceCheck;state.beforeSourceCheck=null;callback();}}
    function run(){
     record();
     if(!readOnly&&/^(?:INSERT INTO|UPDATE) record_state\b/.test(query)&&state.beforeClaim){const callback=state.beforeClaim;state.beforeClaim=null;callback();}

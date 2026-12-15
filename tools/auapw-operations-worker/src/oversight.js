@@ -1,7 +1,7 @@
 /** Team oversight: team membership and manager scope, personal and team work summaries,
  * company work rules and lightweight new-work alerts. OPS only; source commerce tables are read, never written.
  */
-import { rank, staffList } from './data.js';
+import { rank, staffList, sourceDb } from './data.js';
 import { KNOWLEDGE_STARTERS } from './knowledge-data.js';
 
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
@@ -202,8 +202,8 @@ export async function getAlerts(env,user,since){
  const nowIso=new Date().toISOString();
  const wantApprovals=scope.admin||scope.managed.includes('sales');
  const [leadRows,orderRows,handoffs,messages,steps,coaching,escalations,reminders,approvals]=await Promise.all([
-  wantLeads?optional(env.READ,'SELECT id,created_at FROM parts_requests WHERE created_at>=? ORDER BY created_at,id LIMIT ?',[sourceCursor,ALERT_LIMIT]):null,
-  wantOrders?optional(env.READ,'SELECT id,order_number,created_at FROM orders WHERE created_at>=? ORDER BY created_at,id LIMIT ?',[sourceCursor,ALERT_LIMIT]):null,
+  wantLeads?optional(sourceDb(env,'parts_requests'),'SELECT id,created_at FROM parts_requests WHERE created_at>=? ORDER BY created_at,id LIMIT ?',[sourceCursor,ALERT_LIMIT]):null,
+  wantOrders?optional(sourceDb(env,'orders'),'SELECT id,order_number,created_at FROM orders WHERE created_at>=? ORDER BY created_at,id LIMIT ?',[sourceCursor,ALERT_LIMIT]):null,
   optional(env.OPS,"SELECT id,module,record_id,department,updated_at FROM ops_deal_handoffs WHERE assigned_to=? AND status<>'completed' AND updated_at>=? ORDER BY updated_at,id LIMIT ?",[user.id,cursor,ALERT_LIMIT]),
   optional(env.OPS,`SELECT m.id,m.module,m.record_id,m.actor_name,m.created_at FROM ops_record_messages m WHERE m.created_at>=? AND m.actor_id<>? ${allMessages?'':'AND EXISTS(SELECT 1 FROM record_state s WHERE s.module=m.module AND s.record_id=m.record_id AND s.assigned_to=?)'} ORDER BY m.created_at,m.id LIMIT ?`,allMessages?[cursor,user.id,ALERT_LIMIT]:[cursor,user.id,user.id,ALERT_LIMIT]),
   optional(env.OPS,"SELECT id,module,record_id,team,updated_at FROM ops_handoff_steps WHERE assigned_to=? AND status='assigned' AND updated_at>=? ORDER BY updated_at,id LIMIT ?",[user.id,cursor,ALERT_LIMIT]),
