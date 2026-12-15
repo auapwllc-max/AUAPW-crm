@@ -3,13 +3,14 @@
  * Writes go to OPS only. Source commerce tables are read, never written. Every change is revisioned
  * and audited in events; pre-check outcomes are kept in ops_stage_prechecks for later reporting.
  */
-import { rank, readRecord, policy, staffList, listRecords } from './data.js';
+import { rank, readRecord, policy, staffList, listRecords, sourceDb } from './data.js';
 import { TEAMS as AI_TEAMS, enqueueJob, getJob } from './ai.js';
 import { brandClean } from './assistant-scope.js';
 import { teamScope, isoTime, TEAM_LABELS } from './oversight.js';
 import { isManualRecordId } from './manual-records.js';
 import { atLimit, assistantAllowed } from './team-controls.js';
 import { salesTalkingPoints } from './knowledge.js';
+import { syncStageMove, syncMessage } from './customer-sync.js';
 
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 export const CHAIN=Object.freeze(['sales','support','buying','shipping']);
@@ -180,12 +181,12 @@ const AVAILABLE_GUARD='EXISTS(SELECT 1 FROM ops_work_availability WHERE user_id=
 async function recordFacts(env,module,id,record){
  const manual=isManualRecordId(id);
  if(module==='leads'){
-  const row=manual?null:await optionalOne(env.READ,"SELECT (vin IS NOT NULL AND trim(vin)<>'') AS has_vin,(zip IS NOT NULL AND trim(zip)<>'') AS has_zip,make,model,year,part_type,category,part_description,created_at FROM parts_requests WHERE id=?",[id]);
+  const row=manual?null:await optionalOne(sourceDb(env,'parts_requests'),"SELECT (vin IS NOT NULL AND trim(vin)<>'') AS has_vin,(zip IS NOT NULL AND trim(zip)<>'') AS has_zip,make,model,year,part_type,category,part_description,created_at FROM parts_requests WHERE id=?",[id]);
   const source=row||record||{};
   return {hasVin:row?Number(row.has_vin)===1:present(record?.vin),hasZip:row?Number(row.has_zip)===1:present(record?.zip||record?.postal_code),make:String(source.make||'').slice(0,60),model:String(source.model||'').slice(0,60),year:String(source.year||'').slice(0,8),partType:String(source.part_type||source.category||'').slice(0,80),partDescription:String(source.part_description||'').slice(0,500),createdAt:isoTime(String(source.created_at||''))};
  }
- const row=manual?null:await optionalOne(env.READ,"SELECT (tracking_number IS NOT NULL AND trim(tracking_number)<>'') AS has_tracking,(ship_postal IS NOT NULL AND trim(ship_postal)<>'') AS has_postal,payment_status,paid_at,created_at FROM orders WHERE id=?",[id]);
- const items=manual?[]:(await optional(env.READ,'SELECT name FROM order_items WHERE order_id=? ORDER BY id LIMIT 10',[id])||[]).map(item=>String(item.name||'').slice(0,160)).filter(Boolean);
+ const row=manual?null:await optionalOne(sourceDb(env,'orders'),"SELECT (tracking_number IS NOT NULL AND trim(tracking_number)<>'') AS has_tracking,(ship_postal IS NOT NULL AND trim(ship_postal)<>'') AS has_postal,payment_status,paid_at,created_at FROM orders WHERE id=?",[id]);
+ const items=manual?[]:(await optional(sourceDb(env,'order_items'),'SELECT name FROM order_items WHERE order_id=? ORDER BY id LIMIT 10',[id])||[]).map(item=>String(item.name||'').slice(0,160)).filter(Boolean);
  const source=row||record||{};
  return {hasTracking:row?Number(row.has_tracking)===1:present(record?.tracking_number),hasPostal:row?Number(row.has_postal)===1:present(record?.ship_postal||record?.postal_code),paid:String(source.payment_status||'').toLowerCase()==='paid'||present(source.paid_at),items,createdAt:isoTime(String(source.created_at||''))};
 }
@@ -227,7 +228,7 @@ async function priceHint(env,module,facts){
  if(module!=='leads')return null;
  const part=keyword(facts.partType)||keyword(facts.partDescription);if(!part)return {available:false,reason:'No part type is recorded on this lead.'};
  const make=keyword(facts.make);
- const query=terms=>optional(env.READ,`SELECT oi.unit_cents FROM order_items oi JOIN orders o ON o.id=oi.order_id WHERE (o.payment_status='paid' OR o.paid_at IS NOT NULL) AND oi.unit_cents>0 ${terms.map(()=>'AND lower(oi.name) LIKE ?').join(' ')} ORDER BY o.created_at DESC LIMIT 50`,terms.map(term=>'%'+term+'%'));
+ const query=terms=>optional(sourceDb(env,'orders'),`SELECT oi.unit_cents FROM order_items oi JOIN orders o ON o.id=oi.order_id WHERE (o.payment_status='paid' OR o.paid_at IS NOT NULL) AND oi.unit_cents>0 ${terms.map(()=>'AND lower(oi.name) LIKE ?').join(' ')} ORDER BY o.created_at DESC LIMIT 50`,terms.map(term=>'%'+term+'%'));
  let basis=make?`${part} + ${make}`:part,values=make?await query([part,make]):[];
  if(values&&!values.length&&make){basis=part;values=await query([part]);}
  if(values===null)return {available:false,reason:'Past order data is unavailable.'};
@@ -429,7 +430,9 @@ export async function mutatePipeline(env,user,input,{verifySession}={}){
  ctx=await loadContext(env,user,module,id,record);
  if(!ctx.stageRow||ctx.stageRow.last_request_id!==requestId||Number(ctx.stageRow.revision)!==expected+1)issue('This record changed while saving. Reload and try again.',409,'PIPELINE_CONFLICT');
  const assigned=ctx.steps.find(step=>step.status==='assigned'&&step.last_request_id===requestId)||null;
- return {ok:true,applied:true,precheck,assigned:assigned?{team:assigned.team,userId:assigned.assigned_to,name:assigned.assigned_name}:null,view:await buildView(env,user,ctx)};
+ // A move to Shipped or Delivered also updates the customer's order page on auapw.com (customer-sync.js; off unless enabled).
+ const sync=module==='orders'&&change.action!=='reassign_step'?await syncStageMove(env,user,id,change.toStage):null,notice=syncMessage(sync);
+ return {ok:true,applied:true,precheck,assigned:assigned?{team:assigned.team,userId:assigned.assigned_to,name:assigned.assigned_name}:null,view:await buildView(env,user,ctx),...(notice?{websiteSync:{synced:!!sync?.synced,message:notice}}:{})};
 }
 
 /* ---------- leads board ---------- */
@@ -501,7 +504,7 @@ export async function listStageRequests(env,user){
  const rows=await optional(env.OPS,"SELECT * FROM ops_stage_requests WHERE status='pending' ORDER BY created_at,id LIMIT 100");
  if(rows===null)return {ready:false,rows:[],notice:APPROVAL_STORAGE};
  const ids=rows.map(row=>row.record_id).filter(id=>!isManualRecordId(id));
- const leads=ids.length?await optional(env.READ,'SELECT id,make,model,year,part_type,category FROM parts_requests WHERE id IN (SELECT value FROM json_each(?))',[JSON.stringify(ids)])||[]:[];
+ const leads=ids.length?await optional(sourceDb(env,'parts_requests'),'SELECT id,make,model,year,part_type,category FROM parts_requests WHERE id IN (SELECT value FROM json_each(?))',[JSON.stringify(ids)])||[]:[];
  return {ready:true,rows:rows.map(row=>{const lead=leads.find(item=>String(item.id)===String(row.record_id));return {...approvalView(row),recordId:row.record_id,part:lead?String(lead.part_type||lead.category||'').slice(0,80):'',vehicle:lead?[lead.year,lead.make,lead.model].filter(Boolean).join(' ').slice(0,80):''};})};
 }
 /** Approve (the move is applied as the approver, with any pre-check warnings acknowledged) or decline. */
@@ -622,7 +625,7 @@ export async function startPaidOrderChains(env,{limit:max=5}={}){
  const summary={started:0,skipped:0};
  const config=await optionalOne(env.OPS,'SELECT activated_at,order_cursor_time,order_cursor_id FROM ops_pipeline_config WHERE id=1');if(!config)return {...summary,unavailable:true};
  const cursorTime=config.order_cursor_time||config.activated_at.replace('T',' ').slice(0,19),cursorId=config.order_cursor_id||'';
- const orders=await optional(env.READ,"SELECT id,paid_at FROM orders WHERE paid_at IS NOT NULL AND trim(paid_at)<>'' AND (datetime(paid_at)>datetime(?) OR (datetime(paid_at)=datetime(?) AND id>?)) ORDER BY datetime(paid_at),id LIMIT ?",[cursorTime,cursorTime,cursorId,Math.min(Math.max(1,max),10)]);
+ const orders=await optional(sourceDb(env,'orders'),"SELECT id,paid_at FROM orders WHERE paid_at IS NOT NULL AND trim(paid_at)<>'' AND (datetime(paid_at)>datetime(?) OR (datetime(paid_at)=datetime(?) AND id>?)) ORDER BY datetime(paid_at),id LIMIT ?",[cursorTime,cursorTime,cursorId,Math.min(Math.max(1,max),10)]);
  if(!orders)return {...summary,unavailable:true};
  const staff=await staffList(env).catch(()=>[]);
  for(const order of orders){

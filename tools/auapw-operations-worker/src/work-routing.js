@@ -7,6 +7,8 @@ const LEASE_SECONDS = 300, HEARTBEAT_SECONDS = 60, MAX_ASSIGNMENTS = 5, STREAM_L
 const STREAMS = ['source_leads','source_orders','manual_leads','manual_orders'];
 /** Agents whose open work (active handoff steps plus assigned leads not Won or Lost) has reached the limit a
  * manager set in ops_assignment_limits (dashboards-schema.sql). Missing storage means no limits. */
+// Website records come from STORE (the live auapw.com database) when bound; staff accounts stay on READ.
+const storeDb=env=>typeof env?.STORE?.prepare==='function'?env.STORE:env.READ;
 async function atLimit(env,ids){
  if(!ids.length)return new Set();
  try{const found=(await env.OPS.prepare("SELECT l.user_id FROM ops_assignment_limits l WHERE l.user_id IN (SELECT value FROM json_each(?)) AND l.max_open<=((SELECT count(*) FROM ops_handoff_steps s WHERE s.assigned_to=l.user_id AND s.status='assigned')+(SELECT count(*) FROM record_state r LEFT JOIN ops_record_stages st ON st.module=r.module AND st.record_id=r.record_id WHERE r.module='leads' AND r.assigned_to=l.user_id AND COALESCE(st.stage,'new') NOT IN ('won','lost')))").bind(JSON.stringify(ids)).all()).results||[];return new Set(found.map(row=>row.user_id));}
@@ -157,7 +159,7 @@ async function candidates(env,settings){
    sql=`SELECT id,module,created_at,updated_at,julianday(created_at) AS created_jd FROM ops_manual_records WHERE module=? AND json_extract(record_json,'$.status')='new' AND (?<>'orders' OR json_extract(record_json,'$.payment_status')='unpaid') AND julianday(created_at)>=julianday(?) AND julianday(created_at)<=julianday(?) AND (julianday(created_at)>? OR (julianday(created_at)=? AND id>?)) ORDER BY julianday(created_at),id LIMIT ${STREAM_LIMIT}`;
    params=[module,module,settings.activated_at,throughAt,cursor.after_jd,cursor.after_jd,cursor.after_id];
   }
-  const result=await (origin==='source'?env.READ:db(env)).prepare(sql).bind(...params).all(),records=(result.results||[]).map(row=>({...row,origin,module,stream}));
+  const result=await (origin==='source'?storeDb(env):db(env)).prepare(sql).bind(...params).all(),records=(result.results||[]).map(row=>({...row,origin,module,stream}));
   streams.set(stream,{cursor,throughAt,records});return records;
  }));
  return {work:lists.flat().sort((a,b)=>a.created_jd-b.created_jd||binaryCompare(a.stream,b.stream)||binaryCompare(a.id,b.id)),streams};
@@ -180,7 +182,9 @@ async function target(env){
 async function sourceCurrent(env,candidate,person){
  if(candidate.origin==='manual'){try{await envIdentity(env,{id:person.user_id,role:person.user_role});return true;}catch(error){if(error?.code==='ROUTING_SESSION_CHANGED')return false;throw error;}}
  const table=candidate.module==='leads'?'parts_requests':'orders',owner=candidate.module==='orders'?'o.assigned_to':"'' AS assigned_to";
- const row=await env.READ.prepare(`SELECT o.id,o.status,o.created_at,o.updated_at,${owner},${SOURCE_USER} FROM ${table} o JOIN users u ON u.id=? WHERE o.id=?`).bind(person.user_id,candidate.id).first();
+ // The record is read from the website database and the staff account from READ, which may be different databases.
+ const [record,staff]=await Promise.all([storeDb(env).prepare(`SELECT o.id,o.status,o.created_at,o.updated_at,${owner} FROM ${table} o WHERE o.id=?`).bind(candidate.id).first(),env.READ.prepare('SELECT '+SOURCE_USER+' FROM users u WHERE u.id=?').bind(person.user_id).first()]);
+ const row=record&&staff?{...staff,...record}:null;
  return !!row&&sourceReady(row,person.user_role)&&!String(row.assigned_to||'').trim()&&(candidate.module==='leads'?String(row.status||'').toLowerCase().trim()==='new':['new','pending'].includes(String(row.status||'').toLowerCase().trim()))&&row.created_at===candidate.created_at&&row.updated_at===candidate.updated_at;
 }
 async function claim(env,candidate,person,prior){

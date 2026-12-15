@@ -41,6 +41,29 @@
     "name": "auapw-staging-db",
     "createOnlyTeamUsers": true,
     "existingAccountsMutable": false,
-    "insertTables": ["users", "audit_log", "portal_user_creation_requests"]
+    "insertTables": [
+      "users",
+      "audit_log",
+      "portal_user_creation_requests"
+    ]
+  },
+  "storeDatabase": {
+    "binding": "STORE",
+    "id": "dba7bd28-7ed3-4944-92a6-94224c0d4a85",
+    "name": "auapw",
+    "purpose": "Live auapw.com website records: orders, leads, tickets and customer accounts",
+    "applicationWrites": {
+      "orders": [
+        "status",
+        "shipped_at",
+        "delivered_at",
+        "tracking_carrier",
+        "tracking_number",
+        "updated_at"
+      ],
+      "order_events": [
+        "insert"
+      ]
+    }
   }
 }

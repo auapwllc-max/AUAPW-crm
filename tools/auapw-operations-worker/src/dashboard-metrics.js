@@ -1,7 +1,7 @@
 /** Read-only monthly reporting, plus separate manager-entered actual costs in OPS.
  * No catalog costs, estimated costs, customer identities or payment mutations.
  */
-import { rank, moduleFor } from './data.js';
+import { rank, moduleFor, sourceDb } from './data.js';
 import { reportingPeriods } from './periods.js';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
@@ -55,7 +55,7 @@ async function currentCost(env, orderId) {
 }
 async function verifySourceOrder(env, orderId) {
   let order;
-  try { order = await first(env.READ, 'SELECT id,currency FROM orders WHERE id=?', [orderId]); } catch { problem('The source order could not be verified.', 503, 'SOURCE_ORDER_UNAVAILABLE'); }
+  try { order = await first(sourceDb(env, 'orders'), 'SELECT id,currency FROM orders WHERE id=?', [orderId]); } catch { problem('The source order could not be verified.', 503, 'SOURCE_ORDER_UNAVAILABLE'); }
   if (!order) problem('Source order not found.', 404, 'SOURCE_ORDER_NOT_FOUND');
   if (String(order.currency || '').trim().toUpperCase() !== 'USD') problem('Actual cost entry currently supports verified USD orders only.', 400, 'UNSUPPORTED_ORDER_CURRENCY');
 }
@@ -297,9 +297,9 @@ export async function getDashboardMetrics(env, user, { period = 'this_month', no
   const scopeValues = own ? [JSON.stringify(assignedSourceIds)] : [];
   const shared = [windows.comparisonPreviousTo, windows.previous.from, windows.asOf];
   const reads = await Promise.allSettled([
-    all(env.READ, sourceCountSQL(own), [...shared, ...scopeValues]),
+    all(sourceDb(env, 'orders'), sourceCountSQL(own), [...shared, ...scopeValues]),
     all(env.OPS, manualCountSQL(own), [windows.comparisonPreviousTo, ...(own ? [user.id] : []), windows.previous.from, windows.asOf]),
-    ...(financialAccess ? [all(env.READ, paidOrdersSQL(own), [windows.comparisonPreviousTo, windows.asOf, windows.previous.from, windows.asOf, ...scopeValues]), all(env.READ, refundCashSQL(own), [...shared, ...scopeValues])] : []),
+    ...(financialAccess ? [all(sourceDb(env, 'orders'), paidOrdersSQL(own), [windows.comparisonPreviousTo, windows.asOf, windows.previous.from, windows.asOf, ...scopeValues]), all(sourceDb(env, 'refunds'), refundCashSQL(own), [...shared, ...scopeValues])] : []),
   ]);
   const resultOf = index => reads[index]?.status === 'fulfilled' ? reads[index].value : null;
   const paid = financialAccess ? resultOf(2) : null;

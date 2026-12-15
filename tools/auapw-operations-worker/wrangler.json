@@ -32,6 +32,11 @@
       "binding": "IDENTITY",
       "database_name": "auapw-staging-db",
       "database_id": "36f60d0a-38dd-41ea-bfe2-8f54fb99a54b"
+    },
+    {
+      "binding": "STORE",
+      "database_name": "auapw",
+      "database_id": "dba7bd28-7ed3-4944-92a6-94224c0d4a85"
     }
   ],
   "queues": {
@@ -72,5 +77,8 @@
       "persist": true,
       "head_sampling_rate": 1
     }
+  },
+  "vars": {
+    "CUSTOMER_SYNC": "on"
   }
 }

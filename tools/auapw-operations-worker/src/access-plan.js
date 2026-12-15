@@ -136,6 +136,8 @@ export async function readInviteOptions(env,inviteId){
 /* ---------- Call and text history for Limited agents ---------- */
 
 // Record workspaces that hold a customer phone number, and their source tables.
+// Website records come from STORE (the live auapw.com database) when bound; staff accounts stay on READ.
+const storeDb=env=>typeof env?.STORE?.prepare==='function'?env.STORE:env.READ;
 const PHONE_TABLES=Object.freeze({leads:'parts_requests',orders:'orders',tickets:'tickets',chats:'chat_conversations',contacts:'contact_messages',customers:'users'});
 const PHONE_MODULES=Object.freeze(Object.keys(PHONE_TABLES));
 
@@ -161,7 +163,7 @@ export async function phoneOnOwnRecords(env,user,phone,normalize){
   const all=[...ids],manual=all.filter(id=>/^manual-(lead|order):/i.test(id)),source=all.filter(id=>!/^manual-(lead|order):/i.test(id));
   if(source.length){
    const where=module==='customers'?"AND role='customer'":'';
-   const found=(await env.READ.prepare(`SELECT phone FROM "${PHONE_TABLES[module]}" WHERE id IN (SELECT value FROM json_each(?)) ${where}`).bind(JSON.stringify(source)).all()).results||[];
+   const found=(await storeDb(env).prepare(`SELECT phone FROM "${PHONE_TABLES[module]}" WHERE id IN (SELECT value FROM json_each(?)) ${where}`).bind(JSON.stringify(source)).all()).results||[];
    if(matches(found.map(r=>r.phone)))return true;
   }
   if(manual.length){
