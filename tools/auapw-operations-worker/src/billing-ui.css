@@ -1,0 +1,39 @@
+/* Quotes & invoices, Finance books and Rules & alerts. Uses the shell's colours and spacing. */
+.bill-tabs{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 16px}
+.bill-tab{border:1px solid var(--border,#d1d5db);background:transparent;color:inherit;border-radius:999px;padding:6px 14px;font:inherit;cursor:pointer}
+.bill-tab.active{background:var(--text,#111827);color:var(--bg,#fff);border-color:transparent}
+.bill-spacer{flex:1}
+.bill-row{cursor:pointer}
+.bill-sub{display:block;font-size:12px;opacity:.75;margin-top:2px}
+.bill-notice{margin-bottom:16px}
+.bill-two{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:16px;align-items:start}
+@media (max-width:900px){.bill-two{grid-template-columns:1fr}}
+.bill-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:8px 0}
+.bill-form label,.bill-steps label{display:flex;flex-direction:column;gap:4px;font-size:13px;margin:6px 0}
+.bill-form input,.bill-form textarea,.bill-form select,.bill-steps input,.bill-steps select{font:inherit;padding:8px;border:1px solid var(--border,#d1d5db);border-radius:6px;background:transparent;color:inherit}
+.bill-line{display:grid;grid-template-columns:minmax(0,1fr) 80px 120px 36px;gap:8px;margin-bottom:8px;align-items:center}
+.bill-check{flex-direction:row!important;align-items:center;gap:8px!important}
+.bill-options{border:1px solid var(--border,#d1d5db);border-radius:6px;padding:8px 12px;margin:8px 0}
+.bill-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.bill-help{display:flex;gap:8px;align-items:flex-start;font-size:13px;opacity:.85}
+.bill-help svg{flex:none;width:16px;height:16px}
+.bill-steps h3{margin:18px 0 6px;font-size:15px}
+.bill-steps h3:first-child{margin-top:0}
+.bill-totals{display:grid;grid-template-columns:1fr auto;gap:4px 16px;max-width:320px;margin:12px 0 12px auto}
+.bill-totals dt{opacity:.75}.bill-totals dd{margin:0;text-align:right}
+.bill-pre{white-space:pre-wrap;font-size:13px}
+.bill-list{margin:6px 0;padding-left:18px}.bill-list li{margin:6px 0}
+.bill-link{width:min(100%,420px)}
+.bill-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:12px 0 16px}
+.bill-kpis>div{border:1px solid var(--border,#d1d5db);border-radius:8px;padding:12px}
+.bill-kpis span{display:block;font-size:12px;opacity:.75}.bill-kpis strong{display:block;font-size:20px;margin-top:4px}.bill-kpis small{opacity:.7}
+.bill-flag{border-color:#d97706!important}
+.bill-warn{color:#b45309;font-weight:600}
+.bill-in{color:#047857}.bill-out{color:#b91c1c}
+.bill-range{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+.bill-range label{display:flex;flex-direction:column;font-size:13px;gap:4px}
+.bill-settings{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin-top:12px}
+.bill-settings label{display:flex;flex-direction:column;gap:4px;font-size:13px;margin:6px 0}
+.bill-settings input{font:inherit;padding:8px;border:1px solid var(--border,#d1d5db);border-radius:6px;background:transparent;color:inherit}
+.bill-pending{border-top:1px solid var(--border,#d1d5db);padding-top:8px;margin-top:8px}
+.bill-guide li{margin:10px 0;line-height:1.5}

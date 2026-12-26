@@ -11,12 +11,13 @@ export function mailtoLink(to,subject,body){return `mailto:${encodeURIComponent(
 const escapeHtml=value=>String(value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 export function textToHtml(text){return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#1f2933">${escapeHtml(text).replace(/\r?\n/g,'<br>')}</div>`;}
 
-/** Send one message. Never throws for provider problems: returns {status:'sent'|'not_configured'|'failed', id?, mailto}. */
-export async function sendEmail(env,{to,subject,text,replyTo}){
+/** Send one message. A ready-made html body (branded quotes and invoices) is used when given; otherwise the text
+ * is turned into simple html. Never throws for provider problems: returns {status:'sent'|'not_configured'|'failed', id?, mailto}. */
+export async function sendEmail(env,{to,subject,text,html,replyTo}){
  const mailto=mailtoLink(to,subject,text);
  if(!emailConfigured(env))return {status:'not_configured',mailto};
  if(!validEmail(to))return {status:'failed',mailto};
- const payload={from:env.CRM_EMAIL_FROM,to:[to],subject:String(subject).slice(0,EMAIL_LIMITS.subject),text:String(text),html:textToHtml(text)};
+ const payload={from:env.CRM_EMAIL_FROM,to:[to],subject:String(subject).slice(0,EMAIL_LIMITS.subject),text:String(text),html:typeof html==='string'&&html?html:textToHtml(text)};
  if(validEmail(replyTo))payload.reply_to=replyTo;
  try{
   const response=await fetch(RESEND_URL,{method:'POST',headers:{authorization:`Bearer ${env.RESEND_API_KEY}`,'content-type':'application/json'},body:JSON.stringify(payload)});

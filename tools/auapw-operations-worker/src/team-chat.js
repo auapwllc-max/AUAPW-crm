@@ -2,6 +2,7 @@
 // team channels and direct messages. Nothing here contacts a customer or sends email/SMS.
 // Notifications are read-only summaries of work already recorded for the signed-in person.
 import { rank, staffList } from './data.js';
+import { complianceNotifications } from './compliance.js';
 
 export const TEAM_CHANNELS=Object.freeze([
  {id:'general',label:'Everyone',description:'Every AUAPW team member'},
@@ -157,6 +158,8 @@ export async function getNotifications(env,user){
  for(const f of followups)items.push({id:'followup:'+f.id,kind:'followup',title:`Follow-up due: ${String(f.title).slice(0,120)}`,detail:`${recordWord(f.module)==='order'?'Order':'Lead'} ${f.record_id}`,route:'crm/home',at:f.due_at});
  for(const m of messages)items.push({id:'note:'+m.id,kind:'message',title:`${m.actor_name||'A colleague'} wrote on ${recordWord(m.module)} ${m.record_id}`,detail:String(m.body).replace(/\s+/g,' ').slice(0,140),route:recordRoute(m.module,m.record_id),at:m.created_at});
  for(const e of escalations)items.push({id:'escalation:'+e.id,kind:'alert',title:`${e.agent_name||'A team member'} had ${n(e.event_count)} pre-check warnings`,detail:'Review it in owner alerts.',route:'owner/alerts',at:e.created_at});
+ // Rule warnings for the agent; escalations and suspicious activity for managers and administrators.
+ for(const c of await complianceNotifications(env,user,since).catch(()=>[]))items.push(c);
  for(const item of items)if(item.unread===undefined)item.unread=String(item.at||'')>seenAt;
  items.sort((a,b)=>Number(b.unread)-Number(a.unread)||String(b.at).localeCompare(String(a.at)));
  const list=items.slice(0,30);
