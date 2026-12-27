@@ -67,7 +67,7 @@ function sandbox({ role = 'admin', responses = {}, route = 'overview' } = {}) {
     manualUserDirectoryHelp: () => '<div class="alert">First sign-in help</div>',
   };
   vm.createContext(context);
-  vm.runInContext(crmHelpers + '\n' + source + '\n;globalThis.out={finClaim,FIN,finParseCents,finInputDollars,finInvoicePayload,finPaymentPayload,finInvoiceTotals,finDialerLink,finRelative,finOpenInvoiceForm,finSubmitInvoice,finOpenInvoice,finSendInvoice,finRecordPayment,finVoidInvoice,finInsertNav,finSubmitInvite,finPhoneValid,finInviteAction,finCopyInviteLink,finSendEmail,finPrepareCall,renderFinanceDesk,renderInboxWorkspace,renderTeamActivity,pauseFinanceView,normalizeRoute,buildNav,navigate,renderRoute,renderOverview,manualUserDirectoryHelp};', context);
+  vm.runInContext(crmHelpers + '\n' + source + '\n;globalThis.out={finClaim,FIN,finParseCents,finInputDollars,finInvoicePayload,finPaymentPayload,finInvoiceTotals,finDialerLink,finRelative,finOpenInvoiceForm,finSubmitInvoice,finOpenInvoice,finSendInvoice,finRecordPayment,finVoidInvoice,finInsertNav,finSubmitInvite,finPhoneValid,finInviteCardForTeam,finSaveInviter,finInviteAction,finCopyInviteLink,finSendEmail,finPrepareCall,renderFinanceDesk,renderInboxWorkspace,renderTeamActivity,pauseFinanceView,normalizeRoute,buildNav,navigate,renderRoute,renderOverview,manualUserDirectoryHelp};', context);
   context.out.finClaim(); // startApp builds the nav, which claims the signed-in session
   const flush = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)); };
   const runTimers = async () => { while (timers.length) await timers.shift()(); await flush(); };
@@ -346,4 +346,43 @@ test('styles reuse the portal theme variables and stay mobile friendly', () => {
   assert.match(css, /var\(--line\)/); assert.match(css, /var\(--muted\)/); assert.match(css, /var\(--teal,/);
   assert.match(css, /@media \(max-width:700px\)/); assert.match(css, /\.fin-inbox\{[^}]*grid-template-columns:1fr/);
   assert.doesNotMatch(css, /#fff\b|#ffffff\b/i, 'no hard-coded white surfaces that break the dark theme');
+});
+
+test('the invite form takes a JustCall number and login and a manager choice; the administrator chooses which managers may invite', async () => {
+  const dashboards = [{ value: 'sales', label: 'Sales agent', description: '', managerLabel: 'Sales manager' }, { value: 'finance', label: 'Finance agent', description: '' }];
+  const list = { ...INVITES, dashboards, emailDomains: ['example.invalid'], canManageInviters: true };
+  const created = { ok: true, invite: { ...INVITES.rows[0], id: '55555555-5555-4555-8555-555555555555' }, link: null, email: { status: 'sent' } };
+  const managers = { ready: true, managers: [{ userId: 'm-1', name: 'Team <Lead>', email: 'lead@example.invalid', canInvite: false, revision: 0 }] };
+  const { ui, $, calls, runTimers, toasts } = sandbox({ responses: { '/api/invites': (path, options) => options.method === 'POST' ? created : list, '/api/admin/invite-permissions': (path, options) => options.method === 'POST' ? { ok: true } : managers } });
+  ui.manualUserDirectoryHelp(); await runTimers();
+  let card = $('[data-fin-invites]').innerHTML;
+  for (const text of ['Company email', 'Must end in @example.invalid', 'JustCall number (optional)', 'JustCall login email (optional)', 'Managers who can invite', 'Team &lt;Lead&gt;', 'Allow to invite']) assert.ok(card.includes(text), text);
+  ui.FIN.inviteForm.values = { name: 'Outside Person', email: 'someone@gmail.example', dashboard: 'sales' };
+  await ui.finSubmitInvite(); assert.match(ui.FIN.inviteForm.error, /company email/);
+  ui.FIN.inviteForm.values = { name: 'New Lead', email: 'lead2@example.invalid', dashboard: 'sales', justcallLine: '(555) 555-0177', justcallEmail: 'Lead2@Example.invalid', asManager: true };
+  await ui.finSubmitInvite(); await runTimers();
+  const post = calls.filter(([path, o]) => path === '/api/invites' && o.method === 'POST').at(-1);
+  assert.equal(post[1].body.justcallLine, '(555) 555-0177'); assert.equal(post[1].body.justcallEmail, 'lead2@example.invalid'); assert.equal(post[1].body.asManager, true);
+  ui.FIN.inviteForm.values = { name: 'Money Person', email: 'money@example.invalid', dashboard: 'finance', asManager: true };
+  await ui.finSubmitInvite(); await runTimers();
+  assert.equal('asManager' in calls.filter(([path, o]) => path === '/api/invites' && o.method === 'POST').at(-1)[1].body, false, 'finance has no manager choice');
+  await ui.finSaveInviter('m-1', true, 0); await runTimers();
+  assert.deepEqual(calls.filter(([path, o]) => path === '/api/admin/invite-permissions' && o.method === 'POST').at(-1)[1].body, { userId: 'm-1', canInvite: true, expectedRevision: 0 });
+  assert.match(toasts.at(-1)[0], /can now invite/);
+  card = $('[data-fin-invites]').innerHTML;
+  assert.ok(card.includes('data-fin="invite-permission"'));
+});
+
+test('a manager sees the invite card on My team only when the administrator allows it', async () => {
+  const denied = Object.assign(new Error('Only the administrator, or a manager the administrator allows, can invite team members.'), { status: 403 });
+  const off = sandbox({ role: 'manager', responses: { '/api/invites': denied } });
+  const html = off.ui.finInviteCardForTeam(); await off.runTimers();
+  assert.match(html, /data-fin-invites/);
+  assert.equal(off.$('[data-fin-invites]').innerHTML, '', 'no card, no error, when not allowed');
+  const on = sandbox({ role: 'manager', responses: { '/api/invites': { ...INVITES, dashboards: [{ value: 'sales', label: 'Sales agent', description: '' }], canManageInviters: false } } });
+  on.ui.finInviteCardForTeam(); await on.runTimers();
+  const card = on.$('[data-fin-invites]').innerHTML;
+  assert.match(card, /Send invitation/); assert.doesNotMatch(card, /Managers who can invite/); assert.doesNotMatch(card, /Join as/);
+  assert.match(card, /Only the administrator can give All access/);
+  assert.equal(sandbox({ role: 'sales' }).ui.finInviteCardForTeam(), '');
 });

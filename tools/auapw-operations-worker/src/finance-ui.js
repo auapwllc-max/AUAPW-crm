@@ -351,10 +351,10 @@ async function finVoidInvoice(id,reason){
  return finInvoiceAction('/api/finance/invoices/'+encodeURIComponent(id)+'/void',{requestId:finRequestId(),reason:text.slice(0,300)},()=>toast('Invoice voided.'));
 }
 
-/* ---------- team invitations on Team & users (administrators) ---------- */
-function finInviteAllowed(){return S.user?.role==='admin'&&(typeof getModule!=='function'||!!getModule('users'));}
+/* ---------- team invitations on Team & users (administrators) and My team (managers the administrator allows) ---------- */
+function finInviteAllowed(){return (S.user?.role==='admin'&&(typeof getModule!=='function'||!!getModule('users')))||S.user?.role==='manager';}
 function finInviteFormState(){
- if(!FIN.inviteForm||FIN.inviteForm.owner!==FIN.owner)FIN.inviteForm={owner:FIN.owner,requestId:finRequestId(),values:{name:'',email:'',phone:'',dashboard:'',jobTitle:'',assistant:true,dialer:true},error:'',saving:false,suggestion:null};
+ if(!FIN.inviteForm||FIN.inviteForm.owner!==FIN.owner)FIN.inviteForm={owner:FIN.owner,requestId:finRequestId(),values:{name:'',email:'',phone:'',dashboard:'',jobTitle:'',justcallLine:'',justcallEmail:'',asManager:false,assistant:true,dialer:true},error:'',saving:false,suggestion:null};
  return FIN.inviteForm;
 }
 function finInviteResultMarkup(){
@@ -376,29 +376,55 @@ function finInviteRows(){
 }
 function finInviteCardInner(){
  if(!FIN.invites)return `<div class="card-header"><h2>Invite by email</h2></div><div class="loading"><span class="spinner"></span>Loading invitations…</div>`;
+ if(FIN.invites.forbidden)return '';
  if(FIN.invites.error)return `<div class="card-header"><h2>Invite by email</h2></div><div class="card-body"><div class="alert error">${icon('info')}<p>${esc(FIN.invites.error)}</p></div><button type="button" class="btn small" data-fin="invite-reload">Try again</button></div>`;
- const form=finInviteFormState(),v=form.values,dashboards=FIN.invites.dashboards||[],configured=FIN.invites.email?.configured===true;
+ const form=finInviteFormState(),v=form.values,dashboards=FIN.invites.dashboards||[],configured=FIN.invites.email?.configured===true,domains=FIN.invites.emailDomains||[],chosen=dashboards.find(d=>d.value===v.dashboard);
  return `<div class="card-header"><h2>${icon('mail')} Invite by email</h2><span class="badge ${configured?'good':'warn'}"><span class="dot"></span>${configured?'Email connected':'Email not connected'}</span></div><div class="card-body stack">
   <p class="data-summary">Invite a team member to their dashboard. They open the link, choose their own password and sign in. The link works once and expires in 7 days.</p>
   ${finInviteResultMarkup()}
   <form data-fin-form="invite" class="stack" novalidate autocomplete="off"><div class="form-grid">
    <label for="fin-invite-name">Full name<input id="fin-invite-name" name="name" data-fin-invite="name" maxlength="120" required value="${esc(v.name)}"></label>
-   <label for="fin-invite-email">Email<input id="fin-invite-email" name="email" data-fin-invite="email" type="email" maxlength="254" required value="${esc(v.email)}"></label>
+   <label for="fin-invite-email">${domains.length?'Company email':'Email'}<input id="fin-invite-email" name="email" data-fin-invite="email" type="email" maxlength="254" required value="${esc(v.email)}"${domains.length?` placeholder="name@${esc(domains[0])}"`:''}>${domains.length?`<span class="label-help">Must end in ${esc(domains.map(d=>'@'+d).join(' or '))}. This is how they sign in.</span>`:''}</label>
    <label for="fin-invite-phone">Phone (optional)<input id="fin-invite-phone" name="phone" data-fin-invite="phone" type="tel" maxlength="30" value="${esc(v.phone||'')}" placeholder="+1 555 555 0100"></label>
+   <label for="fin-invite-justcallLine">JustCall number (optional)<input id="fin-invite-justcallLine" name="justcallLine" data-fin-invite="justcallLine" type="tel" maxlength="30" value="${esc(v.justcallLine||'')}" placeholder="+1 555 555 0100"><span class="label-help">The line their calls and texts go out from.</span></label>
+   <label for="fin-invite-justcallEmail">JustCall login email (optional)<input id="fin-invite-justcallEmail" name="justcallEmail" data-fin-invite="justcallEmail" type="email" maxlength="254" value="${esc(v.justcallEmail||'')}"></label>
   </div><div class="form-grid"><label for="fin-invite-jobTitle">Job title (optional)<input id="fin-invite-jobTitle" name="jobTitle" data-fin-invite="jobTitle" maxlength="120" value="${esc(v.jobTitle||'')}" placeholder="For example: parts sales agent"></label><div class="fin-suggest"><button type="button" class="btn" data-fin="invite-suggest" ${form.suggestion?.busy?'disabled':''}>${form.suggestion?.busy?'<span class="spinner"></span>Suggesting':icon('info')+'Suggest with AI'}</button>${form.suggestion?.text?`<p class="label-help" role="status">${esc(form.suggestion.text)}</p>`:''}</div></div><fieldset class="fin-dashboards"><legend>Dashboard</legend><div class="fin-dash-grid">${dashboards.map(d=>`<label class="fin-dash${v.dashboard===d.value?' is-on':''}"><input type="radio" name="dashboard" value="${esc(d.value)}" data-fin-invite="dashboard"${v.dashboard===d.value?' checked':''} required><span><strong>${esc(d.label)}</strong><small>${esc(d.description)}</small></span></label>`).join('')}</div></fieldset>
-  <fieldset class="fin-invite-options"><legend>Access</legend><p class="label-help">Everyone you invite starts on Limited access: their own team's work and their own results. Only you can give someone All access later.</p><label class="check"><input type="checkbox" name="assistant" data-fin-invite="assistant"${v.assistant!==false?' checked':''}> Popat assistant on</label><label class="check"><input type="checkbox" name="dialer" data-fin-invite="dialer"${v.dialer!==false?' checked':''}> JustCall Sales Dialer on</label></fieldset>
+  <fieldset class="fin-invite-options"><legend>Access</legend>${chosen?.managerLabel?`<label class="check"><input type="checkbox" name="asManager" data-fin-invite="asManager"${v.asManager?' checked':''}> Join as ${esc(chosen.managerLabel)} (sees the whole team, All access)</label>`:''}<p class="label-help">${S.user?.role==='admin'?'Everyone you invite as an agent starts on Limited access: their own team\'s work and their own results. Only you can give someone All access later.':'Everyone you invite starts on Limited access: their own work and results. Only the administrator can give All access.'}</p><label class="check"><input type="checkbox" name="assistant" data-fin-invite="assistant"${v.assistant!==false?' checked':''}> Popat assistant on</label><label class="check"><input type="checkbox" name="dialer" data-fin-invite="dialer"${v.dialer!==false?' checked':''}> JustCall Sales Dialer on</label></fieldset>
   <div role="alert">${form.error?`<div class="alert error">${icon('info')}<p>${esc(form.error)}</p></div>`:''}</div>
   <div class="fin-form-foot"><span class="label-help">${configured?'The invitation is emailed from the portal.':'Email sending isn\'t connected yet: you will get a link to send yourself.'}</span><button type="submit" class="btn primary" ${form.saving?'disabled':''}>${form.saving?'<span class="spinner"></span>Sending':icon('mail')+'Send invitation'}</button></div></form>
   <div><h3 class="fin-subhead">Invitations</h3>${finInviteRows()}</div>
+  ${FIN.invites.canManageInviters?finInvitersMarkup():''}
  </div>`;
 }
 function finDrawInviteCard(){const host=$('[data-fin-invites]');if(host)host.innerHTML=finInviteCardInner();}
 async function finLoadInvites(){
  const owner=finClaim(),epoch=++FIN.inviteEpoch;if(!owner||!finInviteAllowed())return;
- try{const result=await api('/api/invites',{quiet:true});if(owner!==finOwner()||epoch!==FIN.inviteEpoch)return;FIN.invites={rows:Array.isArray(result?.rows)?result.rows:[],dashboards:Array.isArray(result?.dashboards)?result.dashboards:[],email:result?.email||{configured:false}};}
- catch(error){if(owner!==finOwner()||epoch!==FIN.inviteEpoch)return;FIN.invites={error:error.message||'Invitations could not be loaded.',rows:[],dashboards:[]};}
+ try{const result=await api('/api/invites',{quiet:true});if(owner!==finOwner()||epoch!==FIN.inviteEpoch)return;FIN.invites={rows:Array.isArray(result?.rows)?result.rows:[],dashboards:Array.isArray(result?.dashboards)?result.dashboards:[],email:result?.email||{configured:false},emailDomains:Array.isArray(result?.emailDomains)?result.emailDomains.filter(d=>typeof d==='string'):[],canManageInviters:result?.canManageInviters===true};}
+ catch(error){if(owner!==finOwner()||epoch!==FIN.inviteEpoch)return;FIN.invites=error.status===403&&S.user?.role!=='admin'?{forbidden:true,rows:[],dashboards:[]}:{error:error.message||'Invitations could not be loaded.',rows:[],dashboards:[]};}
+ finDrawInviteCard();
+ if(FIN.invites.canManageInviters)await finLoadInviters(owner);
+}
+/* The administrator chooses which managers may invite team members. */
+function finInvitersMarkup(){
+ const d=FIN.inviters;
+ if(!d)return `<div><h3 class="fin-subhead">Managers who can invite</h3><p class="small-text muted">Loading managers…</p></div>`;
+ if(d.error)return `<div><h3 class="fin-subhead">Managers who can invite</h3><p class="small-text muted">${esc(d.error)}</p></div>`;
+ const rows=(d.managers||[]).map(m=>`<li class="row space"><span><strong>${esc(m.name)}</strong><small class="muted"> ${esc(m.email||'')}</small></span><button type="button" class="btn small${m.canInvite?'':' primary'}" data-fin="invite-permission" data-id="${esc(m.userId)}" data-on="${m.canInvite?'0':'1'}" data-rev="${esc(String(m.revision||0))}" ${d.ready===false?'disabled':''}>${m.canInvite?'Stop inviting':'Allow to invite'}</button></li>`).join('');
+ return `<div><h3 class="fin-subhead">Managers who can invite</h3><p class="label-help">A manager you allow can invite agents to Sales, Support or Buying & Shipping. They cannot invite managers or finance agents, and the people they invite start on Limited access.${d.ready===false?' Apply user-setup-schema.sql to turn this on.':''}</p>${rows?`<ul class="fin-inviters">${rows}</ul>`:'<p class="small-text muted">No active manager accounts yet. Invite one above with \'Join as manager\'.</p>'}</div>`;
+}
+async function finLoadInviters(owner){
+ try{const r=await api('/api/admin/invite-permissions',{quiet:true});if(owner!==finOwner())return;FIN.inviters={ready:r?.ready!==false,managers:Array.isArray(r?.managers)?r.managers:[]};}
+ catch(error){if(owner!==finOwner())return;FIN.inviters={error:error.message||'Managers could not be loaded.'};}
  finDrawInviteCard();
 }
+async function finSaveInviter(id,on,rev){
+ const owner=FIN.owner;
+ try{await api('/api/admin/invite-permissions',{method:'POST',body:{userId:id,canInvite:on,expectedRevision:rev}});toast(on?'That manager can now invite agents.':'That manager can no longer invite.');}
+ catch(error){toast(error.message||'The setting could not be saved.',true);}
+ if(owner===finOwner())await finLoadInviters(owner);
+}
+/* Managers see the invite card on My team, once the administrator allows it. */
+function finInviteCardForTeam(){if(S.user?.role!=='manager')return '';finBind();return finInviteCard();}
 function finInviteCard(){
  if(!finInviteAllowed())return '';
  finClaim();setTimeout(finLoadInvites,0);
@@ -417,8 +443,12 @@ function finInviteValues(values){
  if(!finEmailValid(email))finIssue('Enter a valid email address.','email');
  if(!(FIN.invites?.dashboards||[]).some(d=>d.value===values.dashboard))finIssue('Choose the dashboard: Sales agent, Support agent, Finance agent or Buying & Shipping.','dashboard');
  const phone=String(values.phone||'').trim();if(phone&&!finPhoneValid(phone))finIssue('Enter the phone number with country code, for example +1 555 555 0100, or leave it empty.','phone');
+ const domains=FIN.invites?.emailDomains||[];if(domains.length&&!domains.includes(email.split('@').pop()))finIssue(`Use a company email address ending in ${domains.map(d=>'@'+d).join(' or ')}.`,'email');
+ const justcallLine=String(values.justcallLine||'').trim();if(justcallLine&&!finPhoneValid(justcallLine))finIssue('Enter the JustCall number with country code, for example +1 555 555 0100, or leave it empty.','justcallLine');
+ const justcallEmail=String(values.justcallEmail||'').trim().toLowerCase();if(justcallEmail&&!finEmailValid(justcallEmail))finIssue('Enter the JustCall login email, or leave it empty.','justcallEmail');
+ const asManager=values.asManager===true&&!!(FIN.invites?.dashboards||[]).find(d=>d.value===values.dashboard)?.managerLabel;
  const jobTitle=String(values.jobTitle||'').trim();if(jobTitle.length>120)finIssue('Keep the job title under 120 characters.','jobTitle');
- return {name,email,...(phone?{phone}:{}),dashboard:values.dashboard,jobTitle,assistant:values.assistant!==false,dialer:values.dialer!==false};
+ return {name,email,...(phone?{phone}:{}),dashboard:values.dashboard,jobTitle,...(justcallLine?{justcallLine}:{}),...(justcallEmail?{justcallEmail}:{}),...(asManager?{asManager}:{}),assistant:values.assistant!==false,dialer:values.dialer!==false};
 }
 async function finSubmitInvite(){
  const form=finInviteFormState();if(form.saving||FIN.inviteBusy)return null;
@@ -626,6 +656,7 @@ function finBind(){
   if(action==='invite-copy'){await finCopyInviteLink();return;}
   if(action==='invite-suggest'){await finSuggestInvite();return;}
   if(action==='invite-dismiss'){FIN.inviteResult=null;finDrawInviteCard();return;}
+  if(action==='invite-permission'){await finSaveInviter(id,target.dataset.on==='1',Number(target.dataset.rev)||0);return;}
   if(action==='invite-reload'){FIN.invites=null;finDrawInviteCard();await finLoadInvites();return;}
   if(action==='invite-resend'||action==='invite-revoke'){await finInviteAction(action==='invite-resend'?'resend':'revoke',id);return;}
   if(action==='contact'){await finSelectContact(target.dataset.email);return;}
@@ -662,7 +693,7 @@ function finBind(){
   if(kind==='invoice')await finSubmitInvoice();
   else if(kind==='payment'){const data=new FormData(form);await finRecordPayment(form.dataset.id,{method:String(data.get('method')||''),amount:String(data.get('amount')||''),reference:String(data.get('reference')||''),receivedAt:String(data.get('receivedAt')||''),note:String(data.get('note')||'')});}
   else if(kind==='void'){const data=new FormData(form);await finVoidInvoice(form.dataset.id,String(data.get('reason')||''));}
-  else if(kind==='invite'){const data=new FormData(form),state=finInviteFormState();state.values={name:String(data.get('name')||''),email:String(data.get('email')||''),phone:String(data.get('phone')||''),dashboard:String(data.get('dashboard')||''),jobTitle:String(data.get('jobTitle')||''),assistant:data.get('assistant')==='on',dialer:data.get('dialer')==='on'};await finSubmitInvite();}
+  else if(kind==='invite'){const data=new FormData(form),state=finInviteFormState();state.values={name:String(data.get('name')||''),email:String(data.get('email')||''),phone:String(data.get('phone')||''),dashboard:String(data.get('dashboard')||''),jobTitle:String(data.get('jobTitle')||''),justcallLine:String(data.get('justcallLine')||''),justcallEmail:String(data.get('justcallEmail')||''),asManager:data.get('asManager')==='on',assistant:data.get('assistant')==='on',dialer:data.get('dialer')==='on'};await finSubmitInvite();}
   else if(kind==='email'){const c=finComposeState();for(const key of ['to','subject','body']){const field=form.querySelector(`[data-fin-mail="${key}"]`);if(field)c.values[key]=field.value;}await finSendEmail();}
  });
 }
@@ -693,7 +724,7 @@ renderRoute=async function(options={}){
 };
 if(typeof manualUserDirectoryHelp==='function'){
  const finBaseDirectoryHelp=manualUserDirectoryHelp;
- manualUserDirectoryHelp=function(){finBind();return finInviteCard()+finBaseDirectoryHelp.apply(this,arguments);};
+ manualUserDirectoryHelp=function(){finBind();return (S.user?.role==='admin'?finInviteCard():'')+finBaseDirectoryHelp.apply(this,arguments);};
 }
 if(typeof renderOverview==='function'){
  const finBaseRenderOverview=renderOverview;
