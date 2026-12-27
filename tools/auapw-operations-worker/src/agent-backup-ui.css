@@ -1,0 +1,48 @@
+/* AI backup page: switches, setup checklist, agent table, try-it box and the follow-up list. */
+.abk-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:0 0 14px}
+.abk-stats div{display:flex;flex-direction:column;gap:4px;padding:14px 16px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid var(--line,#3a4550)}
+.abk-stats b{font-size:26px}
+.abk-stats span{font-size:13px;color:var(--muted,#9fb0bd)}
+.abk-stats .warn b{color:#f0a04b}
+.abk-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin:0 0 16px}
+.abk-card{display:flex;flex-direction:column;gap:10px;padding:18px}
+.abk-card h2{margin:0;font-size:18px}
+.abk-wide{margin:0 0 16px}
+.abk-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.abk-muted{color:var(--muted,#9fb0bd);font-size:13px;margin:0}
+.abk-warn{color:#f0a04b;font-size:13px;display:block}
+.abk-big{font-size:26px;font-weight:700;margin:0}
+.abk-big.good{color:#3fa37a}
+.abk-switches{display:flex;flex-direction:column;gap:8px}
+.abk-switch{display:flex;align-items:center;gap:10px;min-height:36px;cursor:pointer}
+.abk-switch input{width:20px;height:20px}
+.abk-limits{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.abk-limits label,.abk-card label{display:flex;flex-direction:column;gap:4px;font-size:13px}
+.abk-card input,.abk-card select,.abk-card textarea{min-height:40px;padding:8px 10px;border-radius:8px;border:1px solid var(--line,#3a4550);background:transparent;color:inherit;font:inherit}
+.abk-checks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.abk-checks li{display:flex;gap:10px;align-items:flex-start}
+.abk-checks li>span:last-child{display:flex;flex-direction:column;gap:2px}
+.abk-checks small{color:var(--muted,#9fb0bd)}
+.abk-checks .ok>span:first-child{color:#3fa37a}
+.abk-checks .todo>span:first-child{color:#f0a04b}
+.abk-copy input{font-family:ui-monospace,monospace;font-size:12px}
+.abk-table{overflow-x:auto}
+.abk-table table{width:100%;border-collapse:collapse;font-size:14px}
+.abk-table th,.abk-table td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line,#3a4550);vertical-align:top}
+.abk-table th small,.abk-table td small{display:block;font-size:12px;color:var(--muted,#9fb0bd)}
+.abk-table td input,.abk-table td select{min-height:36px;padding:6px 8px;border-radius:8px;border:1px solid var(--line,#3a4550);background:transparent;color:inherit;max-width:190px}
+.abk-voice summary{cursor:pointer;font-size:12px;margin-top:6px}
+.abk-voice input{width:100%;font-family:ui-monospace,monospace;font-size:11px}
+.abk-pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;border:1px solid var(--line,#3a4550)}
+.abk-pill.good{color:#3fa37a;border-color:#3fa37a}
+.abk-pill.warn{color:#f0a04b;border-color:#f0a04b}
+.abk-pill.muted{color:var(--muted,#9fb0bd)}
+.abk-reply pre,.abk-event pre{white-space:pre-wrap;word-break:break-word;margin:6px 0 0;padding:10px;border-radius:8px;background:rgba(255,255,255,.04);font:inherit;font-size:14px}
+.abk-events{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.abk-event{display:flex;flex-direction:column;gap:6px;padding:12px;border-radius:10px;border:1px solid var(--line,#3a4550)}
+.abk-event-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.abk-event summary{cursor:pointer;font-size:13px}
+.abk-event .btn{align-self:flex-start}
+.abk-note{margin:4px 0 20px}
+.btn.small{min-height:32px;padding:4px 10px;font-size:13px}
+@media (max-width:640px){.abk-limits{grid-template-columns:1fr}}

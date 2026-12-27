@@ -385,6 +385,7 @@ const SCHEMA_TABLES=Object.freeze([
  ['inventory-schema.sql','Inventory editor','OPS',['ops_catalog_product_edits','ops_catalog_field_history','ops_catalog_publish_queue','ops_catalog_index','ops_catalog_index_state']],
  ['finance-schema.sql','Invitations, finance desk and email','OPS',['ops_user_invites','ops_finance_members','ops_invoices','ops_invoice_payments','ops_email_messages']],
  ['access-plan-schema.sql','Sales Dialer switch and invitation choices','OPS',['ops_dialer_access','ops_invite_contacts','ops_invite_options']],
+ ['agent-backup-schema.sql','AI backup for agents (texts, missed calls, email)','OPS',['ops_agent_backup_settings','ops_agent_backup_agents','ops_agent_backup_events','ops_agent_backup_optouts']],
  ['team-chat-schema.sql','Team chat and notifications','OPS',['ops_team_chat_messages','ops_team_chat_reads','ops_notification_reads']],['order-desk-schema.sql','Order desk','OPS',['ops_order_worksheets','ops_order_cases','ops_dnc_yards']],['contact-badges-schema.sql','Contact badges','OPS',['ops_contact_badges']],['comms-schema.sql','Gmail and JustCall','OPS',['ops_gmail_accounts','ops_gmail_oauth_states','ops_comms_log']],['worktools-schema.sql','Call tags and part prices','OPS',['ops_custom_tags','ops_part_prices']],
  ['owner-alerts-schema.sql','Owner alerts','OPS',['ops_owner_alert_sends','ops_owner_escalations','ops_shift_reports']],
  ['owner-daily-schema.sql','Owner daily report and phone report','OPS',['ops_owner_daily_reports','ops_owner_daily_sends','ops_owner_voice_requests']],
