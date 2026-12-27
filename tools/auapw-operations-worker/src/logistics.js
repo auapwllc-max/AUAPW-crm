@@ -7,7 +7,7 @@
  * Tracking references are visible to the Shipping team and administrators only. Everyone else
  * sees a read-only summary: shipment reference, order number, status and ETA.
  */
-import { rank, readRecord, staffList } from './data.js';
+import { rank, readRecord, staffList, sourceDb } from './data.js';
 import { teamScope } from './oversight.js';
 import { getPipelineRecord, previewPrecheck, mutatePipeline } from './pipeline.js';
 
@@ -230,7 +230,7 @@ export async function mutateShipment(env,user,input,{verifySession}={}){
   const existing=await first(env,'SELECT id,last_request_id,created_by,revision FROM ops_shipments WHERE order_id=?',[orderId]);
   if(existing){if(existing.last_request_id===requestId&&existing.created_by===user.id&&Number(existing.revision)===1)return {ok:true,replayed:true,shipment:(await viewById(env,user,access,existing.id)).view};issue('This order already has a shipment. Open it instead of creating another.',409,'LOGISTICS_DUPLICATE');}
   const changes=await normalizeChanges(env,input.changes,access);
-  if(changes.partDescription===undefined){const items=await optional(env.READ,'SELECT name FROM order_items WHERE order_id=? ORDER BY rowid LIMIT 1',[orderId]);changes.partDescription=String(items?.[0]?.name||'').slice(0,300);}
+  if(changes.partDescription===undefined){const items=await optional(sourceDb(env,'order_items'),'SELECT name FROM order_items WHERE order_id=? ORDER BY rowid LIMIT 1',[orderId]);changes.partDescription=String(items?.[0]?.name||'').slice(0,300);}
   const id=crypto.randomUUID(),ref=newReference();
   const row=rowAfter({id,reference:ref,order_id:orderId,order_number:String(order?.order_number||'').slice(0,120),part_description:'',supplier_id:'',pickup_location:'',destination:'',carrier:'',tracking_reference:'',eta:'',status:'awaiting_pickup',freight_quote:'not_requested',insurance:'pending',claim:'not_opened',notes:'',pod_reference:'',coordinator_id:'',coordinator_name:''},changes);
   if(!changes.coordinatorId&&changes.coordinatorId!==''){row.coordinator_id=user.id;row.coordinator_name=String(user.name||'').slice(0,200);}

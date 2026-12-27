@@ -9,6 +9,7 @@
 import { rank, readRecord, listRecords, eventStatement } from './data.js';
 import { teamScope } from './oversight.js';
 import { containsCardNumber } from './pipeline.js';
+import { syncShippingWorksheet, syncMessage } from './customer-sync.js';
 
 export const DESK_TEAMS=Object.freeze(['sales','support','buying','shipping']);
 const TEAM_LABELS={sales:'Sales',support:'Support & payment',buying:'Buying',shipping:'Shipping'};
@@ -337,7 +338,11 @@ export async function saveOrderWorksheet(env,user,input){
  const audit=eventStatement(env,user,'order_desk_saved','orders',id,section.key,`${section.label} updated: ${changes.slice(0,8).join(', ')}.`);
  const result=await batch(env.OPS,[write,audit.statement]);
  if(sheet&&!result?.[0]?.meta?.changes)issue('Someone saved this order since you opened it. Reload to see their changes, then save again.',409,'ORDER_DESK_CONFLICT');
- return getOrderDeskOrder(env,user,id);
+ // Shipping details also go to the customer's own order page on auapw.com (customer-sync.js; off unless enabled).
+ const sync=section.key==='shipping'?await syncShippingWorksheet(env,user,id,fields):null;
+ const view=await getOrderDeskOrder(env,user,id);
+ const notice=syncMessage(sync);
+ return notice?{...view,websiteSync:{synced:!!sync?.synced,message:notice}}:view;
 }
 
 /** Open or update an after-sale case on an order. */

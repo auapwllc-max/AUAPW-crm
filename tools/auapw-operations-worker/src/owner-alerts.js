@@ -8,7 +8,7 @@
  * from worker secrets only, are never returned, stored or logged, and are reported as
  * "configured" or "missing". Each send attempt is recorded with its status only.
  */
-import { rank, staffList } from './data.js';
+import { rank, staffList, sourceDb } from './data.js';
 import { teamScope, businessDayStart, isoTime, coachingAlert, OVERSIGHT_TEAMS, TEAM_LABELS } from './oversight.js';
 import { chatProviders } from './chat-providers.js';
 import { writeDayReports } from './day-report-ai.js';
@@ -124,8 +124,8 @@ export async function buildOwnerReport(env,{since,until,now=Date.now()}={}){
  const from=typeof since==='string'&&Number.isFinite(Date.parse(since))?iso(Math.min(Date.parse(since),Date.parse(to))):iso(Date.parse(to)-LIMITS.reportIntervalMinutes*MINUTE);
  const nowIso=iso(now);
  const [leads,orders,manual,moves,prechecks,coachingRows,shipments,escalations,online,staff,ai]=await Promise.all([
-  optionalOne(env.READ,'SELECT count(*) AS n FROM parts_requests WHERE datetime(created_at)>=datetime(?) AND datetime(created_at)<datetime(?)',[from,to]),
-  optionalOne(env.READ,'SELECT count(*) AS n FROM orders WHERE datetime(created_at)>=datetime(?) AND datetime(created_at)<datetime(?)',[from,to]),
+  optionalOne(sourceDb(env,'parts_requests'),'SELECT count(*) AS n FROM parts_requests WHERE datetime(created_at)>=datetime(?) AND datetime(created_at)<datetime(?)',[from,to]),
+  optionalOne(sourceDb(env,'orders'),'SELECT count(*) AS n FROM orders WHERE datetime(created_at)>=datetime(?) AND datetime(created_at)<datetime(?)',[from,to]),
   optional(env.OPS,'SELECT module,count(*) AS n FROM ops_manual_records WHERE created_at>=? AND created_at<? GROUP BY module',[from,to]),
   optionalOne(env.OPS,`SELECT count(*) AS n FROM events WHERE action IN (${STAGE_MOVES.map(()=>'?').join(',')}) AND created_at>=? AND created_at<?`,[...STAGE_MOVES,from,to]),
   optional(env.OPS,"SELECT outcome,count(DISTINCT actor_id||':'||module||':'||record_id||':'||to_stage) AS n FROM ops_stage_prechecks WHERE outcome IN ('warning','block') AND created_at>=? AND created_at<? GROUP BY outcome",[from,to]),

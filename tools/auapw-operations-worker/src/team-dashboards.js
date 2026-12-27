@@ -8,7 +8,7 @@
  * Privacy: only stage, status and money totals are selected. No customer names, emails, phone numbers,
  * addresses, VINs, card data or tracking numbers are read. Staff are listed by display name.
  * A table that is not set up yet makes its numbers null ("not set up"), never an error for the whole page. */
-import { rank, staffList } from './data.js';
+import { rank, staffList, sourceDb } from './data.js';
 import { teamScope, businessDayStart } from './oversight.js';
 import { orderPortalSummary } from './order-desk.js';
 
@@ -129,7 +129,7 @@ async function supportNumbers(env) {
   const [stages, cases, tickets] = await Promise.all([
     soft(env.OPS, "SELECT stage,COUNT(*) n FROM ops_record_stages WHERE module='orders' AND stage IN ('paid','support_confirming') GROUP BY stage"),
     soft(env.OPS, `SELECT kind,COUNT(*) n FROM ops_order_cases WHERE status NOT IN (${CLOSED_CASES.map(() => '?').join(',')}) GROUP BY kind`, CLOSED_CASES),
-    soft(env.READ, `SELECT status,COUNT(*) n FROM tickets WHERE status IN (${OPEN_TICKET_STATUSES.map(() => '?').join(',')}) GROUP BY status`, OPEN_TICKET_STATUSES),
+    soft(sourceDb(env, 'tickets'), `SELECT status,COUNT(*) n FROM tickets WHERE status IN (${OPEN_TICKET_STATUSES.map(() => '?').join(',')}) GROUP BY status`, OPEN_TICKET_STATUSES),
   ]);
   if (!stages) return { ready: false };
   const by = counter(stages), kinds = counter(cases, 'kind'), ticketBy = counter(tickets, 'status');

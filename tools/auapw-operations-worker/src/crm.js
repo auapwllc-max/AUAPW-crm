@@ -1,7 +1,7 @@
 /** Personal app preferences and internal follow-ups bound to current record access.
  * This module does not call communication providers or change source records.
  */
-import { rank, moduleFor } from './data.js';
+import { rank, moduleFor, sourceDb } from './data.js';
 import { recordPeriod, reportingPeriods } from './periods.js';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
@@ -74,7 +74,7 @@ async function recordAccess(env, user, module, recordId, { existence = true } = 
   if (limited(user)) await checkAssignment();
   if (existence) {
     let record;
-    try { record = manual ? await first(env.OPS, 'SELECT id FROM ops_manual_records WHERE module=? AND id=?', [module, recordId]) : await first(env.READ, `SELECT id FROM ${module === 'leads' ? 'parts_requests' : 'orders'} WHERE id=?`, [recordId]); }
+    try { record = manual ? await first(env.OPS, 'SELECT id FROM ops_manual_records WHERE module=? AND id=?', [module, recordId]) : await first(sourceDb(env, module === 'leads' ? 'parts_requests' : 'orders'), `SELECT id FROM ${module === 'leads' ? 'parts_requests' : 'orders'} WHERE id=?`, [recordId]); }
     catch { issue('The source record could not be verified.', 503, 'CRM_RECORD_UNAVAILABLE'); }
     if (!record) issue('The lead or order was not found.', 404, 'CRM_RECORD_NOT_FOUND');
     // Do not return a task/receipt to an owner who lost access during the source read.

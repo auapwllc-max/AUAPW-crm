@@ -2,7 +2,7 @@ import { withMemberAccess, assistantAllowed, requireAssistant, workControls, sav
 import { clerkSession } from './clerk-auth.js';
 import { UI_HTML } from './ui.js';
 import { getSession, login, loginTotp, loginKey, logout, assertPortalOrigin } from './staging-auth.js';
-import { MODULES, ROLE_RANK, rank, requireRank, moduleFor, metaModules, listRecords, readRecord, assertManualSnapshot, relatedRecords, recordActivity, staffList, applyAction, event, eventStatement, rows, one, run, policy, activityList, reports, overview, fail } from './data.js';
+import { MODULES, ROLE_RANK, sourceDb, rank, requireRank, moduleFor, metaModules, listRecords, readRecord, assertManualSnapshot, relatedRecords, recordActivity, staffList, applyAction, event, eventStatement, rows, one, run, policy, activityList, reports, overview, fail } from './data.js';
 import { TEAMS, enqueueJob, processJobs, listJobs, getJob, getAIHealth, MANUAL_JOB_SCOPE_SQL } from './ai.js';
 import { searchKnowledge, getKnowledgeArticle, listKnowledgeDocuments, getKnowledgeDocument, getKnowledgeHistory, mutateKnowledge, knowledgeMeta } from './knowledge.js';
 import { createManualRecord, getManualRecordReceipt, isManualRecordId } from './manual-records.js';
@@ -16,6 +16,7 @@ import { SOURCE_COLUMNS } from './schema.js';
 import { createTeamUser, getUserCreationReceipt, userManagementMeta } from './team-users.js';
 import { listInvites, createInvite, resendInvite, revokeInvite, checkInvite, acceptInvite } from './invites.js';
 import { listTeamChat, listTeamMessages, postTeamMessage, markTeamChannelRead, getNotifications, markNotificationsSeen } from './team-chat.js';
+import { getCustomerPortal } from './customer-portal.js';
 import { orderDeskMeta, listOrderDesk, getOrderDeskOrder, saveOrderWorksheet, saveOrderCase, listDncYards, saveDncYard, getOrderPortal, orderPortalSummary } from './order-desk.js';
 import { financeAccess, financeSummary, listInvoices, getInvoice, createInvoice, sendInvoice, recordPayment, voidInvoice, listEmail, sendCrmEmail } from './finance.js';
 import { renderInvitePage } from './invite-page.js';
@@ -357,6 +358,7 @@ async function handleApi(request,env,ctx,url){
  if(path==='/api/order-desk/portal'){if(request.method!=='GET')return json({error:'Use GET to open a team portal.'},405,headers);return json(await getOrderPortal(env,user,url.searchParams),200,headers);}
  if(path==='/api/order-desk/portals'){if(request.method!=='GET')return json({error:'Use GET to list the team portals.'},405,headers);return json(await orderPortalSummary(env,user),200,headers);}
  if(path==='/api/order-desk'){if(request.method!=='GET')return json({error:'Use GET to list the order desk.'},405,headers);return json(await listOrderDesk(env,user,url.searchParams),200,headers);}
+ if(path==='/api/customer-portal'){if(request.method!=='GET')return json({error:'Use GET to open a customer account.'},405,headers);return json(await getCustomerPortal(env,user,url.searchParams.get('id')||''),200,headers);}
  if(path==='/api/order-desk/order'){if(request.method!=='GET')return json({error:'Use GET to open an order.'},405,headers);return json(await getOrderDeskOrder(env,user,url.searchParams.get('id')||''),200,headers);}
  if(path==='/api/order-desk/worksheet'){if(request.method!=='POST')return json({error:'Save the worksheet with POST.'},405,headers);requireJson(request,'worksheet');return json(await saveOrderWorksheet(env,user,await body(request,16384)),200,headers);}
  if(path==='/api/order-desk/cases'){if(request.method!=='POST')return json({error:'Save the case with POST.'},405,headers);requireJson(request,'case');return json(await saveOrderCase(env,user,await body(request,8192)),200,headers);}
@@ -554,7 +556,7 @@ export async function scheduledRun(env){
   const cursor=await one(env.OPS,'SELECT cursor FROM scans WHERE team=?',[team.key]);if(!cursor){await run(env.OPS,'INSERT OR IGNORE INTO scans(team,cursor) VALUES(?,?)',[team.key,JSON.stringify({time:new Date().toISOString().replace('T',' ').slice(0,19),id:''})]);continue;}
   const fields=(await import('./schema.js')).SOURCE_COLUMNS[m.table].map(x=>x.key),time=fields.includes('updated_at')?'updated_at':fields.includes('created_at')?'created_at':null;if(!time)continue;
   let checkpoint;try{checkpoint=JSON.parse(cursor.cursor);}catch{checkpoint={time:cursor.cursor,id:''};}
-  const eligible=await rows(env.READ,`SELECT id,${time} AS changed_at FROM "${m.table}" WHERE (${m.where||'1=1'}) AND (${time}>? OR (${time}=? AND id>?)) ORDER BY ${time} ASC,id ASC LIMIT 3`,[checkpoint.time,checkpoint.time,checkpoint.id]);
+  const eligible=await rows(sourceDb(env,m.table,m.where),`SELECT id,${time} AS changed_at FROM "${m.table}" WHERE (${m.where||'1=1'}) AND (${time}>? OR (${time}=? AND id>?)) ORDER BY ${time} ASC,id ASC LIMIT 3`,[checkpoint.time,checkpoint.time,checkpoint.id]);
   for(const row of eligible){
    const record=await readRecord(env,system,m.key,row.id);if(team.key==='reputation'&&!['resolved','closed'].includes(record.status))continue;
    let owner=system;const assigned=record.workflow_assigned_to||record.assigned_to;if(assigned){const staff=await one(env.READ,"SELECT id,name,role,is_active FROM users WHERE id=?",[assigned]);if(staff?.is_active&&rank(staff)>=Math.max(m.min,team.minRole))owner=staff;}const snapshot=owner===system?record:await readRecord(env,owner,m.key,row.id);snapshot.related_records=await relatedRecords(env,owner,m.key,row.id);
