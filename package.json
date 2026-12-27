@@ -16,6 +16,7 @@
     "dev": "next dev",
     "lint": "eslint .",
     "typecheck": "next typegen && tsc --noEmit",
+    "setup:admin": "node scripts/setup-admin.mjs",
     "migrate:admin-commands": "node scripts/migrate-admin-commands.mjs",
     "migrate:record-activity": "node scripts/migrate-record-activity.mjs",
     "migrate:staff-access": "node scripts/migrate-staff-access.mjs",

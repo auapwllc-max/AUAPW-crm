@@ -1,7 +1,7 @@
 /** Internal handoffs, record conversations, activity and declared attribution.
  * Source commerce and external communication providers are never mutated here.
  */
-import { rank, moduleFor, columnDefs } from './data.js';
+import { rank, moduleFor, columnDefs, sourceDb } from './data.js';
 import { SOURCE_COLUMNS } from './schema.js';
 
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
@@ -37,7 +37,7 @@ export async function readCollaborativeRecord(env,user,module,id){
  actor(user);recordKey(module,id);const spec=moduleFor(module,user);await access(env,user,module,id);
  let record;
  if(/^manual-/.test(id)){const row=await one(env.OPS,'SELECT record_json FROM ops_manual_records WHERE module=? AND id=?',[module,id]);if(row){try{record=JSON.parse(row.record_json);}catch{issue('The manual record could not be verified.',503,'COLLABORATION_RECORD_UNAVAILABLE');}}}
- else {const fields=columnDefs(spec,user).filter(col=>SOURCE_COLUMNS[spec.table].some(source=>source.key===col.key)).map(col=>quote(col.key));record=await one(env.READ,`SELECT ${fields.join(',')} FROM ${quote(spec.table)} WHERE id=?`,[id]);}
+ else {const fields=columnDefs(spec,user).filter(col=>SOURCE_COLUMNS[spec.table].some(source=>source.key===col.key)).map(col=>quote(col.key));record=await one(sourceDb(env,spec.table,spec.where),`SELECT ${fields.join(',')} FROM ${quote(spec.table)} WHERE id=?`,[id]);}
  if(!record)issue('The lead or order was not found.',404,'COLLABORATION_RECORD_NOT_FOUND');
  const allowed=new Set(columnDefs(spec,user).map(col=>col.key));record=Object.fromEntries(Object.entries(record).filter(([key])=>allowed.has(key)));
  const state=await one(env.OPS,'SELECT status,assigned_to,assigned_name,updated_at FROM record_state WHERE module=? AND record_id=?',[module,id]);

@@ -1,0 +1,27 @@
+/* Customer reviews queue (Support team). */
+#sr-workspace .sr-counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:0 0 14px}
+#sr-workspace .sr-counts div{border:1px solid var(--line,#e2e8f0);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+#sr-workspace .sr-counts b{font-size:22px}
+#sr-workspace .sr-counts span,#sr-workspace .sr-muted,#sr-workspace .sr-hint,#sr-workspace .sr-meta{color:var(--muted,#64748b);font-size:13px}
+#sr-workspace .sr-tabs{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px}
+#sr-workspace .sr-filter{padding:6px 8px;border-radius:8px}
+#sr-workspace .sr-list{display:flex;flex-direction:column;gap:6px}
+#sr-workspace .sr-row{display:grid;grid-template-columns:auto auto 1fr;grid-template-areas:"site stars who" "snippet snippet snippet" "meta meta meta";gap:4px 10px;text-align:left;width:100%;padding:10px 12px;border:1px solid var(--line,#e2e8f0);border-radius:10px;background:var(--panel,#fff);cursor:pointer;color:inherit;font:inherit}
+#sr-workspace .sr-row.open{border-color:var(--accent,#2563eb)}
+#sr-workspace .sr-site{grid-area:site;font-weight:600;font-size:12px;padding:2px 8px;border-radius:999px;background:#eef2ff}
+#sr-workspace .sr-google{background:#e8f0fe}#sr-workspace .sr-trustpilot{background:#e6f7ef}#sr-workspace .sr-bbb{background:#e8eef7}
+#sr-workspace .sr-stars{grid-area:stars;color:#f59e0b;letter-spacing:1px}
+#sr-workspace .sr-stars-off{color:#cbd5e1}
+#sr-workspace .sr-who{grid-area:who;font-weight:600}
+#sr-workspace .sr-snippet{grid-area:snippet}
+#sr-workspace .sr-meta{grid-area:meta}
+#sr-workspace .sr-detail{border:1px solid var(--accent,#2563eb);border-top:0;border-radius:0 0 10px 10px;padding:12px;margin-top:-8px}
+#sr-workspace .sr-label{font-weight:600;margin:8px 0 4px}
+#sr-workspace .sr-quote{white-space:pre-wrap;margin:0 0 8px;padding:8px 12px;border-left:3px solid var(--line,#cbd5e1)}
+#sr-workspace .sr-draft{width:100%;box-sizing:border-box;font:inherit;padding:8px;border-radius:8px}
+#sr-workspace .sr-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+#sr-workspace .sr-assign{display:block;margin:8px 0}
+#sr-workspace .sr-add label{display:block;margin:6px 0}
+#sr-workspace .sr-add input,#sr-workspace .sr-add textarea,#sr-workspace .sr-add select{display:block;width:100%;box-sizing:border-box;margin-top:2px}
+#sr-workspace .sr-intake{margin-top:18px}
+#sr-workspace .sr-empty{padding:18px;text-align:center;color:var(--muted,#64748b)}

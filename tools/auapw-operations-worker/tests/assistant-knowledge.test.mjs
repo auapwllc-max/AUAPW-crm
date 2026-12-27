@@ -144,9 +144,9 @@ test('missing managed knowledge storage preserves permitted built-ins with an ex
  const queued=await enqueueJob(f.env,work());await processJobs(f.env,{jobId:queued.job.id});const job=await getJob(f.env,queued.job.id,sales);assert.equal(job.status,'completed');assert.ok(job.output.limitations.some(item=>item.includes('Managed knowledge storage was unavailable')));
 });
 
-test('unsupported model citations and uncited guidance are rejected, while sources are server-authored',async t=>{
+test('unsupported model citations are rejected, uncited guidance is flagged, and sources are server-authored',async t=>{
  const f=fixture();t.after(()=>f.close());f.article();const guidance=await retrieveAssistantKnowledge(f.env,sales,work()),context={...sanitizeAIContext(work()),knowledge:guidance.articles};
- const output={summary:'Fixture answer',suggestions:[],draft:'',evidence:['record.status'],limitations:[]};assert.throws(()=>validateAIOutput(output,context),/did not cite/);
+ const output={summary:'Fixture answer',suggestions:[],draft:'',evidence:['record.status'],limitations:[]};const uncited=validateAIOutput(output,context);assert.ok(uncited.limitations.some(item=>/did not use the company guidance/.test(item)),'an uncited answer is kept with a clear warning');assert.equal(uncited.knowledge_sources[0].cited,false);
  assert.throws(()=>validateAIOutput({...output,evidence:['https://unverified.example/source']},context),/not in the record/);
  assert.throws(()=>validateAIOutput({...output,evidence:['knowledge.99.content']},context),/not in the record/);
  assert.throws(()=>validateAIOutput({...output,evidence:['knowledge.0.content'],knowledge_sources:[{id:'invented'}]},context),/unexpected fields/);

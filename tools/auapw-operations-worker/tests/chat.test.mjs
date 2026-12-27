@@ -238,3 +238,11 @@ test('additive migration is repeatable and a failed turn insert rolls back its n
  const f=fixture(t);await f.send();f.sql.exec(readFileSync(new URL('../chat-schema.sql',import.meta.url),'utf8'));assert.equal(f.count('portal_chat_threads'),1);assert.equal(f.count('portal_chat_turns'),1);
  f.state.failTurn=true;const request=input();await assert.rejects(f.send(request),error=>error.code==='CHAT_STORAGE_ERROR');assert.equal(f.count('portal_chat_threads'),1);assert.equal(f.count('portal_chat_turns'),1);assert.equal(await getChatReceipt(f.env,SALES,request.requestId),null);assert.equal(f.calls.length,1);
 });
+
+test('Popat answers the question asked, does not introduce himself each time, and knows where CRM pages are', async () => {
+  const { assistantSystemPrompt } = await import('../src/assistant-scope.js');
+  const prompt = assistantSystemPrompt('main', (await import('node:fs')).readFileSync(new URL('../src/chat.js', import.meta.url), 'utf8').match(/const SYSTEM_PROMPT = `([^`]*)`/)[1], 'ADMIN POPAT');
+  assert.match(prompt, /say it only when someone asks who you are/);
+  assert.doesNotMatch(prompt, /use that name when you introduce yourself/);
+  for (const rule of [/answer exactly what the person asked/, /Do not repeat the businessSummary or myWork figures unless/, /ask one short question/, /Users \(records\/users\), where an admin clicks Create user manually/, /Only an admin can create users/, /Never claim you opened a page/]) assert.match(prompt, rule);
+});

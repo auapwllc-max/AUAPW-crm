@@ -162,11 +162,11 @@ test('settings derive connection readiness from current bindings and zero-row sc
  const f=fixture(USERS.admin);t.after(()=>f.close());
  f.ops.prepare('INSERT INTO deploy_checks(id,status,details) VALUES(?,?,?)').run('ai-runtime','passed','Historical fixture success');
  const initial=await f.call('/api/settings');assert.equal(initial.response.status,200);assert.equal(initial.data.configuration.sourceReady,true);assert.equal(initial.data.configuration.operationsReady,true);assert.equal(initial.data.configuration.manualReady,false);assert.equal(initial.data.configuration.knowledgeReady,false);assert.equal(initial.data.configuration.reviewsReady,false);
- assert.equal(initial.data.integrations.find(item=>item.name==='AUAPW Assistant service').status,'not connected');assert.equal(initial.data.integrations.find(item=>item.name==='Assistant queue').status,'not connected');
+ assert.equal(initial.data.integrations.find(item=>item.name==='Popat AI service').status,'not connected');assert.equal(initial.data.integrations.find(item=>item.name==='Assistant queue').status,'not connected');
  assert.ok(f.env.READ.queries.every(item=>item.query.endsWith('LIMIT 0')));
  for(const schema of ['manual-records-schema.sql','knowledge-schema.sql','reviews-schema.sql'])f.ops.exec(readFileSync(new URL('../'+schema,import.meta.url),'utf8'));
  let externalCalls=0;f.env.AI={async run(){externalCalls++;throw Error('Settings must not invoke inference');}};f.env.AI_QUEUE={async send(){externalCalls++;throw Error('Settings must not send queued work');}};
- const configured=(await f.call('/api/settings')).data;assert.equal(configured.configuration.manualReady,true);assert.equal(configured.configuration.knowledgeReady,true);assert.equal(configured.configuration.reviewsReady,true);assert.equal(configured.configuration.queueBinding,true);assert.equal(configured.integrations.find(item=>item.name==='AUAPW Assistant service').status,'configured');assert.equal(externalCalls,0);
+ const configured=(await f.call('/api/settings')).data;assert.equal(configured.configuration.manualReady,true);assert.equal(configured.configuration.knowledgeReady,true);assert.equal(configured.configuration.reviewsReady,true);assert.equal(configured.configuration.queueBinding,true);assert.equal(configured.integrations.find(item=>item.name==='Popat AI service').status,'configured');assert.equal(externalCalls,0);
  f.source.exec('ALTER TABLE parts_requests DROP COLUMN part_description');
  const broken=(await f.call('/api/settings')).data;assert.equal(broken.configuration.sourceReady,false);assert.equal(broken.integrations.find(item=>item.name==='Staging records').status,'not connected');
 });
@@ -268,6 +268,28 @@ test('record views, confirmed outcomes and close events remain distinct; source 
   const report=(await f.call('/api/reports')).data;assert.equal(report.summary.record_views,1);assert.equal(report.byAgent[0].confirmed,1);
   assert.equal(f.ops.prepare("SELECT count(*) n FROM events WHERE action='record_closed'").get().n,1);
   assert.equal(JSON.stringify(f.source.prepare('SELECT * FROM orders WHERE id=?').get('order-1')),before);
+  assert.ok(f.env.READ.queries.every(q=>/^\s*SELECT\b/i.test(q.query)));
+});
+
+test('record portal views are recorded once per view and portal, only against the caller\'s own record-open event',async t=>{
+  const f=fixture(USERS.sales);t.after(()=>f.close());
+  const opened=(await f.call('/api/records/leads/lead-1')).data;assert.ok(opened.viewId);
+  const body={action:'portal',module:'leads',recordId:'lead-1',viewId:opened.viewId,portal:'sales'};
+  const first=await f.call('/api/activity',{method:'POST',body});assert.equal(first.response.status,200);assert.equal(first.data.duplicate,false);
+  const again=await f.call('/api/activity',{method:'POST',body});assert.equal(again.response.status,200);assert.equal(again.data.duplicate,true);
+  assert.equal((await f.call('/api/activity',{method:'POST',body:{...body,portal:'fulfilment'}})).response.status,200);
+  const rows=f.ops.prepare("SELECT actor_id,module,record_id,outcome,detail FROM events WHERE action='record_portal_viewed' ORDER BY detail").all();
+  assert.equal(rows.length,2);assert.ok(rows.every(row=>row.actor_id===USERS.sales.id&&row.module==='leads'&&row.record_id==='lead-1'&&row.outcome==='opened'));
+  assert.match(rows[0].detail,/^Opened the Buying & shipping portal\. view:/);assert.match(rows[1].detail,/^Opened the Sales agent portal\. view:/);
+  for(const bad of [{...body,portal:'payments'},{...body,portal:'__proto__'},{...body,portal:'toString'},{...body,module:'tickets'}])assert.equal((await f.call('/api/activity',{method:'POST',body:bad})).response.status,400,JSON.stringify(bad));
+  assert.equal((await f.call('/api/activity',{method:'POST',body:{...body,viewId:'not-a-view'}})).response.status,404);
+  assert.equal((await f.call('/api/activity',{method:'POST',body:{...body,recordId:'lead-2'}})).response.status,404,'a view of another record does not count');
+  f.ops.prepare('INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,outcome) VALUES(?,?,?,?,?,?,?,?)').run('foreign-view','other-sales','Other fixture agent','sales','record_opened','leads','lead-1','opened');
+  assert.equal((await f.call('/api/activity',{method:'POST',body:{...body,viewId:'foreign-view'}})).response.status,404,'another person\'s view cannot be reused');
+  assert.equal((await f.call('/api/activity',{method:'POST',body,origin:'https://foreign.example'})).response.status,403);
+  assert.equal((await f.call('/api/activity',{method:'POST',body,csrf:false})).response.status,403);
+  assert.equal(f.ops.prepare("SELECT count(*) n FROM events WHERE action='record_portal_viewed'").get().n,2);
+  assert.equal((await f.call('/api/activity',{method:'POST',body:{...body,action:'open'}})).response.status,400);
   assert.ok(f.env.READ.queries.every(q=>/^\s*SELECT\b/i.test(q.query)));
 });
 

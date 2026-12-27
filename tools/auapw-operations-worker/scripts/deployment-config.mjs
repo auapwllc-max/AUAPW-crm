@@ -41,10 +41,16 @@ export function validateDeploymentConfiguration(metadata, config, runtime) {
     { name: 'READ', type: 'd1', database_id: runtime.sourceDatabase.id },
     { name: 'IDENTITY', type: 'd1', database_id: runtime.identityDatabase?.id },
     { name: 'OPS', type: 'd1', database_id: runtime.operationsDatabase.id },
+    { name: 'STORE', type: 'd1', database_id: runtime.storeDatabase?.id },
     { name: 'STAGING', type: 'service', service: runtime.authenticationService, environment: 'production' },
   ];
   requireConfig(runtime.sourceDatabase.id !== runtime.operationsDatabase.id, 'Source and operations databases must be separate.');
   requireConfig(runtime.sourceDatabase.applicationWrites === false, 'The source READ binding must remain read-only for record queries.');
+  // STORE is the live website database. The portal reads website records there and writes only the
+  // customer-facing shipping fields and order timeline events (customer-sync.js).
+  same(runtime.storeDatabase?.binding, 'STORE', 'Store binding');
+  requireConfig(Boolean(runtime.storeDatabase?.id) && runtime.storeDatabase.id !== runtime.operationsDatabase.id && runtime.storeDatabase.id !== runtime.sourceDatabase.id, 'The live website database must be separate from the operations and staff databases.');
+  same(runtime.storeDatabase?.applicationWrites, { orders: ['status', 'shipped_at', 'delivered_at', 'tracking_carrier', 'tracking_number', 'updated_at'], order_events: ['insert'] }, 'Live website writes');
   same(runtime.identityDatabase?.binding, 'IDENTITY', 'Identity binding');
   same(runtime.identityDatabase?.id, runtime.sourceDatabase.id, 'Identity database must use the existing sign-in database');
   same(runtime.identityDatabase?.createOnlyTeamUsers, true, 'Identity create-only boundary');

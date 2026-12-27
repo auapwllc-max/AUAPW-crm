@@ -161,3 +161,10 @@ test('manual-job scope cannot be disabled with a blank identity or widened using
   await assert.rejects(listJobs(env,{ownerId:user.id,manualScopeUserId:''}),error=>error.status===403);
   assert.equal((await listJobs(env,{manualScopeUserId:user.id,allowedModules:[]})).total,0);
 });
+
+test('VIN-like tokens are redacted from free text sent to the model', () => {
+  const c=sanitizeAIContext({recordId:'lead-1',record:{id:'lead-1',part_description:'Engine. VIN 1HGCM82633A004352, also 5yjsa1e26hf000337. Part ABCDEFGHJKLMNPRST.',notes:'Customer VIN:JH4KA9650MC012345.'}});
+  assert.equal(c.record.part_description,'Engine. VIN [VIN redacted], also [VIN redacted]. Part ABCDEFGHJKLMNPRST.');
+  assert.equal(c.record.notes,'Customer VIN:[VIN redacted].');
+  assert.doesNotMatch(JSON.stringify(c),/1HGCM82633A004352|5yjsa1e26hf000337|JH4KA9650MC012345/i);
+});

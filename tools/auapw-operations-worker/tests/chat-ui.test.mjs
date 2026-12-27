@@ -23,7 +23,7 @@ function harness(responder){
       focus(){this.focused=true;},contains:()=>true,querySelector:()=>null,querySelectorAll:()=>[],remove(){this.removed=true;}});
     return nodes.get(selector);
   }
-  const S={user:{id:'fixture-sales',email:'sales@example.invalid',role:'sales'},request:1,meta:{identityMode:'individual account',chat:{canRead:true,canSend:true,storageReady:true,modelReady:true,defaultProvider:'built_in',contextModules:['leads','orders'],providers:[{id:'built_in',label:'AUAPW Assistant',configured:true,available:true,reason:'Ready'},{id:'openai',label:'OpenAI',configured:false,available:false,reason:'Configure authorized access.'},{id:'anthropic',label:'Claude',configured:false,available:false,reason:'Configure authorized access.'}]}}};
+  const S={user:{id:'fixture-sales',email:'sales@example.invalid',role:'sales'},request:1,meta:{identityMode:'individual account',chat:{canRead:true,canSend:true,storageReady:true,modelReady:true,defaultProvider:'built_in',contextModules:['leads','orders'],providers:[{id:'built_in',label:'Popat built-in AI',configured:true,available:true,reason:'Ready'},{id:'openai',label:'OpenAI',configured:false,available:false,reason:'Configure authorized access.'},{id:'anthropic',label:'Claude',configured:false,available:false,reason:'Configure authorized access.'}]}}};
   const defaultReply=path=>path==='/api/chat/threads'?{threads:[],storageReady:true}:{thread:thread(),messages:[],canSend:true};
   const context=vm.createContext({S,Map,Set,Object,Array,JSON,Intl,Date,URLSearchParams,crypto:{randomUUID},console,
     $:node,$$:()=>[],esc:escape,icon:name=>'<svg data-icon="'+escape(name)+'"></svg>',companyText:String,
@@ -41,7 +41,7 @@ function statusError(status,message='Fixture unavailable'){return Object.assign(
 test('workspace has accessible conversation, composer, saved history and quick prompts without any automatic message',async()=>{
   const h=harness();await open(h);
   const html=h.node('#page').innerHTML;
-  for(const text of ['AUAPW Assistant','Your conversations','New conversation','Customer reply','Parts fitment checklist','Handle an objection','Email follow-up','role="log"','maxlength="4000"','Send message'])assert.ok(html.includes(text),text);
+  for(const text of ['AUAPW Popat','Your message to AUAPW Popat','Your conversations','New conversation','Customer reply','Parts fitment checklist','Handle an objection','Email follow-up','role="log"','maxlength="4000"','Send message'])assert.ok(html.includes(text),text);
   assert.deepEqual(h.calls.map(call=>call.method),['GET']);
   assert.match(html,/Email drafts are sent only when you choose Send in your email app/);
   assert.match(html,/OpenAI · Not connected/);assert.match(html,/Claude · Not connected/);assert.doesNotMatch(html,/type="password"|API key/);
@@ -342,4 +342,13 @@ test('late lookup results cannot populate a signed-out or changed workspace',asy
  const view=await open(h);h.chatLookupState(view).query='ORDER-100';const running=h.chatLookup(view);
  h.S.user=null;h.clearChatSession();release({module:'orders',scope:'mine',records:[{id:'private',reference:'PRIVATE_LOOKUP',status:'paid',paymentStatus:'paid',workflowStatus:'',vehicle:'',updatedAt:''}],hasMore:false,totalsComplete:true});
  await running;assert.doesNotMatch(h.node('#page').innerHTML,/PRIVATE_LOOKUP/);
+});
+
+test('a quick prompt with nothing added asks for the details instead of sending an empty request to Popat',async()=>{
+  const h=harness(call=>call.path==='/api/chat/threads'?{threads:[],storageReady:true}:call.method==='POST'?reply(call.body):{threads:[],storageReady:true});
+  const view=await open(h);
+  view.work.draft='Help me reply to this customer. Ask for any missing facts before drafting a response:\n';await h.chatSend(view);
+  assert.equal(h.calls.filter(call=>call.method==='POST').length,0);assert.match(view.work.notice,/Paste the customer's message/);
+  view.work.draft+='Customer asks if the engine fits a 2012 Civic.';await h.chatSend(view);
+  assert.equal(h.calls.filter(call=>call.method==='POST').length,1);
 });

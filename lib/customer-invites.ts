@@ -32,3 +32,11 @@ export async function consumeCustomerInvite(email: string, token: string | null 
 export async function revokeCustomerInvite(token: string) {
   await pool.query('DELETE FROM customer_invites WHERE token_hash = $1', [inviteDigest(token)])
 }
+
+/** Uses Better Auth's own adapter so the lookup follows its configured schema.
+ * Loaded lazily to avoid an import cycle with lib/auth.ts. */
+export async function customerAccountExists(email: string) {
+  const { auth } = await import('@/lib/auth')
+  const context = await auth.$context
+  return Boolean(await context.internalAdapter.findUserByEmail(email.trim().toLowerCase()))
+}

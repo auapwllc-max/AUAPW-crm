@@ -83,10 +83,10 @@ test('a different deployment account is rejected', () => {
 test('optional review budgets match across deployment paths', () => {
   const [metadata, config, runtime] = fixture();
   metadata.bindings.push({ name: 'REVIEW_DAILY_BUDGET', type: 'plain_text', text: '5' });
-  config.vars = { REVIEW_DAILY_BUDGET: '100' };
+  config.vars = { ...config.vars, REVIEW_DAILY_BUDGET: '100' };
   assert.throws(() => validateDeploymentConfiguration(metadata, config, runtime), /Optional variable values/);
   config.vars.REVIEW_DAILY_BUDGET = '5';
-  assert.deepEqual(validateDeploymentConfiguration(metadata, config, runtime).explicitVariableNames, ['REVIEW_DAILY_BUDGET']);
+  assert.deepEqual(validateDeploymentConfiguration(metadata, config, runtime).explicitVariableNames, ['CUSTOMER_SYNC', 'REVIEW_DAILY_BUDGET']);
   config.vars.OPS = 'wrong-database';
   assert.throws(() => validateDeploymentConfiguration(metadata, config, runtime), /duplicate binding names/);
 });

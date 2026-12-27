@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { authClient } from '@/lib/auth-client'
 import { OrderStatusTracker } from '@/components/customer/order-status-tracker'
 import { ShipmentTimeline } from '@/components/customer/shipment-timeline'
+import { MyVehicleCard } from '@/components/customer/my-vehicle'
+import { REMEMBERED_VEHICLE_KEY, type CustomerVehicle } from '@/lib/customer-vehicle'
 import type { Shipment } from '@/lib/fulfillment-policy'
 import { prettyOrderStatus, type StatusHistoryEntry } from '@/lib/order-status'
 import {
@@ -50,6 +52,7 @@ type AccountQuote = {
 }
 type DashboardData = {
   customer: { name: string; email: string }
+  vehicle: CustomerVehicle | null
   orders: AccountOrder[]
   quotes: AccountQuote[]
   limitations: string
@@ -113,6 +116,8 @@ export default function CustomerDashboard() {
   }, [loadDashboard])
 
   const handleLogout = async () => {
+    // Forget the remembered car so the next person on a shared device does not see it.
+    try { window.localStorage.removeItem(REMEMBERED_VEHICLE_KEY) } catch { /* storage unavailable */ }
     await authClient.signOut()
     router.replace('/sign-in')
     router.refresh()
@@ -163,6 +168,8 @@ export default function CustomerDashboard() {
           <AlertCircle className="mt-0.5 size-5 shrink-0 text-destructive" aria-hidden="true" />
           <div className="flex-1">{error}<button className="ml-2 font-semibold text-primary underline" onClick={() => void loadDashboard(true)}>Try again</button></div>
         </div> : null}
+
+        {data ? <MyVehicleCard vehicle={data.vehicle ?? null} /> : null}
 
         <nav aria-label="Customer dashboard sections" className="flex gap-2 overflow-x-auto border-b border-border pb-1">
           {tabs.map(({ id, label, icon: Icon }) => <button key={id} type="button" onClick={() => setActiveTab(id)} aria-current={activeTab === id ? 'page' : undefined} className={`inline-flex shrink-0 items-center gap-2 border-b-2 px-3 py-3 text-sm font-medium transition-colors ${activeTab === id ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>

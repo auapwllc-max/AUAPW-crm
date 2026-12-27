@@ -32,6 +32,16 @@
       "name": "STAGING",
       "service": "auapw-staging",
       "type": "service"
+    },
+    {
+      "type": "d1",
+      "name": "STORE",
+      "database_id": "dba7bd28-7ed3-4944-92a6-94224c0d4a85"
+    },
+    {
+      "type": "plain_text",
+      "name": "CUSTOMER_SYNC",
+      "text": "on"
     }
   ],
   "observability": {

@@ -229,3 +229,12 @@ test('unfinished local work warns on page leave, while verified upload completio
   const ui=fixture();await ui.prepare('Complete local source');let prevented=0;const leave=()=>ui.listeners.get('beforeunload')({preventDefault(){prevented++;}});leave();assert.equal(prevented,0);ui.KW.upload.started=true;leave();assert.equal(prevented,1);ui.KW.upload.verified=true;leave();assert.equal(prevented,1);
   await ui.render('manage',{edit:UUID});ui.change('kw-edit-title','Unsaved local title');leave();assert.equal(prevented,2);ui.S.user=null;ui.clearKnowledgeWorkspaceSession();leave();assert.equal(prevented,2);
 });
+
+test('runtime style blocks carry the CSP nonce so the browser applies them', () => {
+  assert.match(source, /<style nonce="__CSP_NONCE__">\.kw-space\{/);
+  const dir = new URL('../src/', import.meta.url);
+  for (const name of ['knowledge-ui.js','reviews-ui.js','users-ui.js']) {
+    const code = readFileSync(new URL(name, dir), 'utf8');
+    assert.doesNotMatch(code, /<style(?![^>]*nonce="__CSP_NONCE__")[\s>]/, `${name} must not inject a style block without the nonce`);
+  }
+});

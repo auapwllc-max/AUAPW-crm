@@ -12,3 +12,15 @@ export function accountEmailSender(env: MailEnvironment = process.env): string |
   if (address.split('@')[1].toLowerCase() === 'resend.dev') return null
   return sender
 }
+
+/** HTTPS origin used to build links in account emails. Configured, never
+ * derived from request headers, so a forged Host cannot redirect the link. */
+export function accountLinkOrigin(env: MailEnvironment = process.env): string | null {
+  const configured = env.AUAPW_PUBLIC_URL?.trim() || env.BETTER_AUTH_URL?.trim()
+  if (!configured) return null
+  try {
+    const url = new URL(configured)
+    if (url.protocol !== 'https:' || url.username || url.password) return null
+    return url.origin
+  } catch { return null }
+}

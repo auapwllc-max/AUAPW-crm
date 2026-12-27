@@ -412,3 +412,52 @@ Configure these Worker bindings to enable Clerk v2 session bearer tokens.
 | CLERK_STAFF_IDS | JSON object mapping Clerk user IDs to existing AUAPW staff IDs, for example `{"user_example":"staff-example"}`. Manage this binding server-side. |
 
 From the portal origin, send the Clerk session token as an Authorization bearer header to GET /api/session. For writes, retain its CSRF cookie and send the returned csrf value in X-CSRF-Token along with the bearer token. End the Clerk session through the Clerk client. Cookie-based portal sign-in continues to use the existing identity service.
+
+### Team oversight (Phase 1)
+
+Apply the additive `oversight-schema.sql` to the existing **OPS** database before releasing this build. It creates `ops_team_config`, `ops_team_members` and `ops_work_rules`, seeds four starter work rules with `INSERT OR IGNORE`, and changes no existing table. Until it is applied, My work and alerts still load (team falls back to the Sales role); Work rules and Team managers return a storage-unavailable message.
+
+- **Team managers** (admin only, `GET`/`POST /api/oversight/teams`): assign each active staff account as a Sales, Support, Buying or Shipping agent, or as Sales Manager, Support Manager or Buying & Shipping Manager. Saves are revisioned, re-verify the live session and write a `team_members_changed` audit event. Team assignment does not change sign-in roles or record permissions.
+- **My work** (`GET /api/oversight/me`): the signed-in user's open assigned leads and orders, Buying/Support handoffs, CRM follow-ups and today's recorded actions (business day in Asia/Kolkata).
+- **My team** (`GET /api/oversight/team`): managers see agents of the teams they manage; administrators see every active staff account; agents receive 403.
+- **Work rules** (`GET`/`POST /api/oversight/rules`): everyone reads enabled rules and the policy articles from the knowledge library; administrators create, edit and disable rules. Rules are not enforced yet.
+- **Alerts** (`GET /api/alerts?since=<ISO cursor>`): polled about every 20 seconds while signed in. New leads alert the Sales team, new orders Sales/Buying/Shipping, handoffs their assignee, and record messages the record owner (all messages for managers and administrators). Alerts carry IDs and titles only. The browser plays a synthesised chime after the first interaction and keeps a mute toggle in local storage.
+
+### Record pipeline (Phase 2)
+
+Apply the additive `pipeline-schema.sql` to the existing **OPS** database after `oversight-schema.sql`. It creates `ops_pipeline_config`, `ops_record_stages`, `ops_record_tags`, `ops_handoff_steps`, `ops_record_suggestions` and `ops_stage_prechecks`, and changes no existing table. Source records are never written. Until the schema is applied, lead and order drawers show a retry notice in place of the pipeline panel and everything else keeps working.
+
+- **Stage bar**: leads move through New, Contacted, Quote sent, Follow-up, Won and Lost (Sales). Orders move through Paid, Support confirming (Support), Buying/sourcing (Buying), then Ready to ship, Shipped and Delivered (Shipping). Every change is revisioned, re-verifies the live session and writes an audit event.
+- **Permissions**: agents may change only their own team's step on records assigned to them or still unassigned. Managers of the owning team and administrators can override the stage or reassign the step.
+- **Handoff chain** (`ops_handoff_steps`): a Won lead or a paid order runs Sales → Support → Buying → Shipping. Each handoff marks the previous step done, queues the next team, assigns it to the available team agent with the fewest open steps, and alerts that person through `/api/alerts`. If nobody is available, the step stays queued for the team manager. The scheduled run assigns queued steps and starts the chain for orders paid after the schema was applied.
+- **Pre-checks**: before a change is applied, the enabled work rules and the built-in checks run deterministically. Examples: a card number in a note blocks the change; a quote without a VIN or ZIP, a late first response, a discount over the limit, or a missing tracking number is a warning that the agent must acknowledge. Every attempt is recorded in `ops_stage_prechecks` for Phase 3 escalation. Previews are not recorded.
+- **Tags**: a fixed set (Called customer, Payment link sent, VIN requested, Quote sent, Tracking added), revisioned per record.
+- **AI suggestion — review before using**: when a record is opened, or a new lead is picked up by the scheduled scan, the card shows what is missing, the next best action, a one-line draft reply, and a price hint taken only from past paid orders. The AI part uses the existing assistant queue, pause switch and `AI_DAILY_BUDGET`, and is cached per record, stage and revision. Contact details, VIN, ZIP and payment values are never sent.
+- **Tabs**: Overview, Activity (notes and team messages), Emails (email drafts and email activity), Quote, and AUAPW assistant. There is no Files tab, because leads and orders have no attachment source.
+- **Endpoints**: `GET /api/pipeline/records/{leads|orders}/{id}`, `GET …/{id}/precheck?action=set_stage&stage=…`, `POST /api/pipeline/actions` (`set_stage`, `advance_step`, `reassign_step`; returns 409 with the pre-check when the change is not applied), `POST /api/pipeline/tags`, and `POST /api/pipeline/suggestions`.
+
+### Staff dashboards (Phase 3)
+
+Apply two OPS changes before releasing this build, in this order, after `pipeline-schema.sql`:
+
+1. `pipeline-stages-migration.sql` rebuilds `ops_record_stages` so its stage check accepts **Negotiating** and **Payment pending**. It copies every row, keeps revisions and indexes, and is safe to run again.
+2. `dashboards-schema.sql` is additive. It creates `ops_stage_requests` (manager checks), `ops_assignment_limits` (work limits) and `ops_member_access` (access level and assistant switch). Until it is applied, these features report that storage is not set up and everything else keeps working.
+
+- **Seven lead stages**: New, Contacted, Quote sent, Negotiating, Payment pending, Won, Lost. Leads saved at the retired Follow-up stage read as Negotiating; nothing is rewritten.
+- **Manager check before Negotiating**: a Sales agent's move to Negotiating becomes a request (`POST /api/pipeline/actions` returns 202 with `approval`). Sales managers and administrators see it in alerts, on My team and on the record, and approve or decline it (`GET /api/pipeline/approvals`, `POST /api/pipeline/approvals/{id}`). Any other stage change closes a pending request.
+- **Work limits**: team managers and administrators set the most open work an agent may hold (`POST /api/oversight/limits`). Automatic assignment and handoff routing skip agents at their limit.
+- **Access levels and assistant switch** (administrators, `POST /api/oversight/access`): a Limited Sales agent or staff member sees only the leads and orders assigned to them. Turning the assistant off stops the AI card, chat and suggestions for that person.
+- **Results** (`GET /api/oversight/results/{me|userId}`): closed, pending and in-progress work and profit for this and last month, on My work and per agent on My team.
+- **AI day reports**: at the close of each business day (Asia/Kolkata, first scheduled run after midnight) each agent's team assistant (Sales, Support, Buying or Shipping Popat) writes a short report of what they worked on, posted once to the Everyone team chat. Without the assistant the post still goes out with plain counts. Calls are not counted until the JustCall connection is added.
+- **Sales help panel** (`GET /api/pipeline/records/{module}/{id}/help?q=`): FAQs, sales rebuttals and part history from the knowledge library that match the customer's question and part, an Open Car-Part.com button with a copyable search, and availability from the supplier offers the team saved by hand, grouped by grade. The portal never fetches or stores data from Car-Part.com.
+- **Leads board** (Team oversight → Leads board, `GET /api/pipeline/board?scope=all|mine`): the newest 100 visible leads in the seven stage columns. A move runs the same pre-checks as the record panel, and a move to Negotiating by an agent is sent to a manager.
+
+### Access plan follow-up
+
+Apply the additive `access-plan-schema.sql` to the **OPS** database after `finance-schema.sql` and `dashboards-schema.sql`. It creates `ops_dialer_access` and `ops_invite_options` and changes no existing table.
+
+- **Wider Limited access:** a Limited Sales or Staff agent (`ops_member_access`) now sees only the customers, support tickets, live chats, contact enquiries and returns assigned to them, as well as their leads and orders. Others read as not found. Managers and administrators always see everything.
+- **New people start Limited:** accepting an invitation saves a Limited row in `ops_member_access`, with the assistant on or off as chosen on the form. Existing accounts with no saved row keep All access until an administrator changes them in My team.
+- **Invitation form:** an optional job title, a **Suggest with AI** button (`POST /api/invites/suggest`, administrator only) that proposes one of the four dashboards using Workers AI or simple title rules, and switches for the Popat assistant and the JustCall Sales Dialer. The suggestion never sets access: every invitation starts Limited.
+- **Sales Dialer switch:** administrators switch each person's JustCall dialer and texting on or off on the Call monitoring page (`GET`/`POST /api/admin/dialer-access`). No saved row means on, so nothing changes until an administrator switches someone off. A switched-off person sees no dialer and cannot send texts; call history is unchanged. Every change writes a `dialer_access_changed` activity event.
+- **Phone number on invitations:** the invitation form takes an optional phone number with country code. It is saved with the invitation (`ops_invite_contacts`, in `access-plan-schema.sql`) and copied to the new account when the person accepts. The email stays required, because it is how the person signs in and where the one-time portal link is sent. Re-apply `access-plan-schema.sql` to add the table; until then, an invitation with a phone number is refused rather than dropping the number.

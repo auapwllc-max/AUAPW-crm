@@ -4,6 +4,7 @@ export const PUBLIC_SITE_URL = 'https://www.auapw.com'
 /** Auth still controls access; these response headers control search indexing. */
 export const PRIVATE_PAGE_PREFIXES = [
   '/admin', '/staff', '/account', '/customer', '/sign-in', '/sign-up',
+  '/create-account', '/forgot-password', '/reset-password',
   '/dashboard', '/checkout', '/cart', '/wishlist', '/seller', '/buyer',
   '/portal', '/chat', '/invoice', '/orders', '/email-preview',
   '/test-plan', '/responsive-preview',

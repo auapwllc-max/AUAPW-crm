@@ -137,8 +137,7 @@ import { LayoutDashboard } from "lucide-react"
 
 ## Quick Links
 
-- **Admin Portal Docs:** See `ADMIN_PORTAL.md`
-- **Admin Setup Guide:** See `ADMIN_SETUP.txt`
+- **Admin Setup Guide:** See `ADMIN_SETUP.md`
 - **GitHub:** Push changes to deploy
 
 ---

@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readUiTemplate } from './support/ui-template.mjs';
 import vm from 'node:vm';
 
-const html = readFileSync(new URL('../src/ui.html', import.meta.url), 'utf8');
+const html = readUiTemplate();
 const script = html.match(/<script nonce="__CSP_NONCE__">([\s\S]*?)<\/script>/)[1];
 const interactive = script.slice(0, script.indexOf('\n__KNOWLEDGE_UI_CODE__'));
 const columns = [{ key: 'id', label: 'Record ID' }, { key: 'name', label: 'Name' }, { key: 'status', label: 'Source status' }];

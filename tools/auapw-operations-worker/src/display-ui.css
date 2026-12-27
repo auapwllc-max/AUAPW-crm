@@ -1,0 +1,16 @@
+/* Display & voice settings panel and its top-bar button. */
+.display-btn{font-weight:800;font-size:14px;letter-spacing:-.02em;width:34px;height:34px}
+.display-panel{display:grid;gap:12px;min-width:min(440px,80vw)}
+.display-field{display:grid;gap:6px}.display-field span{font-size:12px;letter-spacing:.06em;text-transform:uppercase;opacity:.8}
+.display-sample{margin:4px 0;padding:12px 14px;border:1px solid var(--line);border-radius:10px;font-size:15px}
+.display-voice-title{margin:6px 0 0;font-size:14px}
+.display-note{margin:0;font-size:12px;opacity:.75}
+@media (max-width:700px){.display-btn{width:30px;height:30px;font-size:12px}}
+html[data-ui-font] body,html[data-ui-font] button,html[data-ui-font] input,html[data-ui-font] select,html[data-ui-font] textarea,html[data-ui-font] h1,html[data-ui-font] h2,html[data-ui-font] h3{font-family:var(--ui-font)!important}
+html[data-ui-theme=red]{--teal:#ff5a5f;--teal-deep:#ff9a9d;--teal-pale:rgba(255,90,95,.15);--blue:#ff9a9d;--blue-pale:rgba(255,90,95,.15);--neon:#ff3b42;--neon-glow:0 0 14px rgba(255,59,66,.55),0 0 2px rgba(255,154,157,.9)}
+html[data-ui-theme=green]{--teal:#3ddc84;--teal-deep:#8ff0b8;--teal-pale:rgba(61,220,132,.15);--blue:#8ff0b8;--blue-pale:rgba(61,220,132,.15);--neon:#22c46e;--neon-glow:0 0 14px rgba(34,196,110,.55),0 0 2px rgba(143,240,184,.9)}
+html[data-ui-theme=gold]{--teal:#f2b84b;--teal-deep:#f8d48f;--teal-pale:rgba(242,184,75,.16);--blue:#f8d48f;--blue-pale:rgba(242,184,75,.16);--neon:#f0a92a;--neon-glow:0 0 14px rgba(240,169,42,.55),0 0 2px rgba(248,212,143,.9)}
+html[data-ui-theme=purple]{--teal:#a78bfa;--teal-deep:#cbbcff;--teal-pale:rgba(167,139,250,.16);--blue:#cbbcff;--blue-pale:rgba(167,139,250,.16);--neon:#8b6cf6;--neon-glow:0 0 14px rgba(139,108,246,.55),0 0 2px rgba(203,188,255,.9)}
+html[data-ui-theme=carbon]{--canvas:#050607;--paper:#0c0e10;--paper-solid:#0c0e10;--navy:#08090b;--navy-deep:#030405;--soft:#15181b;--line:#2a2f35}
+html[data-ui-theme=contrast]{--ink:#ffffff;--muted:#e3e7ec;--line:#7b8591;--teal:#6cc0ff;--blue:#a9dcff}
+html[data-ui-theme=contrast] body{color:#fff}
