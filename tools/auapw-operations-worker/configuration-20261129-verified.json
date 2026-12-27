@@ -288,7 +288,7 @@
       "area": "BBB",
       "state": "requires_confirmed_profile_link",
       "automatedFeedImplemented": false
-    },
+    }#
     {
       "area": "Actual profit and loss",
       "state": "requires_verified_business_cost_entries",
